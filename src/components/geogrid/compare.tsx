@@ -59,16 +59,16 @@ export function CompareDialog({ onClose, scans, initialView = "side" }: { onClos
         </div>
 
         {/* headline band */}
-        <dl className="grid grid-cols-2 gap-4 bg-[#1e1b4b] px-6 py-4 text-white sm:grid-cols-4">
-          <div><dt className="text-sm text-indigo-200">Baseline AGR ({dayLabel(first.scannedAt)})</dt><dd className="font-mono text-xl font-bold">{f2(first.agr)}</dd></div>
-          <div><dt className="text-sm text-indigo-200">Latest AGR ({dayLabel(last.scannedAt)})</dt><dd className="font-mono text-xl font-bold">{f2(last.agr)}</dd></div>
-          <div><dt className="text-sm text-indigo-200">AGR Change</dt>
+        <dl className="grid grid-cols-2 gap-4 bg-foreground px-6 py-4 text-surface sm:grid-cols-4">
+          <div><dt className="text-sm text-surface/70">Baseline AGR ({dayLabel(first.scannedAt)})</dt><dd className="font-mono text-xl font-bold">{f2(first.agr)}</dd></div>
+          <div><dt className="text-sm text-surface/70">Latest AGR ({dayLabel(last.scannedAt)})</dt><dd className="font-mono text-xl font-bold">{f2(last.agr)}</dd></div>
+          <div><dt className="text-sm text-surface/70">AGR Change</dt>
             <dd className="flex flex-wrap items-center gap-2">
-              <span className={cn("font-mono text-xl font-bold", improved ? "text-emerald-400" : "text-rose-400")}>{agrChange == null ? "—" : agrChange > 0 ? `+${agrChange.toFixed(2)}` : agrChange.toFixed(2)}</span>
-              {agrChange != null && <span className={cn("rounded px-1.5 py-0.5 text-xs font-semibold", agrChange === 0 ? "bg-white/10 text-indigo-200" : improved ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300")}>{agrChange === 0 ? "= Unchanged" : improved ? "↑ Rank Improved" : "↓ Rank Dropped"}</span>}
+              <span className={cn("font-mono text-xl font-bold", improved ? "text-positive" : "text-negative")}>{agrChange == null ? "—" : agrChange > 0 ? `+${agrChange.toFixed(2)}` : agrChange.toFixed(2)}</span>
+              {agrChange != null && <span className={cn("rounded px-1.5 py-0.5 text-xs font-semibold", agrChange === 0 ? "bg-surface/10 text-surface/70" : improved ? "bg-positive/20 text-positive" : "bg-negative/20 text-negative")}>{agrChange === 0 ? "= Unchanged" : improved ? "↑ Rank Improved" : "↓ Rank Dropped"}</span>}
             </dd></div>
-          <div><dt className="text-sm text-indigo-200">Top 3 Map Pack Gain</dt>
-            <dd className="flex items-center gap-1.5"><span className={cn("font-mono text-xl font-bold", (top3Gain ?? 0) >= 0 ? "text-emerald-400" : "text-rose-400")}>{top3Gain == null ? "—" : top3Gain >= 0 ? `+${top3Gain.toFixed(1)}%` : `${top3Gain.toFixed(1)}%`}</span><Sparkles className="size-4 text-amber-300" aria-hidden /></dd></div>
+          <div><dt className="text-sm text-surface/70">Top 3 Map Pack Gain</dt>
+            <dd className="flex items-center gap-1.5"><span className={cn("font-mono text-xl font-bold", (top3Gain ?? 0) >= 0 ? "text-positive" : "text-negative")}>{top3Gain == null ? "—" : top3Gain >= 0 ? `+${top3Gain.toFixed(1)}%` : `${top3Gain.toFixed(1)}%`}</span><Sparkles className="size-4 text-accent" aria-hidden /></dd></div>
         </dl>
 
         {/* body */}
@@ -104,7 +104,7 @@ export function CompareDialog({ onClose, scans, initialView = "side" }: { onClos
                         return (
                           <div key={`${i}-${j}`} title={`Row ${i + 1}, Col ${j + 1}: ${rk(c.was)} → ${rk(c.now)} (Delta: ${up ? "+" : ""}${c.change})`}
                             className={cn("flex aspect-square min-w-0 flex-col items-center justify-center rounded-lg border leading-tight [container-type:inline-size]",
-                              up ? "border-emerald-600 bg-emerald-500 text-white" : down ? "border-rose-600 bg-rose-500 text-white" : "border-slate-300 bg-slate-200 text-slate-600 dark:border-border dark:bg-surface-muted dark:text-secondary")}>
+                              up ? "border-positive bg-positive text-white" : down ? "border-negative bg-negative text-white" : "border-slate-300 bg-slate-200 text-slate-600 dark:border-border dark:bg-surface-muted dark:text-secondary")}>
                             <span className="text-[28cqw] font-extrabold">{up ? `+${c.change}` : down ? c.change : "="}</span>
                             <span className="text-[17cqw] opacity-90">{rk(c.was)}→{rk(c.now)}</span>
                           </div>
@@ -112,8 +112,8 @@ export function CompareDialog({ onClose, scans, initialView = "side" }: { onClos
                       }))}
                     </div>
                     <div className="mt-3 flex flex-wrap gap-4 text-xs text-muted">
-                      <span className="inline-flex items-center gap-1.5"><span className="size-3 rounded bg-emerald-500" />Rank Improved (+)</span>
-                      <span className="inline-flex items-center gap-1.5"><span className="size-3 rounded bg-rose-500" />Rank Dropped (-)</span>
+                      <span className="inline-flex items-center gap-1.5"><span className="size-3 rounded bg-positive" />Rank Improved (+)</span>
+                      <span className="inline-flex items-center gap-1.5"><span className="size-3 rounded bg-negative" />Rank Dropped (-)</span>
                       <span className="inline-flex items-center gap-1.5"><span className="size-3 rounded bg-slate-300" />Unchanged (=)</span>
                     </div>
                   </>
@@ -159,8 +159,8 @@ function Takeaways({ first, last, notes }: { first: ScanView; last: ScanView; no
           <CheckCircle2 className={cn("mt-0.5 size-5 shrink-0", up ? "text-emerald-600" : "text-rose-600")} aria-hidden />
           <span><strong>{same ? "Map Pack Coverage Held:" : up ? "Inner Radius Expansion:" : "Map Pack Contraction:"}</strong> {same ? `Top 3 map pack rankings held at ${pct(last.solv)} of the grid.` : `Top 3 map pack rankings ${up ? "increased" : "decreased"} from ${pct(first.solv)} to ${pct(last.solv)}.`}</span>
         </li>
-        <li className="flex gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50 p-3 dark:border-indigo-900 dark:bg-indigo-950/40">
-          <TrendingUp className="mt-0.5 size-5 shrink-0 text-indigo-600" aria-hidden />
+        <li className="flex gap-2.5 rounded-xl border border-accent/20 bg-accent-soft/60 p-3">
+          <TrendingUp className="mt-0.5 size-5 shrink-0 text-accent" aria-hidden />
           <span><strong>AGR Velocity:</strong> {still ? `Average grid rank stayed at ${f2(last.agr)}.` : `Average grid rank moved from ${f2(first.agr)} to ${f2(last.agr)}, ${better ? "showing steady organic momentum" : "losing ground: check reviews, posts and competitors in the weak areas"}.`}</span>
         </li>
         {notes.slice(2).map((n) => <li key={n} className="flex gap-2.5 rounded-xl border border-hairline bg-surface-sunken p-3 text-secondary"><span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent" />{n}</li>)}
@@ -193,30 +193,30 @@ function TrendSvg({ scans }: { scans: ScanView[] }) {
     <div>
       <div className="relative">
         <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`AGR from ${f2(scans[0].agr)} to ${f2(scans[n - 1].agr)} over ${n} scans`} onMouseLeave={() => setHover(null)}>
-          {[0, 25, 50, 75, 100].map((v) => <line key={v} x1={L} x2={W - R} y1={yP(v)} y2={yP(v)} stroke="#e2e8f0" strokeDasharray="3 3" />)}
-          {scans.map((_, i) => <line key={i} x1={x(i)} x2={x(i)} y1={T} y2={H - B} stroke="#e2e8f0" strokeDasharray="3 3" />)}
-          <line x1={L} x2={L} y1={T} y2={H - B} stroke="#4f46e5" />
-          <line x1={W - R} x2={W - R} y1={T} y2={H - B} stroke="#16a34a" />
-          {aTicks.map((v) => <text key={v} x={L - 8} y={yA(v) + 4} fontSize="12" textAnchor="end" fill="#4f46e5">{v}</text>)}
-          {[0, 25, 50, 75, 100].map((v) => <text key={v} x={W - R + 8} y={yP(v) + 4} fontSize="12" fill="#16a34a">{v}</text>)}
-          {scans.map((s, i) => <text key={s.id} x={x(i)} y={H - B + 20} fontSize="12" textAnchor="middle" fill="#64748b">{new Date(s.scannedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</text>)}
-          <path d={smooth(covPts)} fill="none" stroke="#16a34a" strokeWidth="3" />
-          <path d={smooth(agrPts)} fill="none" stroke="#4f46e5" strokeWidth="3" />
-          {covPts.map(([a, b], i) => <circle key={`c${i}`} cx={a} cy={b} r="5" fill="#fff" stroke="#16a34a" strokeWidth="3" />)}
-          {agrPts.map(([a, b], i) => <circle key={`a${i}`} cx={a} cy={b} r="5" fill="#fff" stroke="#4f46e5" strokeWidth="3" />)}
+          {[0, 25, 50, 75, 100].map((v) => <line key={v} x1={L} x2={W - R} y1={yP(v)} y2={yP(v)} stroke="var(--hairline)" strokeDasharray="3 3" />)}
+          {scans.map((_, i) => <line key={i} x1={x(i)} x2={x(i)} y1={T} y2={H - B} stroke="var(--hairline)" strokeDasharray="3 3" />)}
+          <line x1={L} x2={L} y1={T} y2={H - B} stroke="var(--accent)" />
+          <line x1={W - R} x2={W - R} y1={T} y2={H - B} stroke="var(--positive)" />
+          {aTicks.map((v) => <text key={v} x={L - 8} y={yA(v) + 4} fontSize="12" textAnchor="end" fill="var(--accent)">{v}</text>)}
+          {[0, 25, 50, 75, 100].map((v) => <text key={v} x={W - R + 8} y={yP(v) + 4} fontSize="12" fill="var(--positive)">{v}</text>)}
+          {scans.map((s, i) => <text key={s.id} x={x(i)} y={H - B + 20} fontSize="12" textAnchor="middle" fill="var(--muted)">{new Date(s.scannedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</text>)}
+          <path d={smooth(covPts)} fill="none" stroke="var(--positive)" strokeWidth="3" />
+          <path d={smooth(agrPts)} fill="none" stroke="var(--accent)" strokeWidth="3" />
+          {covPts.map(([a, b], i) => <circle key={`c${i}`} cx={a} cy={b} r="5" fill="#fff" stroke="var(--positive)" strokeWidth="3" />)}
+          {agrPts.map(([a, b], i) => <circle key={`a${i}`} cx={a} cy={b} r="5" fill="#fff" stroke="var(--accent)" strokeWidth="3" />)}
           {scans.map((s, i) => <rect key={`h${s.id}`} x={x(i) - (W - L - R) / Math.max(1, n - 1) / 2} y={T} width={(W - L - R) / Math.max(1, n - 1)} height={H - T - B} fill="transparent" onMouseEnter={() => setHover(i)} />)}
         </svg>
         {h && hover != null && (
-          <div className="pointer-events-none absolute top-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white shadow-lg" style={{ left: `${(x(hover) / W) * 100}%`, transform: hover > n / 2 ? "translateX(-105%)" : "translateX(5%)" }}>
+          <div className="pointer-events-none absolute top-2 rounded-xl border border-border bg-foreground px-3 py-2 text-xs text-surface shadow-lg" style={{ left: `${(x(hover) / W) * 100}%`, transform: hover > n / 2 ? "translateX(-105%)" : "translateX(5%)" }}>
             <p className="font-semibold">{dayLabel(h.scannedAt)}</p>
-            <p style={{ color: "#a5b4fc" }}>AGR (Rank): {f2(h.agr)}</p>
-            <p style={{ color: "#86efac" }}>Top 3 Pack %: {pct(h.solv)}</p>
+            <p >AGR (Rank): {f2(h.agr)}</p>
+            <p >Top 3 Pack %: {pct(h.solv)}</p>
           </div>
         )}
       </div>
       <div className="mt-2 flex flex-wrap justify-center gap-5 text-sm">
-        <span className="inline-flex items-center gap-1.5" style={{ color: "#4f46e5" }}><span className="h-0.5 w-5" style={{ background: "#4f46e5" }} />AGR (Rank) · lower is better</span>
-        <span className="inline-flex items-center gap-1.5" style={{ color: "#16a34a" }}><span className="h-0.5 w-5" style={{ background: "#16a34a" }} />Top 3 Pack %</span>
+        <span className="inline-flex items-center gap-1.5" style={{ color: "var(--accent)" }}><span className="h-0.5 w-5" style={{ background: "var(--accent)" }} />AGR (Rank) · lower is better</span>
+        <span className="inline-flex items-center gap-1.5" style={{ color: "var(--positive)" }}><span className="h-0.5 w-5" style={{ background: "var(--positive)" }} />Top 3 Pack %</span>
       </div>
       <table className="mt-4 w-full text-xs">
         <thead><tr className="text-left text-muted"><th className="py-1 font-medium">Scan</th><th className="py-1 text-right font-medium">AGR</th><th className="py-1 text-right font-medium">Top-3</th><th className="py-1 text-right font-medium">Share of voice</th><th className="py-1 text-right font-medium">Found</th></tr></thead>
