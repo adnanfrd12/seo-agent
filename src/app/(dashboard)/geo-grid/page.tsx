@@ -11,7 +11,7 @@ export default async function GeoGridPage() {
   if (!client) return null;
   const canEdit = ["owner", "admin"].includes(client.role);
   const supabase = await createClient();
-  const [{ scans, ready, businessName, hasLocation }, schedules, gbpKw, rankKw] = await Promise.all([
+  const [{ scans, ready, businessName, businessAddress, hasLocation }, schedules, gbpKw, rankKw] = await Promise.all([
     loadScans(supabase, client.id),
     loadSchedules(supabase, client.id),
     supabase.from("gbp_keyword_metrics").select("keyword, impressions").eq("client_id", client.id).order("month", { ascending: false }).order("impressions", { ascending: false, nullsFirst: false }).limit(60),
@@ -42,7 +42,7 @@ export default async function GeoGridPage() {
           { term: "Sources", text: "DataForSEO scans are run here (Pull Scan or the monthly re-scan). Local Brand Manager scans are imported from LBM." },
         ]} />
       <GeoGridWorkspace scans={scans} schedules={schedules} canEdit={canEdit} ready={ready} hasLocation={hasLocation}
-        businessName={businessName} suggestions={suggestions} rivals={rivals} today={new Date().toISOString().slice(0, 10)} />
+        businessName={businessName} businessAddress={businessAddress} suggestions={suggestions} rivals={rivals} today={new Date().toISOString().slice(0, 10)} />
     </>
   );
 }

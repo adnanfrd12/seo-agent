@@ -49,7 +49,7 @@ export async function pullScanAction(input: { keyword: string; size: number; rad
   } catch (e) { return fail(e); }
 }
 
-export interface PointDetail { row: number; col: number; lat: number; lng: number; rank: number | null; top: { title: string; rank: number }[] }
+export interface PointDetail { row: number; col: number; lat: number; lng: number; rank: number | null; top: { title: string; rank: number; cid: string | null; address: string | null; rating: number | null; reviews: number | null }[] }
 export interface Rival { name: string; cid: string | null; points: number; best: number; ranks: Ranks; metrics: Metrics }
 
 /** Anyone on the client: every point of a stored scan with its top 3, and the businesses seen (their own grids). */
@@ -61,7 +61,7 @@ export async function scanDetailAction(id: string): Promise<{ ok: true; points: 
   const size = Math.round(Math.sqrt(pts.length));
   return {
     ok: true,
-    points: pts.map((p) => ({ row: p.row, col: p.col, lat: p.lat, lng: p.lng, rank: p.rank, top: p.top.slice(0, 3).map((t) => ({ title: t.title, rank: t.rank })) })),
+    points: pts.map((p) => ({ row: p.row, col: p.col, lat: p.lat, lng: p.lng, rank: p.rank, top: p.top.slice(0, 10).map((t) => ({ title: t.title, rank: t.rank, cid: t.cid, address: t.address ?? null, rating: t.rating ?? null, reviews: t.reviews ?? null })) })),
     rivals: competitorsIn(pts, size),
   };
 }

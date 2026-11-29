@@ -60,6 +60,27 @@ export function band(rank: number | null): "top3" | "top10" | "top20" | "none" {
   return rank <= 3 ? "top3" : rank <= 10 ? "top10" : "top20";
 }
 
+/** Dot colours by rank (1 / 2-3 / 4-7 / 8-10 / 11-15 / 16-20 / not in the top 20). */
+export function rankColor(rank: number | null): { bg: string; text: string; border: string } {
+  if (rank == null || rank > 20) return { bg: "#64748b", text: "#ffffff", border: "#475569" };
+  return rank === 1 ? { bg: "#16a34a", text: "#ffffff", border: "#15803d" }
+    : rank <= 3 ? { bg: "#22c55e", text: "#ffffff", border: "#16a34a" }
+      : rank <= 7 ? { bg: "#84cc16", text: "#000000", border: "#65a30d" }
+        : rank <= 10 ? { bg: "#eab308", text: "#000000", border: "#ca8a04" }
+          : rank <= 15 ? { bg: "#f97316", text: "#ffffff", border: "#ea580c" }
+            : { bg: "#ef4444", text: "#ffffff", border: "#dc2626" };
+}
+export const RANK_LEGEND: { label: string; rank: number | null }[] = [
+  { label: "1", rank: 1 }, { label: "2–3", rank: 2 }, { label: "4–7", rank: 4 }, { label: "8–10", rank: 8 },
+  { label: "11–15", rank: 11 }, { label: "16–20", rank: 16 }, { label: "Not in top 20", rank: null },
+];
+
+/** What a rank at one point means for the business. */
+export function rankStatus(rank: number | null): { text: string; tone: "top" | "page1" | "low" | "none" } {
+  if (rank == null || rank > 20) return { text: "Not in the top 20 here", tone: "none" };
+  return rank <= 3 ? { text: "Top 3 Map Pack Spot!", tone: "top" } : rank <= 7 ? { text: "Page 1 Local Result", tone: "page1" } : { text: "Lower Local Ranking", tone: "low" };
+}
+
 /** Per point old -> new (same grid size only); positive `change` = moved up (a smaller rank number). */
 export function delta(before: Ranks, after: Ranks) {
   if (before.length !== after.length || before.some((row, i) => row.length !== after[i]?.length)) return null;

@@ -3,14 +3,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { assertBudget, recordSpend } from "@/lib/dataforseo/budget";
 import { dfsPost } from "@/lib/dataforseo/client";
 import { localIdentity, type Identity } from "@/lib/dataforseo/local";
-import { arr, num, str, type Ctx } from "@/lib/dataforseo/research";
+import { arr, num, obj, str, type Ctx } from "@/lib/dataforseo/research";
 import { estimate, gridPoints, metrics, NOT_FOUND, SCAN_WORKERS, type Ranks, type ScanView } from "./shared";
 
 /**
  * Geo-Grid Scans (server): one Google local search (DataForSEO Local Finder, top 20) per grid point around the client's
  * Business Profile, stored with the top 20 businesses at every point so any of them can be viewed later for free.
  */
-export interface TopEntry { title: string; cid: string | null; rank: number }
+export interface TopEntry { title: string; cid: string | null; rank: number; address?: string | null; rating?: number | null; reviews?: number | null }
 export interface ScanPoint { row: number; col: number; lat: number; lng: number; rank: number | null; top: TopEntry[] }
 export interface Target { name: string; cid: string | null }
 
@@ -33,6 +33,27 @@ export function ranksFor(points: ScanPoint[], size: number, t: Target): Ranks {
 }
 
 export class ScanError extends Error {}
+
+/** The organic local results of a Local Finder / Maps response, in order (sponsored listings left out). */
+export function organic(items: Record<string, unknown>[]) {
+  return items.filter((x) => (x.type === "local_pack" || x.type === "maps_search") && x.is_paid !== true);
+}
+
+/**
+ * The address line of a Local Finder result, read from its description
+ * ("Sponsored \n766A Industrial Boulevard · (281) 240-6409 \nClosed · Opens 9 AM Mon" -> "766A Industrial Boulevard").
+ */
+export function addressOf(description: unknown): string | null {
+  if (typeof description !== "string") return null;
+  const lines = description.split(/\n/).map((l) => l.trim()).filter((l) => l && !/^sponsored$/i.test(l));
+  for (const line of lines) {
+    if (/^(open|closed|opens|closes|temporarily|permanently|delivery|in-store|curbside|online|onsite)/i.test(line)) continue;
+    const parts = line.split(/\s*·\s*/).filter((x) => x && !/^\(?\+?\d[\d\s().-]{6,}$/.test(x) && !/years? in business/i.test(x));
+    const addr = parts.find((x) => /\d/.test(x) || /\b(st|rd|ave|blvd|dr|ln|way|hwy|pkwy|ct|suite|boulevard|street|road|avenue|drive|freeway|fwy)\b/i.test(x)) ?? parts[0];
+    if (addr) return addr.slice(0, 120);
+  }
+  return null;
+}
 
 /** Runs and stores one scan. `target` null = the client's own Business Profile. */
 export async function runScan(ctx: Ctx, input: {
@@ -65,15 +86,20 @@ export async function runScan(ctx: Ctx, input: {
         r = await dfsPost(ctx.clientId, "/serp/google/local_finder/live/advanced", { keyword, location_coordinate: `${p.lat},${p.lng},${SEARCHER_RADIUS_M}`, language_code: "en", depth: 20 });
       } catch { failed++; }
       cost += r?.cost ?? 0;
-      const items = arr(r?.result?.items).filter((x) => x.type === "local_pack" || x.type === "maps_search");
+      // organic listings only: sponsored ones (is_paid) take positions in the list but aren't map rankings,
+      // so the organic results are numbered 1, 2, 3... on their own (as rank trackers do)
+      const items = organic(arr(r?.result?.items));
       const top: TopEntry[] = items.slice(0, 20).map((x, k) => ({
         title: String(x.title ?? ""),
         // the client's own listing is tagged with its CID even when DataForSEO matched it by place id or website
         cid: str(x.cid) ?? (self && isMe(x) ? me.cid : null),
-        rank: num(x.rank_group) ?? k + 1,
+        rank: k + 1,
+        address: str(x.address) ?? addressOf(x.description),
+        rating: num(obj(x.rating).value),
+        reviews: num(obj(x.rating).votes_count),
       }));
-      const mine = self ? items.find(isMe) : null;
-      points.push({ ...p, rank: self ? (mine ? num(mine.rank_group) : null) : rankIn(top, target), top });
+      const mine = self ? items.findIndex(isMe) : -1;
+      points.push({ ...p, rank: self ? (mine >= 0 && mine < 20 ? mine + 1 : null) : rankIn(top, target), top });
     }
   };
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pts.length) }, worker));
@@ -117,14 +143,17 @@ function lbmRanks(v: unknown): Ranks {
 }
 
 /** Every scan of the client: this tab's own (DataForSEO) and Local Brand Manager's, newest first. */
-export async function loadScans(db: SupabaseClient, clientId: string): Promise<{ scans: ScanView[]; ready: boolean; businessName: string | null; hasLocation: boolean }> {
-  const [own, lbm, me] = await Promise.all([
+export async function loadScans(db: SupabaseClient, clientId: string): Promise<{ scans: ScanView[]; ready: boolean; businessName: string | null; businessAddress: string | null; hasLocation: boolean }> {
+  const [own, lbm, me, res] = await Promise.all([
     db.from("geogrid_scans").select("id, keyword, business_name, is_self, grid_size, radius_miles, center_lat, center_lng, ranks, agr, atgr, solv, sov, found, searched, scanned_at, tag, source, cost")
       .eq("client_id", clientId).order("scanned_at", { ascending: false }).limit(1000),
     db.from("gbp_geogrids").select("id, search_term, scanned_at, state, agr, atgr, solv, grid_size, point_distance, distance_measure, ranks, public_url")
       .eq("client_id", clientId).order("scanned_at", { ascending: false }).limit(1000),
     localIdentity(db, clientId).catch(() => null),
+    db.from("integration_resources").select("metadata").eq("client_id", clientId).eq("provider", "gbp").eq("is_selected", true).limit(1).maybeSingle(),
   ]);
+  const meta = (res.data?.metadata ?? {}) as { address?: unknown; lbm_location?: { address?: unknown } };
+  const businessAddress = typeof meta.address === "string" ? meta.address : typeof meta.lbm_location?.address === "string" ? meta.lbm_location.address : null;
   const center = me?.lat != null && me.lng != null ? { lat: me.lat, lng: me.lng } : null;
   const scans: ScanView[] = ((own.error ? [] : own.data ?? []) as DbScan[]).map((s) => ({
     id: s.id, source: "dataforseo", keyword: s.keyword, business: s.business_name, isSelf: s.is_self, size: s.grid_size, radiusMiles: n(s.radius_miles),
@@ -148,7 +177,7 @@ export async function loadScans(db: SupabaseClient, clientId: string): Promise<{
     });
   }
   scans.sort((a, b) => b.scannedAt.localeCompare(a.scannedAt));
-  return { scans, ready: !own.error, businessName: me?.name ?? null, hasLocation: center != null };
+  return { scans, ready: !own.error, businessName: me?.name ?? null, businessAddress, hasLocation: center != null };
 }
 
 /** One stored scan with every point and its top 20 (for the enlarged view and other businesses' grids). */

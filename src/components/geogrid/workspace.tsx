@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowUp, CalendarClock, Check, CheckSquare, Columns2, Download, ExternalLink, Loader2, Maximize2, Pause, Play, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Award, CalendarClock, Check, CheckSquare, Columns2, Download, ExternalLink, Info, Loader2, MapPin, Maximize2, Pause, Play, Plus, Search, Star, Trash2, X } from "lucide-react";
 import { addScheduleAction, pullScanAction, scanDetailAction, updateScheduleAction, type PointDetail, type Rival } from "@/app/(dashboard)/geo-grid/actions";
 import { ConfirmButton, Dialog, DialogBody, DialogFooter, dialogBtn } from "@/components/dashboard/dialog";
-import { estimate, GRID_SIZES, metrics, MONTH_DAYS, RADII_MILES, scanSeconds, type ScanView } from "@/lib/geogrid/shared";
+import { estimate, GRID_SIZES, gridPoints, metrics, MONTH_DAYS, RADII_MILES, rankColor, rankStatus, scanSeconds, type ScanView } from "@/lib/geogrid/shared";
 import { cn } from "@/lib/utils";
 import { CompareDialog, dayLabel } from "./compare";
 import { Legend, MapGrid } from "./map-grid";
@@ -26,8 +26,8 @@ function previousOf(s: ScanView, all: ScanView[]) {
   return all.find((x) => x.id !== s.id && x.scannedAt < s.scannedAt && x.keyword.toLowerCase() === s.keyword.toLowerCase() && x.business === s.business && x.size === s.size) ?? null;
 }
 
-export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation, businessName, suggestions, rivals, today }: {
-  scans: ScanView[]; schedules: ScheduleView[]; canEdit: boolean; ready: boolean; hasLocation: boolean; businessName: string | null;
+export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation, businessName, businessAddress, suggestions, rivals, today }: {
+  scans: ScanView[]; schedules: ScheduleView[]; canEdit: boolean; ready: boolean; hasLocation: boolean; businessName: string | null; businessAddress: string | null;
   suggestions: string[]; rivals: { name: string; cid: string | null }[]; today: string;
 }) {
   const router = useRouter();
@@ -37,7 +37,7 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
   const [picked, setPicked] = useState<string[]>([]);
   const [onlyPicked, setOnlyPicked] = useState(false);
   const [shown, setShown] = useState(FIRST);
-  const [open, setOpen] = useState<ScanView | null>(null);
+  const [open, setOpen] = useState<{ scan: ScanView; point: [number, number] | null } | null>(null);
   const [compare, setCompare] = useState<ScanView[] | null>(null);
   const [pull, setPull] = useState<{ keyword?: string; size?: number; radius?: number } | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -124,10 +124,14 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
                   <input type="checkbox" className="peer sr-only" checked={on} onChange={() => toggle(s.id)} aria-label={`Select scan of ${s.keyword} on ${dayLabel(s.scannedAt)}`} />
                   <span className={cn("grid size-full place-items-center rounded-lg", on ? "bg-accent text-accent-foreground" : "text-transparent")}><Check className="size-4" aria-hidden /></span>
                 </label>
-                <button type="button" onClick={() => setOpen(s)} className="block w-full p-3 pb-0 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label={`Enlarge scan of ${s.keyword} on ${dayLabel(s.scannedAt)}`}>
-                  <MapGrid ranks={s.ranks} center={s.center} radiusMiles={s.radiusMiles} labels={s.size <= 13} />
-                  <Maximize2 className="absolute right-5 top-5 size-4 text-secondary opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
-                </button>
+                {/* click anywhere to enlarge (centre point selected), or click a dot to open the inspector on that point */}
+                <div role="button" tabIndex={0} title="Click to enlarge heatmap · click a dot to inspect that point"
+                  onClick={() => setOpen({ scan: s, point: null })} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen({ scan: s, point: null }); } }}
+                  className="block w-full cursor-pointer p-3 pb-0 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label={`Enlarge scan of ${s.keyword} on ${dayLabel(s.scannedAt)}`}>
+                  <MapGrid ranks={s.ranks} center={s.center} radiusMiles={s.radiusMiles} labels={s.size <= 13} zoomHint focusDots={false} onPoint={(r, c) => setOpen({ scan: s, point: [r, c] })} />
+                </div>
+                <button type="button" onClick={() => setOpen({ scan: s, point: null })} title="Enlarge scan" aria-label="Enlarge scan"
+                  className="absolute right-5 top-5 z-10 grid size-7 place-items-center rounded-lg bg-white/90 text-slate-600 opacity-0 shadow-sm backdrop-blur-sm transition-opacity hover:text-accent group-hover:opacity-100 focus-visible:opacity-100"><Maximize2 className="size-4" aria-hidden /></button>
                 <div className="p-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -167,13 +171,14 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
             <button type="button" disabled={picked.length < 2} onClick={() => setCompare(selected)} title={picked.length < 2 ? "Select two or more scans" : undefined}
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-50"><Columns2 className="size-4" /> Compare</button>
             <button type="button" onClick={() => scansCsv(selected, "geo-grid-scans")} className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm hover:bg-white/10"><Download className="size-4" /> Export</button>
-            <button type="button" onClick={() => setPicked(view.map((s) => s.id))} className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm hover:bg-white/10"><CheckSquare className="size-4" /> Select all</button>
+            {picked.length < view.length && <button type="button" onClick={() => setPicked(view.map((s) => s.id))} className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm hover:bg-white/10"><CheckSquare className="size-4" /> Select all</button>}
             <button type="button" onClick={() => { setPicked([]); setOnlyPicked(false); }} className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm opacity-80 hover:bg-white/10"><X className="size-4" /> Clear</button>
           </div>
         </div>
       )}
 
-      {open && <ScanDialog scan={open} prev={previousOf(open, scans)} canEdit={canEdit && ready} onClose={() => setOpen(null)}
+      {open && <ScanDialog key={open.scan.id} scan={open.scan} address={businessAddress} initialPoint={open.point} prev={previousOf(open.scan, scans)} canEdit={canEdit && ready} onClose={() => setOpen(null)}
+        selected={picked.includes(open.scan.id)} onToggleSelect={() => toggle(open.scan.id)}
         onCompare={(list) => { setOpen(null); setCompare(list); }} onRescan={(s) => { setOpen(null); setPull({ keyword: s.keyword, size: s.size, radius: s.radiusMiles ?? undefined }); }} />}
       {compare && <CompareDialog open onClose={() => setCompare(null)} scans={compare} />}
       {pull && <PullDialog initial={pull} businessName={businessName} suggestions={suggestions} rivals={rivals} onClose={() => setPull(null)}
@@ -182,65 +187,151 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
   );
 }
 
-/* ------------------------------------------------------------------ enlarged scan */
-function ScanDialog({ scan, prev, canEdit, onClose, onCompare, onRescan }: {
-  scan: ScanView; prev: ScanView | null; canEdit: boolean; onClose: () => void; onCompare: (list: ScanView[]) => void; onRescan: (s: ScanView) => void;
+/* ------------------------------------------------------------------ enlarged scan: the Node Rank Inspector */
+function ScanDialog({ scan, address, initialPoint, prev, canEdit, selected, onToggleSelect, onClose, onCompare, onRescan }: {
+  scan: ScanView; address: string | null; initialPoint: [number, number] | null; prev: ScanView | null; canEdit: boolean;
+  selected: boolean; onToggleSelect: () => void; onClose: () => void; onCompare: (list: ScanView[]) => void; onRescan: (s: ScanView) => void;
 }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const size = scan.ranks.length;
+  const mid = Math.floor(size / 2);
+  const [sel, setSel] = useState<[number, number]>(initialPoint ?? [mid, mid]); // the centre point, like the reference
   const [detail, setDetail] = useState<{ points: PointDetail[]; rivals: Rival[] } | null>(null);
-  const [as, setAs] = useState<number>(-1); // -1 = the scanned business, else a rival
-  const [sel, setSel] = useState<[number, number] | null>(null);
+  const [loading, setLoading] = useState(scan.source === "dataforseo");
+  const [as, setAs] = useState(-1); // -1 = the scanned business, else a rival's grid
+  useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
   useEffect(() => {
     if (scan.source !== "dataforseo") return;
     let live = true;
-    void scanDetailAction(scan.id).then((r) => { if (live && r.ok) setDetail({ points: r.points, rivals: r.rivals }); });
+    void scanDetailAction(scan.id).then((r) => { if (!live) return; if (r.ok) setDetail({ points: r.points, rivals: r.rivals }); setLoading(false); });
     return () => { live = false; };
   }, [scan.id, scan.source]);
-  const rival = as >= 0 ? detail?.rivals[as] : null;
+
+  const rival = as >= 0 ? detail?.rivals[as] ?? null : null;
   const ranks = rival ? rival.ranks : scan.ranks;
   const m = rival ? rival.metrics : metrics(scan.ranks);
-  const shownAgr = rival ? m.agr : scan.agr ?? m.agr, shownAtgr = rival ? m.atgr : scan.atgr ?? m.atgr, shownSolv = rival ? m.solv : scan.solv ?? m.solv;
-  const point = sel && detail ? detail.points.find((p) => p.row === sel[0] && p.col === sel[1]) : null;
+  const agr = rival ? m.agr : scan.agr ?? m.agr, solv = rival ? m.solv : scan.solv ?? m.solv, sov = rival ? m.sov : scan.sov ?? m.sov;
+  const rank = ranks[sel[0]]?.[sel[1]] ?? null;
+  const color = rankColor(rank), status = rankStatus(rank);
+  const pts = useMemo(() => (scan.center && scan.radiusMiles ? gridPoints(scan.center.lat, scan.center.lng, size, scan.radiusMiles) : []), [scan.center, scan.radiusMiles, size]);
+  const point = detail?.points.find((p) => p.row === sel[0] && p.col === sel[1]) ?? null;
+  const ll = point ?? pts[sel[0] * size + sel[1]] ?? null;
+  const targetName = rival ? rival.name : scan.business;
+  const isTarget = (t: PointDetail["top"][number]) => (rival ? (rival.cid ? t.cid === rival.cid : t.title === rival.name) : point?.rank != null && t.rank === point.rank);
+  // arrow keys move the selection around the grid
+  const onKey = (e: React.KeyboardEvent) => {
+    const k = e.key, d = k === "ArrowUp" ? [-1, 0] : k === "ArrowDown" ? [1, 0] : k === "ArrowLeft" ? [0, -1] : k === "ArrowRight" ? [0, 1] : null;
+    if (!d || (e.target as HTMLElement).tagName === "SELECT") return;
+    e.preventDefault();
+    setSel(([r, c]) => [Math.min(size - 1, Math.max(0, r + d[0])), Math.min(size - 1, Math.max(0, c + d[1]))]);
+  };
 
   return (
-    <Dialog open onClose={onClose} size="lg" title={scan.keyword}
-      description={`${rival ? rival.name : scan.business} · ${dayLabel(scan.scannedAt)} · ${scan.size}×${scan.size} grid${scan.radiusMiles ? `, ${scan.radiusMiles} mi radius` : ""} · ${scan.source === "lbm" ? "Local Brand Manager" : "DataForSEO"}${scan.tag ? ` · ${scan.tag}` : ""}`}>
-      <DialogBody className="grid gap-4 text-foreground md:grid-cols-[minmax(0,1fr)_15rem]">
-        <div>
-          <MapGrid ranks={ranks} center={scan.center} radiusMiles={scan.radiusMiles} selected={sel} onPoint={detail ? (r, c) => setSel([r, c]) : undefined} />
-          <Legend className="mt-2" />
-        </div>
-        <div className="space-y-3 text-sm">
+    <dialog ref={ref} onCancel={(e) => { e.preventDefault(); onClose(); }} onClose={onClose} onKeyDown={onKey}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }} aria-label={`${scan.keyword}: Node Rank Inspector`}
+      className="app-dialog m-auto max-h-[92dvh] w-[calc(100%-2rem)] max-w-6xl overflow-hidden rounded-2xl border border-border bg-surface p-0 text-foreground shadow-2xl backdrop:bg-slate-900/70 backdrop:backdrop-blur-sm">
+      <div className="flex max-h-[92dvh] flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+        {/* left: the grid */}
+        <div className="flex min-w-0 flex-1 flex-col border-b border-border bg-surface-sunken p-5 lg:overflow-y-auto lg:border-b-0 lg:border-r">
+          <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-bold">{scan.keyword}</h2>
+                <span className="rounded-md border border-accent/30 bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent">{size}x{size} Grid{scan.radiusMiles ? ` (${scan.radiusMiles} mi radius)` : ""}</span>
+                <span className="rounded-md bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary">{scan.source === "lbm" ? "Local Brand Manager" : "DataForSEO"}{scan.tag ? ` · ${scan.tag}` : ""}</span>
+              </div>
+              <p className="mt-0.5 flex items-center gap-1 text-xs text-muted"><MapPin className="size-3.5 shrink-0" aria-hidden />{targetName}{address && !rival ? ` • ${address}` : ""}</p>
+            </div>
+            <button type="button" onClick={onToggleSelect} className={cn("rounded-lg px-3 py-1.5 text-xs font-medium transition-colors", selected ? "bg-accent text-accent-foreground hover:opacity-90" : "border border-border-strong bg-surface hover:border-accent")}>
+              {selected ? "✓ Selected for Compare" : "+ Select to Compare"}
+            </button>
+          </div>
           {detail && detail.rivals.length > 0 && (
-            <label className="block text-xs text-muted">Show the grid of
-              <select value={as} onChange={(e) => setAs(Number(e.target.value))} className="mt-1 block w-full rounded-lg border border-border bg-background px-2 py-1.5 text-sm text-foreground">
+            <label className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted">Show the grid of
+              <select value={as} onChange={(e) => setAs(Number(e.target.value))} className="max-w-full rounded-lg border border-border bg-surface px-2 py-1 text-xs text-foreground">
                 <option value={-1}>{scan.business}{scan.isSelf ? " (you)" : ""}</option>
-                {detail.rivals.map((r, i) => r.name !== scan.business && <option key={`${r.name}-${i}`} value={i}>{r.name} · {r.points} pts</option>)}
+                {detail.rivals.map((r, i) => r.name !== scan.business && <option key={`${r.name}-${i}`} value={i}>{r.name} · seen at {r.points} points</option>)}
               </select>
             </label>
           )}
-          <dl className="grid grid-cols-2 gap-2">
-            {([["AGR", f2(shownAgr), "Average rank where it appears"], ["ATGR", f2(shownAtgr), "Average over all points (not found = 21)"], ["Top-3 coverage", pct(shownSolv), "Points in the map pack"], ["Share of voice", pct(m.sov), "Weighted visibility"]] as const).map(([k, v, h]) => (
-              <div key={k} className="rounded-lg border border-hairline p-2" title={h}><dt className="text-[11px] text-muted">{k}</dt><dd className="font-semibold tabular-nums">{v}</dd></div>
-            ))}
-          </dl>
-          <p className="text-xs text-muted">Found at {m.found} of {m.searched} points{scan.cost ? ` · cost ${money(scan.cost)}` : ""}</p>
-          {point ? (
-            <div className="rounded-lg border border-hairline p-2.5">
-              <p className="text-xs font-semibold">Point {point.row + 1}, {point.col + 1}: {rival ? `${rival.name} ` : ""}{ranks[point.row]?.[point.col] ? `#${ranks[point.row][point.col]}` : "not in top 20"}</p>
-              <p className="mb-1 text-[11px] text-muted">{point.lat.toFixed(4)}, {point.lng.toFixed(4)}</p>
-              <ol className="space-y-0.5 text-xs">{point.top.map((t) => <li key={t.rank} className="truncate"><span className="text-muted">{t.rank}.</span> {t.title}</li>)}</ol>
-            </div>
-          ) : detail ? <p className="text-xs text-muted">Click a point to see who ranks there.</p>
-            : scan.source === "dataforseo" ? <p className="flex items-center gap-1.5 text-xs text-muted"><Loader2 className="size-3 animate-spin" /> Loading the businesses at each point…</p> : null}
-          {scan.publicUrl && <a href={scan.publicUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium underline">Local Brand Manager report <ExternalLink className="size-3" /></a>}
+          <div className="mx-auto my-auto w-full max-w-[520px]">
+            <MapGrid ranks={ranks} center={scan.center} radiusMiles={scan.radiusMiles} selected={sel} onPoint={(r, c) => setSel([r, c])} className="rounded-xl border border-border shadow-inner" />
+          </div>
+          <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-xs text-muted"><Info className="size-3.5 shrink-0 text-accent" aria-hidden />Click any numbered circle on the grid (or use the arrow keys) to inspect local Google Business Profile rankings at that location.</p>
+          <Legend className="mt-2 justify-center" />
         </div>
-      </DialogBody>
-      <DialogFooter>
-        {prev && <button type="button" className={dialogBtn.secondary} onClick={() => onCompare([prev, scan])}><Columns2 className="size-4" /> Compare with {dayLabel(prev.scannedAt)}</button>}
-        {canEdit && <button type="button" className={dialogBtn.secondary} onClick={() => onRescan(scan)}><Plus className="size-4" /> Scan again</button>}
-        <button type="button" className={dialogBtn.primary} onClick={onClose}>Done</button>
-      </DialogFooter>
-    </Dialog>
+
+        {/* right: the inspector */}
+        <div className="flex w-full flex-col bg-surface lg:w-[420px] lg:overflow-hidden">
+          <div className="flex items-start justify-between border-b border-hairline bg-surface-sunken/50 px-5 py-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">Scan details • {dayLabel(scan.scannedAt)}</p>
+              <h3 className="text-base font-bold">Node Rank Inspector</h3>
+            </div>
+            <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-muted hover:bg-surface-muted hover:text-foreground"><X className="size-5" /></button>
+          </div>
+          <div className="border-b border-hairline bg-surface-sunken/30 p-5">
+            <div className="flex items-center gap-4">
+              <div className="grid size-14 shrink-0 place-items-center rounded-2xl border text-xl font-extrabold shadow-sm" style={{ backgroundColor: color.bg, color: color.text, borderColor: color.border }}>
+                {rank == null ? "20+" : `#${rank}`}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded bg-surface-muted px-2 py-0.5 font-mono text-xs font-semibold text-secondary">Row {sel[0] + 1}, Col {sel[1] + 1}</span>
+                  {ll && <span className="text-xs text-muted">{ll.lat.toFixed(5)}, {ll.lng.toFixed(5)}</span>}
+                </div>
+                <p className={cn("mt-1 flex items-center gap-1 text-sm font-semibold", status.tone === "top" ? "text-positive" : status.tone === "page1" ? "text-lime-700 dark:text-lime-400" : status.tone === "low" ? "text-amber-700 dark:text-amber-400" : "text-muted")}>
+                  {status.tone === "top" && <Award className="size-4" aria-hidden />}{status.text}
+                </p>
+                {ll && <a href={`https://www.google.com/maps/search/${encodeURIComponent(scan.keyword)}/@${ll.lat},${ll.lng},14z`} target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline">Search from here on Google Maps <ExternalLink className="size-3" /></a>}
+              </div>
+            </div>
+            <div className="mt-4 grid grid-cols-3 gap-2 border-t border-hairline pt-3 text-center">
+              {([["Scan AGR", f2(agr)], ["Share of Voice", pct(sov)], ["Top 3 Pack %", pct(solv)]] as const).map(([k, v]) => (
+                <div key={k} className="rounded-lg border border-hairline bg-surface p-2"><span className="block text-xs text-muted">{k}</span><span className="font-mono text-sm font-bold">{v}</span></div>
+              ))}
+            </div>
+            <p className="mt-2 text-[11px] text-muted">Found at {m.found} of {m.searched} points{rival ? ` · ${rival.name}` : ""}{scan.cost ? ` · scan cost ${money(scan.cost)}` : ""}</p>
+          </div>
+          <div className="min-h-0 flex-1 p-5 lg:overflow-y-auto">
+            <h4 className="mb-3 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-muted"><span>Map pack competitors at this point</span><span className="font-normal normal-case text-faint">Top 10</span></h4>
+            {loading ? <p className="flex items-center gap-1.5 text-xs text-muted"><Loader2 className="size-3.5 animate-spin" /> Loading the businesses at each point…</p>
+              : !point ? <p className="rounded-xl border border-dashed border-border p-3 text-xs text-muted">{scan.source === "lbm" ? "Local Brand Manager only shares your rank at each point, not who else ranks there. Pull a scan here to see the top 10 at every point." : "No results stored for this point."}</p>
+                : point.top.length === 0 ? <p className="text-xs text-muted">Google returned no businesses at this point.</p> : (
+                  <ul className="space-y-2">
+                    {point.top.map((t) => {
+                      const me = isTarget(t);
+                      return (
+                        <li key={t.rank} className={cn("rounded-xl border p-3 text-xs transition-colors", me ? "border-accent/40 bg-accent-soft/60 ring-1 ring-accent/30" : "border-hairline bg-surface hover:border-border")}>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex min-w-0 items-start gap-2">
+                              <span className={cn("grid size-5 shrink-0 place-items-center rounded-md font-mono text-[11px] font-bold", t.rank <= 3 ? "bg-emerald-600 text-white" : "bg-surface-muted text-secondary")}>{t.rank}</span>
+                              <div className="min-w-0">
+                                <span className={cn("block text-sm font-semibold", me && "font-bold")}>{t.title}{me && <span className="text-accent"> ⭐ ({rival ? "Shown business" : "Your Business"})</span>}</span>
+                                {t.address && <span className="mt-0.5 block text-[11px] text-muted">{t.address}</span>}
+                              </div>
+                            </div>
+                            {t.rating != null && (
+                              <span className="flex shrink-0 items-center gap-1 rounded border border-hairline bg-surface-sunken px-1.5 py-0.5">
+                                <Star className="size-3 fill-amber-400 text-amber-400" aria-hidden /><b>{t.rating.toFixed(1)}</b>{t.reviews != null && <span className="text-muted">({t.reviews})</span>}
+                              </span>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+            {point && point.top.length > 0 && point.top.every((t) => t.rating == null && !t.address) && <p className="mt-3 text-[11px] text-faint">Ratings and addresses are stored for scans pulled from now on.</p>}
+          </div>
+          <div className="flex flex-wrap justify-end gap-2 border-t border-hairline bg-surface-sunken px-5 py-3">
+            {scan.publicUrl && <a href={scan.publicUrl} target="_blank" rel="noopener noreferrer" className={dialogBtn.ghost}>LBM report <ExternalLink className="size-3.5" /></a>}
+            {prev && <button type="button" className={dialogBtn.secondary} onClick={() => onCompare([prev, scan])}><Columns2 className="size-4" /> Compare with {dayLabel(prev.scannedAt)}</button>}
+            {canEdit && <button type="button" className={dialogBtn.secondary} onClick={() => onRescan(scan)}><Plus className="size-4" /> Scan again</button>}
+          </div>
+        </div>
+      </div>
+    </dialog>
   );
 }
 
@@ -254,20 +345,28 @@ function PullDialog({ initial, businessName, suggestions, rivals, onClose, onDon
   const [keyword, setKeyword] = useState(initial.keyword ?? "");
   const [size, setSize] = useState(initial.size ?? 9);
   const [radius, setRadius] = useState(initial.radius ?? 5);
-  const [tag, setTag] = useState("");
+  const [tag, setTag] = useState(() => new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }));
+  const [progress, setProgress] = useState(0);
   const [monthly, setMonthly] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const self = who === "self";
   const target = self ? null : who === "other" ? { name: other.trim(), cid: null } : rivals[Number(who)] ?? null;
   const secs = scanSeconds(size);
+  // progress while the searches run (the real duration is about scanSeconds; it stops at 95 % until the result is in)
+  useEffect(() => {
+    if (!pending) return;
+    const t0 = Date.now();
+    const id = setInterval(() => setProgress(Math.min(95, Math.round(((Date.now() - t0) / 1000 / secs) * 100))), 400);
+    return () => { clearInterval(id); setProgress(0); };
+  }, [pending, secs]);
   const submit = () => start(async () => {
     setErr(null);
     const r = await pullScanAction({ keyword, size, radiusMiles: radius, target, tag, monthly: self && monthly });
     if (r.ok) onDone(r.message); else setErr(r.error);
   });
   return (
-    <Dialog open onClose={onClose} busy={pending} title="Pull new geo-grid scan" description="One Google Maps search from every grid point around your Business Profile location (DataForSEO).">
+    <Dialog open onClose={onClose} busy={pending} title="Pull new geo-grid scan" description="One Google local search (the full map results list, top 20) from every grid point around your Business Profile location (DataForSEO).">
       <DialogBody className="space-y-3 text-foreground">
         <label className={label}>Target business
           <select value={who} onChange={(e) => setWho(e.target.value)} className={field}>
@@ -303,12 +402,20 @@ function PullDialog({ initial, businessName, suggestions, rivals, onClose, onDon
           </label>
         )}
         <p className="rounded-lg bg-surface-sunken px-3 py-2 text-xs text-secondary">{size * size} Google local searches · about <b>{money(estimate(size))}</b> of DataForSEO budget · takes about {secs < 60 ? `${secs} seconds` : `${Math.round(secs / 60)} minute${secs >= 90 ? "s" : ""}`}.{!self && " A competitor's rank is read from the same results."}</p>
+        {pending && (
+          <div className="rounded-lg border border-accent/20 bg-accent-soft/40 p-3" role="status">
+            <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-accent">
+              <span className="flex items-center gap-1.5"><Loader2 className="size-3.5 animate-spin" /> Querying Google for the {size * size} grid points…</span><span>{progress}%</span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-accent/15"><div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${progress}%` }} /></div>
+          </div>
+        )}
         {err && <p role="alert" className="text-sm text-negative">{err}</p>}
       </DialogBody>
       <DialogFooter>
         <button type="button" className={dialogBtn.secondary} onClick={onClose} disabled={pending}>Cancel</button>
         <button type="button" className={dialogBtn.primary} onClick={submit} disabled={pending || keyword.trim().length < 2 || (who === "other" && other.trim().length < 2)}>
-          {pending ? <><Loader2 className="size-4 animate-spin" /> Scanning…</> : "Pull Scan"}
+          {pending ? <><Loader2 className="size-4 animate-spin" /> Fetching grid…</> : "Pull Scan"}
         </button>
       </DialogFooter>
     </Dialog>

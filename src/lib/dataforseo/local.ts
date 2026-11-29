@@ -200,9 +200,10 @@ export async function runGrid(ctx: Ctx, me: Identity, keyword: string, size: 3 |
     }));
     for (const { p, r } of batch) {
       cost += r.cost;
-      const items = arr(r.result?.items).filter((x) => x.type === "local_pack" || x.type === "maps_search");
-      const mine = items.find(match);
-      points.push({ ...p, rank: mine ? num(mine.rank_group) : null, top: items.slice(0, 3).map((x) => String(x.title ?? "")), topCids: items.slice(0, 3).map((x) => str(x.cid)) });
+      // organic listings only (sponsored ones take list positions but aren't map rankings), numbered 1, 2, 3...
+      const items = arr(r.result?.items).filter((x) => (x.type === "local_pack" || x.type === "maps_search") && x.is_paid !== true);
+      const mine = items.findIndex(match);
+      points.push({ ...p, rank: mine >= 0 && mine < 20 ? mine + 1 : null, top: items.slice(0, 3).map((x) => String(x.title ?? "")), topCids: items.slice(0, 3).map((x) => str(x.cid)) });
     }
   }
   await recordSpend(ctx.admin, ctx.clientId, "maps_grid", cost, ctx.source);

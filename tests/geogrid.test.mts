@@ -44,3 +44,19 @@ test("takeaways describe the change from the first to the latest scan", () => {
   assert.ok(notes.some((n) => n.startsWith("Average grid rank improved")));
   assert.ok(notes.some((n) => n.startsWith("9 points improved")));
 });
+
+test("organic results only, and the address read from a Local Finder description", async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL ??= "https://example.supabase.co";
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??= "x";
+  process.env.SUPABASE_SERVICE_ROLE_KEY ??= "x";
+  const { addressOf, organic } = await import("@/lib/geogrid/run");
+  const items = [
+    { type: "local_pack", title: "A", is_paid: false }, { type: "local_pack", title: "Ad", is_paid: true },
+    { type: "local_pack", title: "B" }, { type: "organic", title: "web" },
+  ];
+  assert.deepEqual(organic(items).map((x) => x.title), ["A", "B"]);
+  assert.equal(addressOf("Sponsored \n766A Industrial Boulevard · (281) 240-6409 \nClosed · Opens 9 AM Mon \nDelivery \n"), "766A Industrial Boulevard");
+  assert.equal(addressOf("10+ years in business · Houston, TX · (281) 555-0100\nOpen 24 hours"), "Houston, TX");
+  assert.equal(addressOf("Open 24 hours"), null);
+  assert.equal(addressOf(null), null);
+});
