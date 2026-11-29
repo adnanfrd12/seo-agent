@@ -34,7 +34,16 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
   const [q, setQ] = useState("");
   const [kw, setKw] = useState("");
   const [sort, setSort] = useState<Sort>("newest");
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string[]>(() => {
+    // the most recent keyword that has 2+ comparable scans (same business and grid size): its newest 3
+    for (const last of scans) {
+      const same = scans.filter((x) => x.keyword.toLowerCase() === last.keyword.toLowerCase() && x.business === last.business && x.size === last.size);
+      if (same.length >= 2) return same.slice(0, 3).map((x) => x.id);
+    }
+    return [];
+  });
+  const [exportOpen, setExportOpen] = useState(false);
+  const [compareView, setCompareView] = useState<"side" | "delta" | "trend">("side");
   const [onlyPicked, setOnlyPicked] = useState(false);
   const [shown, setShown] = useState(FIRST);
   const [open, setOpen] = useState<{ scan: ScanView; point: [number, number] | null } | null>(null);
@@ -163,16 +172,44 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
 
       <Schedules today={today} schedules={schedules} canEdit={canEdit && ready} suggestions={suggestions} onScan={(s) => setPull({ keyword: s.keyword, size: s.size, radius: s.radiusMiles })} />
 
-      {/* floating selection bar */}
+      {/* floating selection bar (as in the reference: dark bar, count, Compare, Export, Select All, Clear) */}
       {picked.length > 0 && (
-        <div className="fixed inset-x-0 bottom-5 z-40 flex justify-center px-4 print:hidden">
-          <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-foreground px-4 py-2.5 text-surface shadow-2xl">
-            <span className="flex items-center gap-2 pr-2 text-sm font-semibold"><span className="size-2 rounded-full bg-accent" />{picked.length} selected</span>
-            <button type="button" disabled={picked.length < 2} onClick={() => setCompare(selected)} title={picked.length < 2 ? "Select two or more scans" : undefined}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-50"><Columns2 className="size-4" /> Compare</button>
-            <button type="button" onClick={() => scansCsv(selected, "geo-grid-scans")} className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm hover:bg-white/10"><Download className="size-4" /> Export</button>
-            {picked.length < view.length && <button type="button" onClick={() => setPicked(view.map((s) => s.id))} className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm hover:bg-white/10"><CheckSquare className="size-4" /> Select all</button>}
-            <button type="button" onClick={() => { setPicked([]); setOnlyPicked(false); }} className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm opacity-80 hover:bg-white/10"><X className="size-4" /> Clear</button>
+        <div className="fixed bottom-6 left-1/2 z-40 -translate-x-1/2 print:hidden">
+          <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-foreground px-4 py-2.5 text-surface shadow-2xl backdrop-blur-md">
+            <div className="flex items-center gap-2 pl-1 pr-2">
+              <span className="relative flex size-2.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" /><span className="relative inline-flex size-2.5 rounded-full bg-accent" /></span>
+              <span className="whitespace-nowrap text-sm font-semibold">{picked.length} selected</span>
+            </div>
+            <div className="h-5 w-px bg-surface/20" />
+            <button type="button" disabled={picked.length < 2} onClick={() => setCompare(selected)} title={picked.length < 2 ? "Select at least 2 scans to compare" : "Compare selected scans"}
+              className={cn("flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium shadow-sm transition-all", picked.length >= 2 ? "cursor-pointer bg-accent text-accent-foreground hover:opacity-90 active:scale-95" : "cursor-not-allowed bg-accent/30 text-accent-foreground/60")}>
+              <Columns2 className="size-4" /> Compare
+            </button>
+            <div className="relative">
+              <button type="button" onClick={() => setExportOpen((v) => !v)} aria-expanded={exportOpen} aria-haspopup="menu" title="Export comparison report"
+                className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium text-surface/75 transition-colors hover:bg-surface/10 hover:text-surface"><Download className="size-4" /><span className="hidden sm:inline">Export</span></button>
+              {exportOpen && (
+                <div role="menu" className="absolute bottom-full left-1/2 mb-3 w-72 -translate-x-1/2 overflow-hidden rounded-xl border border-white/10 bg-foreground p-1.5 text-sm shadow-2xl">
+                  {([
+                    ["Comparison report", "Side-by-Side, Rank Delta Matrix and AGR Trend", () => setCompare(selected)],
+                    ["Rank Delta Matrix", "The rank change at every grid point", () => setCompare(selected), "delta"],
+                    ["AGR Trend", "AGR and top-3 coverage over time", () => setCompare(selected), "trend"],
+                    ["Download CSV", "Every point of the selected scans", () => scansCsv(selected, "geo-grid-scans")],
+                    ["Print / Save as PDF", "Opens the report, then the print dialog", () => { setCompare(selected); setTimeout(() => window.print(), 700); }],
+                  ] as [string, string, () => void, ("delta" | "trend")?][]).map(([l, sub, fn, v]) => (
+                    <button key={l} role="menuitem" type="button" onClick={() => { setExportOpen(false); setCompareView(v ?? "side"); fn(); }}
+                      className="block w-full rounded-lg px-3 py-2 text-left hover:bg-surface/10">
+                      <span className="block font-medium text-surface">{l}</span><span className="block text-xs text-surface/60">{sub}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {picked.length < view.length && (
+              <button type="button" onClick={() => setPicked(view.map((s) => s.id))} className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-surface/75 transition-colors hover:bg-surface/10 hover:text-surface"><CheckSquare className="size-3.5" /><span className="hidden sm:inline">Select All</span></button>
+            )}
+            <div className="h-4 w-px bg-surface/20" />
+            <button type="button" onClick={() => { setPicked([]); setOnlyPicked(false); setExportOpen(false); }} className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-surface/60 transition-colors hover:bg-surface/10 hover:text-rose-400"><X className="size-3.5" /> Clear</button>
           </div>
         </div>
       )}
@@ -180,7 +217,7 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
       {open && <ScanDialog key={open.scan.id} scan={open.scan} address={businessAddress} initialPoint={open.point} prev={previousOf(open.scan, scans)} canEdit={canEdit && ready} onClose={() => setOpen(null)}
         selected={picked.includes(open.scan.id)} onToggleSelect={() => toggle(open.scan.id)}
         onCompare={(list) => { setOpen(null); setCompare(list); }} onRescan={(s) => { setOpen(null); setPull({ keyword: s.keyword, size: s.size, radius: s.radiusMiles ?? undefined }); }} />}
-      {compare && <CompareDialog open onClose={() => setCompare(null)} scans={compare} />}
+      {compare && <CompareDialog key={compareView} initialView={compareView} onClose={() => { setCompare(null); setCompareView("side"); }} scans={compare} />}
       {pull && <PullDialog initial={pull} businessName={businessName} suggestions={suggestions} rivals={rivals} onClose={() => setPull(null)}
         onDone={(m) => { setPull(null); setFlash(m); router.refresh(); }} />}
     </div>

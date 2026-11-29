@@ -7,6 +7,7 @@ import { NOT_IN_PLAN, toolAllowed } from "./pages";
 import { tools as aiWork } from "./domains/ai-work";
 import { tools as contentOps } from "./domains/content-ops";
 import { tools as data } from "./domains/data";
+import { tools as geoGrid } from "./domains/geo-grid";
 import { tools as roadmap } from "./domains/roadmap";
 import { tools as searchConfig } from "./domains/search-config";
 import { tools as seoRuns } from "./domains/seo-runs";
@@ -19,7 +20,7 @@ export type { NovaCtx, ToolOutcome } from "./kit";
  * Read tools run immediately. Write tools only prepare a change: it becomes a pending action that the user
  * confirms in the chat, and runConfirmed() executes it for that user and client, once.
  */
-const ALL: NovaTool[] = [...data, ...roadmap, ...aiWork, ...tracking, ...searchConfig, ...seoRuns, ...contentOps];
+const ALL: NovaTool[] = [...data, ...roadmap, ...aiWork, ...tracking, ...searchConfig, ...seoRuns, ...contentOps, ...geoGrid];
 const BY_NAME = new Map<string, NovaTool>();
 for (const t of ALL) {
   if (BY_NAME.has(t.name)) throw new Error(`Duplicate Nova tool name: ${t.name}`);
