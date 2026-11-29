@@ -175,7 +175,7 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
       {/* floating selection bar (as in the reference: dark bar, count, Compare, Export, Select All, Clear) */}
       {picked.length > 0 && (
         <div className="fixed bottom-6 left-1/2 z-40 -translate-x-1/2 print:hidden">
-          <div className="flex items-center gap-3 rounded-2xl border border-accent/25 bg-surface px-4 py-2.5 text-foreground ring-1 ring-accent/10 shadow-2xl backdrop-blur-md">
+          <div className="flex items-center gap-3 rounded-2xl border border-border-strong bg-background px-4 py-2.5 text-foreground shadow-2xl backdrop-blur-md">
             <div className="flex items-center gap-2 pl-1 pr-2">
               <span className="relative flex size-2.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" /><span className="relative inline-flex size-2.5 rounded-full bg-accent" /></span>
               <span className="whitespace-nowrap text-sm font-semibold">{picked.length} selected</span>
@@ -187,9 +187,9 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
             </button>
             <div className="relative">
               <button type="button" onClick={() => setExportOpen((v) => !v)} aria-expanded={exportOpen} aria-haspopup="menu" title="Export comparison report"
-                className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium text-secondary transition-colors hover:bg-accent-soft hover:text-foreground"><Download className="size-4" /><span className="hidden sm:inline">Export</span></button>
+                className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"><Download className="size-4" /><span className="hidden sm:inline">Export</span></button>
               {exportOpen && (
-                <div role="menu" className="absolute bottom-full left-1/2 mb-3 w-72 -translate-x-1/2 overflow-hidden rounded-xl border border-border bg-surface p-1.5 text-sm shadow-2xl">
+                <div role="menu" className="absolute bottom-full left-1/2 mb-3 w-72 -translate-x-1/2 overflow-hidden rounded-xl border border-border-strong bg-background p-1.5 text-sm shadow-2xl">
                   {([
                     ["Comparison report", "Side-by-Side, Rank Delta Matrix and AGR Trend", () => setCompare(selected)],
                     ["Rank Delta Matrix", "The rank change at every grid point", () => setCompare(selected), "delta"],
@@ -198,7 +198,7 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
                     ["Print / Save as PDF", "Opens the report, then the print dialog", () => { setCompare(selected); setTimeout(() => window.print(), 700); }],
                   ] as [string, string, () => void, ("delta" | "trend")?][]).map(([l, sub, fn, v]) => (
                     <button key={l} role="menuitem" type="button" onClick={() => { setExportOpen(false); setCompareView(v ?? "side"); fn(); }}
-                      className="block w-full rounded-lg px-3 py-2 text-left hover:bg-accent-soft">
+                      className="block w-full rounded-lg px-3 py-2 text-left hover:bg-surface-muted">
                       <span className="block font-medium text-foreground">{l}</span><span className="block text-xs text-muted">{sub}</span>
                     </button>
                   ))}
@@ -206,7 +206,7 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
               )}
             </div>
             {picked.length < view.length && (
-              <button type="button" onClick={() => setPicked(view.map((s) => s.id))} className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-secondary transition-colors hover:bg-accent-soft hover:text-foreground"><CheckSquare className="size-3.5" /><span className="hidden sm:inline">Select All</span></button>
+              <button type="button" onClick={() => setPicked(view.map((s) => s.id))} className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground"><CheckSquare className="size-3.5" /><span className="hidden sm:inline">Select All</span></button>
             )}
             <div className="h-4 w-px bg-border" />
             <button type="button" onClick={() => { setPicked([]); setOnlyPicked(false); setExportOpen(false); }} className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-negative/10 hover:text-negative"><X className="size-3.5" /> Clear</button>
