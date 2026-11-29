@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { AUTO_SHARE, BudgetError, runBudgets } from "@/lib/dataforseo/budget";
 import { serverEnv } from "@/lib/env";
 import { runScan } from "@/lib/geogrid/run";
-import { estimate, MONTH_DAYS } from "@/lib/geogrid/shared";
+import { estimate, MONTH_DAYS, scanSeconds } from "@/lib/geogrid/shared";
 import { loggedRun } from "@/lib/jobs/log";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -35,8 +35,8 @@ async function handle(request: NextRequest) {
       const budgets = runBudgets(admin);
       let scanned = 0, waiting = 0, failed = 0;
       for (const s of data ?? []) {
-        // a 13 x 13 scan takes about a minute and a half
-        if (Date.now() > deadline - 100_000) { waiting++; continue; }
+        // only start a scan that can finish before the run's time limit (a 13 x 13 takes about two minutes)
+        if (Date.now() + scanSeconds(s.grid_size) * 1000 > deadline) { waiting++; continue; }
         if ((await budgets.under(s.client_id, AUTO_SHARE, estimate(s.grid_size))) !== true) { waiting++; continue; }
         try {
           await runScan({ admin, clientId: s.client_id, source: "auto" }, { keyword: s.keyword, size: s.grid_size, radiusMiles: Number(s.radius_miles), source: "monthly", tag: "Monthly" });

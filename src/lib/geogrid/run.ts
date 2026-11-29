@@ -4,17 +4,21 @@ import { assertBudget, recordSpend } from "@/lib/dataforseo/budget";
 import { dfsPost } from "@/lib/dataforseo/client";
 import { localIdentity, type Identity } from "@/lib/dataforseo/local";
 import { arr, num, str, type Ctx } from "@/lib/dataforseo/research";
-import { estimate, gridPoints, metrics, NOT_FOUND, type Ranks, type ScanView } from "./shared";
+import { estimate, gridPoints, metrics, NOT_FOUND, SCAN_WORKERS, type Ranks, type ScanView } from "./shared";
 
 /**
- * Geo-Grid Scans (server): one Google Maps search (DataForSEO, top 20) per grid point around the client's
+ * Geo-Grid Scans (server): one Google local search (DataForSEO Local Finder, top 20) per grid point around the client's
  * Business Profile, stored with the top 20 businesses at every point so any of them can be viewed later for free.
  */
 export interface TopEntry { title: string; cid: string | null; rank: number }
 export interface ScanPoint { row: number; col: number; lat: number; lng: number; rank: number | null; top: TopEntry[] }
 export interface Target { name: string; cid: string | null }
 
-const CONCURRENCY = 10;
+const CONCURRENCY = SCAN_WORKERS;
+/** stop starting searches after this (the page action and the cron have 300 s) */
+const TIME_LIMIT_MS = 230_000;
+/** the simulated searcher's location accuracy around each point, meters (DataForSEO minimum is 199.9) */
+const SEARCHER_RADIUS_M = 200;
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 /** Rank of a business in one point's results: by Maps CID, else by name. */
@@ -46,16 +50,22 @@ export async function runScan(ctx: Ctx, input: {
   let cost = 0, failed = 0;
   const points: ScanPoint[] = [];
   const isMe = (i: Record<string, unknown>) => (me.cid && str(i.cid) === me.cid) || (me.placeId && str(i.place_id) === me.placeId) || (me.domain && (str(i.domain) ?? "").replace(/^www\./, "") === me.domain);
-  for (let i = 0; i < pts.length; i += CONCURRENCY) {
-    const batch = await Promise.all(pts.slice(i, i + CONCURRENCY).map(async (p) => {
+  const started = Date.now();
+  let next = 0, skipped = 0;
+  // a pool of workers: each takes the next point as soon as its last search returns (Local Finder calls take
+  // 5-25 s each, so waiting for whole batches would let the slowest call of each batch set the pace)
+  const worker = async () => {
+    while (next < pts.length) {
+      const p = pts[next++];
+      if (Date.now() - started > TIME_LIMIT_MS) { skipped++; continue; }
+      let r: Awaited<ReturnType<typeof dfsPost>> | null = null;
       try {
-        const r = await dfsPost(ctx.clientId, "/serp/google/maps/live/advanced", { keyword, location_coordinate: `${p.lat},${p.lng},15z`, language_code: "en", depth: 20 });
-        return { p, r };
-      } catch { failed++; return { p, r: null }; }
-    }));
-    for (const { p, r } of batch) {
+        // Local Finder (Google's full "more places" list) for a searcher standing at the point: always the top 20.
+        // (Maps search with a zoom only lists what fits in its map window: 0-5 results per point at 15z.)
+        r = await dfsPost(ctx.clientId, "/serp/google/local_finder/live/advanced", { keyword, location_coordinate: `${p.lat},${p.lng},${SEARCHER_RADIUS_M}`, language_code: "en", depth: 20 });
+      } catch { failed++; }
       cost += r?.cost ?? 0;
-      const items = arr(r?.result?.items).filter((x) => x.type === "maps_search");
+      const items = arr(r?.result?.items).filter((x) => x.type === "local_pack" || x.type === "maps_search");
       const top: TopEntry[] = items.slice(0, 20).map((x, k) => ({
         title: String(x.title ?? ""),
         // the client's own listing is tagged with its CID even when DataForSEO matched it by place id or website
@@ -65,9 +75,14 @@ export async function runScan(ctx: Ctx, input: {
       const mine = self ? items.find(isMe) : null;
       points.push({ ...p, rank: self ? (mine ? num(mine.rank_group) : null) : rankIn(top, target), top });
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pts.length) }, worker));
+  points.sort((a, b) => a.row - b.row || a.col - b.col);
   await recordSpend(ctx.admin, ctx.clientId, "maps_grid", cost, ctx.source);
   if (failed === pts.length) throw new ScanError("Google Maps searches failed (DataForSEO). Nothing was saved; try again in a few minutes.");
+  // a half-finished grid would read as "not found" at the missing points: don't save it
+  if (skipped) throw new ScanError(`DataForSEO was slow: ${pts.length - skipped} of ${pts.length} points were searched before the time limit, so the scan wasn't saved (${cost.toFixed(3)} USD was spent). Try again, or use a smaller grid.`);
+  if (failed > pts.length / 4) throw new ScanError(`${failed} of ${pts.length} searches failed (DataForSEO), so the scan wasn't saved. Try again in a few minutes.`);
 
   const ranks: Ranks = Array.from({ length: input.size }, () => Array<number | null>(input.size).fill(null));
   for (const p of points) ranks[p.row][p.col] = p.rank;

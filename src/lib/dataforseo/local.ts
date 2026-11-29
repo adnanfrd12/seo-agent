@@ -194,12 +194,13 @@ export async function runGrid(ctx: Ctx, me: Identity, keyword: string, size: 3 |
   // a few at a time keeps well inside DataForSEO's concurrency limit
   for (let i = 0; i < pts.length; i += 5) {
     const batch = await Promise.all(pts.slice(i, i + 5).map(async (p) => {
-      const r = await dfsPost(ctx.clientId, "/serp/google/maps/live/advanced", { keyword, location_coordinate: `${p.lat},${p.lng},15z`, language_code: "en", depth: 20 });
+      // Local Finder for a searcher at the point (top 20); Maps search at 15z only listed the 0-5 places in its map window
+      const r = await dfsPost(ctx.clientId, "/serp/google/local_finder/live/advanced", { keyword, location_coordinate: `${p.lat},${p.lng},200`, language_code: "en", depth: 20 });
       return { p, r };
     }));
     for (const { p, r } of batch) {
       cost += r.cost;
-      const items = arr(r.result?.items).filter((x) => x.type === "maps_search");
+      const items = arr(r.result?.items).filter((x) => x.type === "local_pack" || x.type === "maps_search");
       const mine = items.find(match);
       points.push({ ...p, rank: mine ? num(mine.rank_group) : null, top: items.slice(0, 3).map((x) => String(x.title ?? "")), topCids: items.slice(0, 3).map((x) => str(x.cid)) });
     }

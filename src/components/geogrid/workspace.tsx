@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, CalendarClock, Check, CheckSquare, Columns2, Download, ExternalLink, Loader2, Maximize2, Pause, Play, Plus, Search, Trash2, X } from "lucide-react";
 import { addScheduleAction, pullScanAction, scanDetailAction, updateScheduleAction, type PointDetail, type Rival } from "@/app/(dashboard)/geo-grid/actions";
 import { ConfirmButton, Dialog, DialogBody, DialogFooter, dialogBtn } from "@/components/dashboard/dialog";
-import { estimate, GRID_SIZES, metrics, MONTH_DAYS, RADII_MILES, type ScanView } from "@/lib/geogrid/shared";
+import { estimate, GRID_SIZES, metrics, MONTH_DAYS, RADII_MILES, scanSeconds, type ScanView } from "@/lib/geogrid/shared";
 import { cn } from "@/lib/utils";
 import { CompareDialog, dayLabel } from "./compare";
 import { Legend, MapGrid } from "./map-grid";
@@ -226,7 +226,7 @@ function ScanDialog({ scan, prev, canEdit, onClose, onCompare, onRescan }: {
           <p className="text-xs text-muted">Found at {m.found} of {m.searched} points{scan.cost ? ` · cost ${money(scan.cost)}` : ""}</p>
           {point ? (
             <div className="rounded-lg border border-hairline p-2.5">
-              <p className="text-xs font-semibold">Point {point.row + 1}, {point.col + 1}: {point.rank ? `#${point.rank}` : "not in top 20"}</p>
+              <p className="text-xs font-semibold">Point {point.row + 1}, {point.col + 1}: {rival ? `${rival.name} ` : ""}{ranks[point.row]?.[point.col] ? `#${ranks[point.row][point.col]}` : "not in top 20"}</p>
               <p className="mb-1 text-[11px] text-muted">{point.lat.toFixed(4)}, {point.lng.toFixed(4)}</p>
               <ol className="space-y-0.5 text-xs">{point.top.map((t) => <li key={t.rank} className="truncate"><span className="text-muted">{t.rank}.</span> {t.title}</li>)}</ol>
             </div>
@@ -260,7 +260,7 @@ function PullDialog({ initial, businessName, suggestions, rivals, onClose, onDon
   const [pending, start] = useTransition();
   const self = who === "self";
   const target = self ? null : who === "other" ? { name: other.trim(), cid: null } : rivals[Number(who)] ?? null;
-  const secs = Math.round((size * size) / 10 * 6);
+  const secs = scanSeconds(size);
   const submit = () => start(async () => {
     setErr(null);
     const r = await pullScanAction({ keyword, size, radiusMiles: radius, target, tag, monthly: self && monthly });
@@ -278,7 +278,7 @@ function PullDialog({ initial, businessName, suggestions, rivals, onClose, onDon
         </label>
         {who === "other" && <input value={other} onChange={(e) => setOther(e.target.value)} placeholder="Business name exactly as on Google Maps" className={field} aria-label="Business name" />}
         <label className={label}>Target search keyword
-          <input value={keyword} onChange={(e) => setKeyword(e.target.value)} list="geogrid-kw" placeholder="emergency dentist near me" className={field} data-autofocus />
+          <input value={keyword} onChange={(e) => setKeyword(e.target.value)} list="geogrid-kw" placeholder={suggestions[0] ? `e.g. ${suggestions[0]}` : "e.g. plumber near me"} className={field} data-autofocus />
           <datalist id="geogrid-kw">{suggestions.map((s) => <option key={s} value={s} />)}</datalist>
         </label>
         <div className="grid grid-cols-2 gap-3">
@@ -302,7 +302,7 @@ function PullDialog({ initial, businessName, suggestions, rivals, onClose, onDon
             <span>Re-scan this keyword every month <span className="block text-xs text-muted">Same size and radius, so the scans compare point by point. About {money(estimate(size))} a month.</span></span>
           </label>
         )}
-        <p className="rounded-lg bg-surface-sunken px-3 py-2 text-xs text-secondary">{size * size} Google Maps searches · about <b>{money(estimate(size))}</b> of DataForSEO budget · takes about {secs < 60 ? `${secs} seconds` : `${Math.round(secs / 60)} minute${secs >= 90 ? "s" : ""}`}.{!self && " A competitor's rank is read from the same results."}</p>
+        <p className="rounded-lg bg-surface-sunken px-3 py-2 text-xs text-secondary">{size * size} Google local searches · about <b>{money(estimate(size))}</b> of DataForSEO budget · takes about {secs < 60 ? `${secs} seconds` : `${Math.round(secs / 60)} minute${secs >= 90 ? "s" : ""}`}.{!self && " A competitor's rank is read from the same results."}</p>
         {err && <p role="alert" className="text-sm text-negative">{err}</p>}
       </DialogBody>
       <DialogFooter>

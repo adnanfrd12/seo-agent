@@ -8,6 +8,10 @@ export const RADII_MILES = [1, 2, 3, 5, 10, 15, 25] as const;
 export const POINT_EST = 0.0025; // DataForSEO Google Maps live search, per point
 export const NOT_FOUND = 21;
 export const MONTH_DAYS = 30;
+/** searches run at the same time during a scan */
+export const SCAN_WORKERS = 20;
+/** rough duration of a scan in seconds (Local Finder searches take 5-25 s each), for the form and the cron */
+export const scanSeconds = (size: number) => Math.ceil((size * size) / SCAN_WORKERS) * 14 + 10;
 
 export type Ranks = (number | null)[][];
 
