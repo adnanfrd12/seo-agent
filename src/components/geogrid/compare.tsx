@@ -59,15 +59,15 @@ export function CompareDialog({ onClose, scans, initialView = "side" }: { onClos
         </div>
 
         {/* headline band */}
-        <dl className="grid grid-cols-2 gap-4 bg-foreground px-6 py-4 text-surface sm:grid-cols-4">
-          <div><dt className="text-sm text-surface/70">Baseline AGR ({dayLabel(first.scannedAt)})</dt><dd className="font-mono text-xl font-bold">{f2(first.agr)}</dd></div>
-          <div><dt className="text-sm text-surface/70">Latest AGR ({dayLabel(last.scannedAt)})</dt><dd className="font-mono text-xl font-bold">{f2(last.agr)}</dd></div>
-          <div><dt className="text-sm text-surface/70">AGR Change</dt>
+        <dl className="grid grid-cols-2 gap-4 border-b border-accent/15 bg-accent-soft/60 px-6 py-4 text-foreground sm:grid-cols-4">
+          <div><dt className="text-sm text-secondary">Baseline AGR ({dayLabel(first.scannedAt)})</dt><dd className="font-mono text-xl font-bold">{f2(first.agr)}</dd></div>
+          <div><dt className="text-sm text-secondary">Latest AGR ({dayLabel(last.scannedAt)})</dt><dd className="font-mono text-xl font-bold">{f2(last.agr)}</dd></div>
+          <div><dt className="text-sm text-secondary">AGR Change</dt>
             <dd className="flex flex-wrap items-center gap-2">
               <span className={cn("font-mono text-xl font-bold", improved ? "text-positive" : "text-negative")}>{agrChange == null ? "—" : agrChange > 0 ? `+${agrChange.toFixed(2)}` : agrChange.toFixed(2)}</span>
-              {agrChange != null && <span className={cn("rounded px-1.5 py-0.5 text-xs font-semibold", agrChange === 0 ? "bg-surface/10 text-surface/70" : improved ? "bg-positive/20 text-positive" : "bg-negative/20 text-negative")}>{agrChange === 0 ? "= Unchanged" : improved ? "↑ Rank Improved" : "↓ Rank Dropped"}</span>}
+              {agrChange != null && <span className={cn("rounded px-1.5 py-0.5 text-xs font-semibold", agrChange === 0 ? "bg-surface-muted text-secondary" : improved ? "bg-positive/20 text-positive" : "bg-negative/20 text-negative")}>{agrChange === 0 ? "= Unchanged" : improved ? "↑ Rank Improved" : "↓ Rank Dropped"}</span>}
             </dd></div>
-          <div><dt className="text-sm text-surface/70">Top 3 Map Pack Gain</dt>
+          <div><dt className="text-sm text-secondary">Top 3 Map Pack Gain</dt>
             <dd className="flex items-center gap-1.5"><span className={cn("font-mono text-xl font-bold", (top3Gain ?? 0) >= 0 ? "text-positive" : "text-negative")}>{top3Gain == null ? "—" : top3Gain >= 0 ? `+${top3Gain.toFixed(1)}%` : `${top3Gain.toFixed(1)}%`}</span><Sparkles className="size-4 text-accent" aria-hidden /></dd></div>
         </dl>
 
