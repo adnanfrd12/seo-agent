@@ -189,6 +189,7 @@ export default async function LocalSeoPage() {
                       </>
                     )}
                     {grids.some(([, l]) => l.length > 1) && <MetricTrend title="Map visibility over time (points in the top 3)" source="Google Maps" options={grids.filter(([, l]) => l.length > 1).map(([kw, l]) => ({ key: kw, label: kw, data: [...l].reverse().map((g) => ({ date: g.checkedAt.slice(0, 10), value: g.summary.top3 })) }))} />}
+                    <p className="rounded-[10px] border border-accent/20 bg-accent-soft/40 px-4 py-3 text-sm">Bigger grids (up to 13×13), scan history, side-by-side comparison, the rank change at every point and monthly re-scans: <a href="/geo-grid" className="font-medium text-accent underline-offset-2 hover:underline">open Geo-Grid Scans →</a></p>
                     {canEdit && <details className="rounded-[10px] border border-border bg-surface p-4"><summary className="cursor-pointer text-sm font-medium">Scan another keyword</summary><div className="mt-3"><GridForm canEdit={canEdit} suggestions={gridSuggestions} /></div></details>}
                   </div>
                 ),

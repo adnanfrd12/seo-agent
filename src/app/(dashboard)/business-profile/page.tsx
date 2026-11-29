@@ -20,6 +20,7 @@ import { redirect } from "next/navigation";
 import { effectiveResources } from "@/lib/google/gbp-view";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { GbpSections } from "./gbp-sections";
+import { GeoGridSummary } from "@/components/geogrid/summary-card";
 import { LbmSections } from "./lbm-sections";
 import { ViewsByWhere } from "./views-by-where";
 
@@ -106,6 +107,7 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
     <>
       <GbpSections supabase={supabase} clientId={client.id} resources={sectionResources} range={range} compare={compare}
         canEdit={["owner", "admin"].includes(client.role)} replyBlocked={replyBlocked} />
+      <GeoGridSummary supabase={supabase} clientId={client.id} />
       <LbmSections supabase={supabase} resourceIds={lbmIds} />
     </>
   );

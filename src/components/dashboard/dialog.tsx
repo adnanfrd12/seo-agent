@@ -20,7 +20,7 @@ export const dialogBtn = {
  */
 export function Dialog({ open, onClose, title, description, icon, children, size = "md", busy = false }: {
   open: boolean; onClose: () => void; title: React.ReactNode; description?: React.ReactNode; icon?: React.ReactNode;
-  children?: React.ReactNode; size?: "sm" | "md"; busy?: boolean;
+  children?: React.ReactNode; size?: "sm" | "md" | "lg" | "xl"; busy?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -49,7 +49,7 @@ export function Dialog({ open, onClose, title, description, icon, children, size
       className={cn(
         "app-dialog m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-xl border border-border bg-surface p-0 text-foreground shadow-[0_24px_64px_-20px_rgb(0_0_0/0.45)]",
         "backdrop:bg-black/40 dark:backdrop:bg-black/65",
-        size === "sm" ? "max-w-[27rem]" : "max-w-[35rem]",
+        size === "sm" ? "max-w-[27rem]" : size === "lg" ? "max-w-[56rem]" : size === "xl" ? "max-w-[78rem]" : "max-w-[35rem]",
       )}
     >
       {open && (

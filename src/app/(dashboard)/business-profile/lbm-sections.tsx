@@ -51,7 +51,7 @@ export async function LbmSections({ supabase, resourceIds }: {
       <section className={card} aria-labelledby="geo-h">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="geo-h" className="text-base font-semibold">Local rankings (geogrid)</h2>
-          <span className="text-xs text-muted">Google Maps rank at each grid point · source: Local Brand Manager</span>
+          <span className="text-xs text-muted">Google Maps rank at each grid point · source: Local Brand Manager · <a href="/geo-grid" className="font-medium text-secondary underline-offset-2 hover:underline">compare scans in Geo-Grid Scans →</a></span>
         </div>
         {latestByTerm.size === 0 ? <p className="text-sm text-muted">No geogrid scans stored yet.</p> : (
           <>

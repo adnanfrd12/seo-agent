@@ -38,6 +38,10 @@
       "schedule": "30 7 * * *"
     },
     {
+      "path": "/api/cron/geogrid",
+      "schedule": "0 12 * * *"
+    },
+    {
       "path": "/api/cron/extras",
       "schedule": "15 8 * * *"
     },

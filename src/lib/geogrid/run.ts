@@ -1,0 +1,173 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { assertBudget, recordSpend } from "@/lib/dataforseo/budget";
+import { dfsPost } from "@/lib/dataforseo/client";
+import { localIdentity, type Identity } from "@/lib/dataforseo/local";
+import { arr, num, str, type Ctx } from "@/lib/dataforseo/research";
+import { estimate, gridPoints, metrics, NOT_FOUND, type Ranks, type ScanView } from "./shared";
+
+/**
+ * Geo-Grid Scans (server): one Google Maps search (DataForSEO, top 20) per grid point around the client's
+ * Business Profile, stored with the top 20 businesses at every point so any of them can be viewed later for free.
+ */
+export interface TopEntry { title: string; cid: string | null; rank: number }
+export interface ScanPoint { row: number; col: number; lat: number; lng: number; rank: number | null; top: TopEntry[] }
+export interface Target { name: string; cid: string | null }
+
+const CONCURRENCY = 10;
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** Rank of a business in one point's results: by Maps CID, else by name. */
+export function rankIn(top: TopEntry[], t: Target): number | null {
+  const hit = (t.cid && top.find((e) => e.cid === t.cid)) || top.find((e) => norm(e.title) === norm(t.name));
+  return hit ? hit.rank : null;
+}
+export function ranksFor(points: ScanPoint[], size: number, t: Target): Ranks {
+  const out: Ranks = Array.from({ length: size }, () => Array<number | null>(size).fill(null));
+  for (const p of points) out[p.row][p.col] = rankIn(p.top, t);
+  return out;
+}
+
+export class ScanError extends Error {}
+
+/** Runs and stores one scan. `target` null = the client's own Business Profile. */
+export async function runScan(ctx: Ctx, input: {
+  keyword: string; size: number; radiusMiles: number; target?: Target | null; tag?: string | null; source: "manual" | "monthly"; userId?: string | null; me?: Identity | null;
+}): Promise<{ id: string; metrics: ReturnType<typeof metrics>; cost: number }> {
+  const me = input.me ?? await localIdentity(ctx.admin, ctx.clientId);
+  if (!me || me.lat == null || me.lng == null) throw new ScanError("The business location isn't known: connect Google Business Profile first.");
+  const keyword = input.keyword.trim().slice(0, 120);
+  if (!keyword) throw new ScanError("Enter a keyword.");
+  const self = !input.target;
+  const target: Target = input.target ?? { name: me.name, cid: me.cid };
+  const pts = gridPoints(me.lat, me.lng, input.size, input.radiusMiles);
+  await assertBudget(ctx.admin, ctx.clientId, estimate(input.size), ctx.source);
+
+  let cost = 0, failed = 0;
+  const points: ScanPoint[] = [];
+  const isMe = (i: Record<string, unknown>) => (me.cid && str(i.cid) === me.cid) || (me.placeId && str(i.place_id) === me.placeId) || (me.domain && (str(i.domain) ?? "").replace(/^www\./, "") === me.domain);
+  for (let i = 0; i < pts.length; i += CONCURRENCY) {
+    const batch = await Promise.all(pts.slice(i, i + CONCURRENCY).map(async (p) => {
+      try {
+        const r = await dfsPost(ctx.clientId, "/serp/google/maps/live/advanced", { keyword, location_coordinate: `${p.lat},${p.lng},15z`, language_code: "en", depth: 20 });
+        return { p, r };
+      } catch { failed++; return { p, r: null }; }
+    }));
+    for (const { p, r } of batch) {
+      cost += r?.cost ?? 0;
+      const items = arr(r?.result?.items).filter((x) => x.type === "maps_search");
+      const top: TopEntry[] = items.slice(0, 20).map((x, k) => ({
+        title: String(x.title ?? ""),
+        // the client's own listing is tagged with its CID even when DataForSEO matched it by place id or website
+        cid: str(x.cid) ?? (self && isMe(x) ? me.cid : null),
+        rank: num(x.rank_group) ?? k + 1,
+      }));
+      const mine = self ? items.find(isMe) : null;
+      points.push({ ...p, rank: self ? (mine ? num(mine.rank_group) : null) : rankIn(top, target), top });
+    }
+  }
+  await recordSpend(ctx.admin, ctx.clientId, "maps_grid", cost, ctx.source);
+  if (failed === pts.length) throw new ScanError("Google Maps searches failed (DataForSEO). Nothing was saved; try again in a few minutes.");
+
+  const ranks: Ranks = Array.from({ length: input.size }, () => Array<number | null>(input.size).fill(null));
+  for (const p of points) ranks[p.row][p.col] = p.rank;
+  const m = metrics(ranks);
+  const { data, error } = await ctx.admin.from("geogrid_scans").insert({
+    client_id: ctx.clientId, keyword, business_name: target.name || "Your business", business_cid: target.cid, is_self: self,
+    grid_size: input.size, radius_miles: input.radiusMiles, center_lat: me.lat, center_lng: me.lng, ranks, points,
+    agr: m.agr, atgr: m.atgr, solv: m.solv, sov: m.sov, found: m.found, searched: m.searched, cost,
+    tag: input.tag?.trim().slice(0, 60) || null, source: input.source, created_by: input.userId ?? null,
+  }).select("id").single();
+  if (error) throw new ScanError(/geogrid_scans/.test(error.message) ? "Scan storage isn't set up yet: apply migration 20261130000041_geogrid_scans.sql." : error.message);
+  return { id: data.id as string, metrics: m, cost };
+}
+
+/* ------------------------------------------------------------------ reading */
+type DbScan = {
+  id: string; keyword: string; business_name: string; is_self: boolean; grid_size: number; radius_miles: number; center_lat: number; center_lng: number;
+  ranks: Ranks; agr: number | null; atgr: number | null; solv: number | null; sov: number | null; found: number; searched: number;
+  scanned_at: string; tag: string | null; source: string; cost: number;
+};
+type LbmScan = {
+  id: string; search_term: string; scanned_at: string | null; state: string | null; agr: number | null; atgr: number | null; solv: number | null;
+  grid_size: number | null; point_distance: number | null; distance_measure: string | null; ranks: unknown; public_url: string | null;
+};
+
+const n = (v: unknown) => (v == null || v === "" ? null : Number(v));
+
+/** Local Brand Manager ranks: numbers, "X" / "20+" = not in the top 20. */
+function lbmRanks(v: unknown): Ranks {
+  if (!Array.isArray(v)) return [];
+  return v.map((row) => (Array.isArray(row) ? row.map((x) => { const k = Number(x); return Number.isFinite(k) && k >= 1 && k <= 20 ? k : null; }) : []));
+}
+
+/** Every scan of the client: this tab's own (DataForSEO) and Local Brand Manager's, newest first. */
+export async function loadScans(db: SupabaseClient, clientId: string): Promise<{ scans: ScanView[]; ready: boolean; businessName: string | null; hasLocation: boolean }> {
+  const [own, lbm, me] = await Promise.all([
+    db.from("geogrid_scans").select("id, keyword, business_name, is_self, grid_size, radius_miles, center_lat, center_lng, ranks, agr, atgr, solv, sov, found, searched, scanned_at, tag, source, cost")
+      .eq("client_id", clientId).order("scanned_at", { ascending: false }).limit(1000),
+    db.from("gbp_geogrids").select("id, search_term, scanned_at, state, agr, atgr, solv, grid_size, point_distance, distance_measure, ranks, public_url")
+      .eq("client_id", clientId).order("scanned_at", { ascending: false }).limit(1000),
+    localIdentity(db, clientId).catch(() => null),
+  ]);
+  const center = me?.lat != null && me.lng != null ? { lat: me.lat, lng: me.lng } : null;
+  const scans: ScanView[] = ((own.error ? [] : own.data ?? []) as DbScan[]).map((s) => ({
+    id: s.id, source: "dataforseo", keyword: s.keyword, business: s.business_name, isSelf: s.is_self, size: s.grid_size, radiusMiles: n(s.radius_miles),
+    center: { lat: s.center_lat, lng: s.center_lng }, ranks: s.ranks ?? [], agr: n(s.agr), atgr: n(s.atgr), solv: n(s.solv), sov: n(s.sov),
+    found: s.found, searched: s.searched, scannedAt: s.scanned_at, tag: s.tag, auto: s.source === "monthly", cost: Number(s.cost ?? 0), publicUrl: null,
+  }));
+  for (const g of (lbm.error ? [] : lbm.data ?? []) as LbmScan[]) {
+    if (g.state === "error" || !g.scanned_at) continue;
+    const ranks = lbmRanks(g.ranks);
+    if (!ranks.length) continue;
+    const m = metrics(ranks);
+    const size = g.grid_size ?? ranks.length, step = n(g.point_distance);
+    // Local Brand Manager reports the point spacing in meters (or km / miles) and SoLV as a fraction (0.86 = 86 %)
+    const unit = (g.distance_measure ?? "meters").toLowerCase();
+    const miles = step == null ? null : unit.startsWith("k") ? step * 0.621371 : unit.startsWith("mi") ? step : step / 1609.34;
+    scans.push({
+      id: `lbm-${g.id}`, source: "lbm", keyword: g.search_term, business: me?.name || "Your business", isSelf: true, size,
+      radiusMiles: miles == null ? null : Number((miles * ((size - 1) / 2)).toFixed(2)), center, ranks,
+      agr: n(g.agr) ?? m.agr, atgr: n(g.atgr) ?? m.atgr, solv: n(g.solv) != null ? Number((n(g.solv)! * 100).toFixed(2)) : m.solv, sov: m.sov, found: m.found, searched: m.searched,
+      scannedAt: g.scanned_at, tag: null, auto: true, cost: 0, publicUrl: g.public_url && /^https:\/\//.test(g.public_url) ? g.public_url : null,
+    });
+  }
+  scans.sort((a, b) => b.scannedAt.localeCompare(a.scannedAt));
+  return { scans, ready: !own.error, businessName: me?.name ?? null, hasLocation: center != null };
+}
+
+/** One stored scan with every point and its top 20 (for the enlarged view and other businesses' grids). */
+export async function loadScanPoints(db: SupabaseClient, clientId: string, id: string): Promise<ScanPoint[] | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const { data } = await db.from("geogrid_scans").select("points").eq("client_id", clientId).eq("id", id).maybeSingle();
+  return data ? ((data.points ?? []) as ScanPoint[]) : null;
+}
+
+/** Businesses seen in a scan's results, most points first, with their ranks grid. */
+export function competitorsIn(points: ScanPoint[], size: number, limit = 15) {
+  const seen = new Map<string, { name: string; cid: string | null; points: number; best: number }>();
+  for (const p of points) for (const e of p.top) {
+    const k = e.cid ?? norm(e.title);
+    const cur = seen.get(k) ?? { name: e.title, cid: e.cid, points: 0, best: NOT_FOUND };
+    cur.points++; cur.best = Math.min(cur.best, e.rank); seen.set(k, cur);
+  }
+  return [...seen.values()].sort((a, b) => b.points - a.points || a.best - b.best).slice(0, limit)
+    .map((c) => ({ ...c, ranks: ranksFor(points, size, c), metrics: metrics(ranksFor(points, size, c)) }));
+}
+
+/* ------------------------------------------------------------------ monthly schedules */
+export interface Schedule { id: string; keyword: string; size: number; radiusMiles: number; active: boolean; lastRunAt: string | null; lastError: string | null }
+
+export async function loadSchedules(db: SupabaseClient, clientId: string): Promise<Schedule[]> {
+  const { data, error } = await db.from("geogrid_schedules").select("id, keyword, grid_size, radius_miles, active, last_run_at, last_error").eq("client_id", clientId).order("created_at");
+  if (error) return [];
+  return (data ?? []).map((s) => ({ id: s.id, keyword: s.keyword, size: s.grid_size, radiusMiles: Number(s.radius_miles), active: s.active, lastRunAt: s.last_run_at, lastError: s.last_error }));
+}
+
+/** Adds or updates the monthly re-scan of a keyword. `ranNow` marks today's scan as this month's run. */
+export async function upsertSchedule(admin: SupabaseClient, clientId: string, s: { keyword: string; size: number; radiusMiles: number; userId?: string | null; ranNow?: boolean }) {
+  const row: Record<string, unknown> = { client_id: clientId, keyword: s.keyword.trim().toLowerCase(), grid_size: s.size, radius_miles: s.radiusMiles, active: true, created_by: s.userId ?? null };
+  if (s.ranNow) { row.last_run_at = new Date().toISOString(); row.last_error = null; }
+  const { error } = await admin.from("geogrid_schedules").upsert(row, { onConflict: "client_id,keyword" });
+  if (error) throw new ScanError(/geogrid_schedules/.test(error.message) ? "Apply migration 20261130000041_geogrid_scans.sql first." : error.message);
+}
