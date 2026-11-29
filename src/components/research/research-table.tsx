@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Download, SlidersHorizontal } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Download, ImageOff, LayoutGrid, Rows3, SlidersHorizontal } from "lucide-react";
 import { toCsv } from "@/lib/analytics/csv";
 import { cn } from "@/lib/utils";
 import { keywordHref } from "@/lib/keyword-href";
@@ -10,6 +10,10 @@ export type ColType = "text" | "int" | "dec" | "usd" | "date" | "url" | "link" |
 export interface Col { key: string; label: string; type?: ColType; hint?: string }
 export interface Preset { label: string; where: { key: string; op: "lte" | "gte" | "eq" | "true"; value?: number | string | boolean }[] }
 type Row = Record<string, unknown>;
+/** one line of a row's "View full description" table (row["<key>_facts"]) */
+export interface Fact { label: string; value: string; href?: string }
+/** Table / Grid toggle: the grid shows each row as a card with its image, title (a "link" column) and a few values */
+export interface GridConfig { title: string; meta?: string[] }
 
 const nf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -22,6 +26,44 @@ function Spark({ values }: { values: number[] }) {
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`12-month trend, latest ${values.at(-1)}`} className="inline-block align-middle">
       <polyline points={pts} fill="none" stroke="var(--series)" strokeWidth="1.5" strokeLinejoin="round" />
     </svg>
+  );
+}
+
+/** small, cropped image; a quiet placeholder keeps rows aligned when a post has none */
+function Thumb({ src, alt, className }: { src: unknown; alt: string; className: string }) {
+  const [broken, setBroken] = useState(false);
+  return typeof src === "string" && src && !broken
+    // eslint-disable-next-line @next/next/no-img-element -- images from the client's own site and Google; any host
+    ? <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} className={cn("shrink-0 border border-hairline bg-surface-muted object-cover", className)} />
+    : <span className={cn("grid shrink-0 place-items-center border border-hairline bg-surface-muted text-faint", className)} aria-hidden><ImageOff className="size-4" /></span>;
+}
+
+/** "View full description": the text plus a compact table of the row's values (neighbourhood, landmarks, links...) */
+function Details({ desc, facts }: { desc: unknown; facts: unknown }) {
+  const list = Array.isArray(facts) ? (facts as Fact[]).filter((f) => f && f.value) : [];
+  const text = typeof desc === "string" ? desc.trim() : "";
+  if (!list.length && !text) return null;
+  return (
+    <details className="group mt-1.5">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-0.5 text-xs font-medium text-accent hover:underline [&::-webkit-details-marker]:hidden">
+        View full description <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" aria-hidden />
+      </summary>
+      <div className="mt-2 max-w-[28rem] space-y-2 rounded-lg border border-hairline bg-surface-sunken p-2.5 text-xs">
+        {text && <p className="whitespace-pre-line text-secondary">{text}</p>}
+        {list.length > 0 && (
+          <table className="w-full">
+            <tbody>
+              {list.map((f, i) => (
+                <tr key={`${f.label}-${i}`} className="border-t border-hairline align-top first:border-t-0">
+                  <th scope="row" className="w-[7.5rem] py-1 pr-2 text-left font-medium text-muted">{f.label}</th>
+                  <td className="py-1 [overflow-wrap:anywhere]">{f.href ? <a href={f.href} target={/^https?:/.test(f.href) ? "_blank" : undefined} rel="noopener noreferrer" className="font-medium underline-offset-2 hover:underline">{f.value}</a> : f.value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -53,10 +95,19 @@ function Cell({ col, row }: { col: Col; row: Row }) {
       return text ? <a href={keywordHref(text)} className="break-words font-medium underline-offset-2 hover:underline">{text}</a> : <>—</>;
     }
     // text that opens a page inside the app; the address is in the row's "<key>_href"
+    // optional: "<key>_img" (thumbnail; null = placeholder), "<key>_desc" and "<key>_facts" (View full description)
     case "link": {
       const href = row[`${col.key}_href`];
       const text = v == null || v === "" ? "—" : String(v);
-      return typeof href === "string" && href ? <a href={href} className="inline-block min-w-[16rem] max-w-[24rem] break-words font-medium underline-offset-2 hover:underline">{text}</a> : <span className="inline-block min-w-[16rem] break-words">{text}</span>;
+      const link = typeof href === "string" && href ? <a href={href} className="inline-block min-w-[16rem] max-w-[24rem] break-words font-medium underline-offset-2 hover:underline">{text}</a> : <span className="inline-block min-w-[16rem] break-words">{text}</span>;
+      const hasImg = `${col.key}_img` in row, desc = row[`${col.key}_desc`], facts = row[`${col.key}_facts`];
+      if (!hasImg && desc == null && facts == null) return link;
+      return (
+        <div className="flex min-w-[20rem] max-w-[30rem] items-start gap-3">
+          {hasImg && <Thumb src={row[`${col.key}_img`]} alt="" className="h-12 w-[4.5rem] rounded-md" />}
+          <div className="min-w-0">{link}<Details desc={desc} facts={facts} /></div>
+        </div>
+      );
     }
     // a short "Open" link to the address (the CSV still has the full address)
     case "open":
@@ -86,14 +137,17 @@ const passes = (row: Row, p: Preset) => p.where.every((w) => {
  * Client-side table for stored research data: search, sort, filter presets, "show more" and CSV export.
  * Everything is already in the page, so none of this ever calls an API.
  */
-export function ResearchTable({ title, rows, columns, searchKeys = [], presets = [], ranges = [], facets = [], initialSort, pageSize = 25, empty = "No data yet.", csvName, note }: {
+export function ResearchTable({ title, rows, columns, searchKeys = [], presets = [], ranges = [], facets = [], initialSort, pageSize = 25, empty = "No data yet.", csvName, note, grid, defaultLayout = "table" }: {
   title: string; rows: Row[]; columns: Col[]; searchKeys?: string[]; presets?: Preset[];
   /** numeric columns that get min / max inputs */
   ranges?: { key: string; label: string }[];
   /** text columns (intent, type...) that get a dropdown of the values present in the data */
   facets?: { key: string; label: string }[];
   initialSort?: { key: string; dir: "asc" | "desc" }; pageSize?: number; empty?: string; csvName?: string; note?: string;
+  /** adds a Table / Grid toggle */
+  grid?: GridConfig; defaultLayout?: "table" | "grid";
 }) {
+  const [layout, setLayout] = useState<"table" | "grid">(defaultLayout);
   const [q, setQ] = useState("");
   const [range, setRange] = useState<Record<string, { min: string; max: string }>>({});
   const [facet, setFacet] = useState<Record<string, string>>({});
@@ -155,6 +209,16 @@ export function ResearchTable({ title, rows, columns, searchKeys = [], presets =
               <SlidersHorizontal className="size-3.5" aria-hidden /> Filters{filtered && <span className="size-1.5 rounded-full bg-accent" aria-label="active" />}
             </button>
           )}
+          {grid && rows.length > 0 && (
+            <div className="inline-flex h-8 overflow-hidden rounded-md border border-border-strong" role="group" aria-label="Layout">
+              {([["table", Rows3, "Table"], ["grid", LayoutGrid, "Grid"]] as const).map(([k, Icon, l]) => (
+                <button key={k} type="button" onClick={() => setLayout(k)} aria-pressed={layout === k}
+                  className={cn("inline-flex items-center gap-1.5 px-2.5 text-[13px] font-medium", layout === k ? "bg-foreground text-surface" : "text-secondary hover:bg-surface-muted hover:text-foreground")}>
+                  <Icon className="size-3.5" aria-hidden /> {l}
+                </button>
+              ))}
+            </div>
+          )}
           {rows.length > 0 && (
             <button onClick={exportCsv} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border-strong px-2.5 text-[13px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground" title="Download the filtered rows as CSV">
               <Download className="size-3.5" aria-hidden /> CSV
@@ -202,6 +266,36 @@ export function ResearchTable({ title, rows, columns, searchKeys = [], presets =
         <p className="px-5 py-10 text-center text-sm text-muted">Nothing matches these filters. <button onClick={reset} className="font-medium text-foreground underline underline-offset-2">Clear filters</button></p>
       ) : (
         <>
+          {grid && layout === "grid" ? (
+            <div className="grid gap-3 p-3 sm:grid-cols-2 sm:p-4 lg:grid-cols-3 2xl:grid-cols-4">
+              {view.slice(0, shown).map((r, i) => {
+                const k = grid.title, href = r[`${k}_href`], text = String(r[k] ?? "—");
+                const meta = (grid.meta ?? []).map((m) => ({ col: columns.find((c) => c.key === m), v: r[m] })).filter((x) => x.col && x.v != null && x.v !== "" && x.v !== 0);
+                return (
+                  <article key={i} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-surface transition-shadow hover:shadow-md">
+                    {typeof href === "string" && href
+                      ? <a href={href} tabIndex={-1} aria-hidden><Thumb src={r[`${k}_img`]} alt="" className="aspect-[16/9] w-full border-0 border-b" /></a>
+                      : <Thumb src={r[`${k}_img`]} alt="" className="aspect-[16/9] w-full border-0 border-b" />}
+                    <div className="flex min-w-0 flex-1 flex-col p-3">
+                      {typeof href === "string" && href
+                        ? <a href={href} className="line-clamp-2 text-sm font-semibold leading-snug underline-offset-2 hover:underline" title={text}>{text}</a>
+                        : <p className="line-clamp-2 text-sm font-semibold leading-snug">{text}</p>}
+                      {meta.length > 0 && (
+                        <dl className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                          {meta.map(({ col, v }) => (
+                            <div key={col!.key} className="max-w-full truncate rounded-md bg-surface-muted px-1.5 py-0.5 text-secondary" title={`${col!.label}: ${String(v)}`}>
+                              <dt className="inline text-muted">{col!.label} </dt><dd className="inline font-medium">{col!.type === "int" && isNum(v) ? nf.format(v) : col!.type === "dec" && isNum(v) ? v.toFixed(1) : String(v)}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      )}
+                      <Details desc={r[`${k}_desc`]} facts={r[`${k}_facts`]} />
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
           <div className="max-h-[36rem] overflow-auto">
             <table className="w-full min-w-[40rem] text-[13px]">
               <thead className="sticky top-0 z-10 bg-surface-sunken">
@@ -232,6 +326,7 @@ export function ResearchTable({ title, rows, columns, searchKeys = [], presets =
               </tbody>
             </table>
           </div>
+          )}
           {view.length > shown && (
             <div className="border-t border-hairline px-4 py-2.5 sm:px-5">
               <button onClick={() => setShown((n) => n + 100)} className="text-[13px] font-medium text-secondary hover:text-foreground">

@@ -4,7 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, ClipboardCopy, Download, Loader2, Radar, Upload } from "lucide-react";
-import { importPastedFanoutAction, runLiveFanoutAction } from "@/app/(dashboard)/fan-out-queries/actions";
+import { importPastedFanoutAction, runFanoutAction, runLiveFanoutAction } from "@/app/(dashboard)/fan-out-queries/actions";
 import { cn } from "@/lib/utils";
 
 /* types and constants mirrored from lib/fanout/live (server-only) */
@@ -13,6 +13,11 @@ const PLATFORMS: Platform[] = ["chatgpt", "claude", "gemini", "grok", "perplexit
 const LABEL: Record<Platform, string> = { chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini", grok: "Grok", perplexity: "Perplexity" };
 const EST: Record<Platform, number> = { chatgpt: 0.05, claude: 0.09, gemini: 0.03, grok: 0.05, perplexity: 0.03 };
 const TONE: Record<Platform, string> = { chatgpt: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300", claude: "bg-orange-500/10 text-orange-700 dark:text-orange-300", gemini: "bg-blue-500/10 text-blue-700 dark:text-blue-300", grok: "bg-slate-500/15 text-slate-700 dark:text-slate-300", perplexity: "bg-teal-500/10 text-teal-700 dark:text-teal-300" };
+/* Google's AI Mode and AI Overview have no API that exposes their searches: these run the simulated fan-out (Claude) */
+type GoogleMode = "ai_mode" | "ai_overview";
+const GOOGLE: { key: GoogleMode; label: string; est: number }[] = [{ key: "ai_mode", label: "AI Mode", est: 0.022 }, { key: "ai_overview", label: "AI Overview", est: 0.012 }];
+/** checkbox order asked for: ChatGPT, AI Mode, AI Overview, Claude, Perplexity, then the rest */
+const ORDER: (Platform | GoogleMode)[] = ["chatgpt", "ai_mode", "ai_overview", "claude", "perplexity", "gemini", "grok"];
 interface Citation { url: string; title: string | null }
 export interface LiveRowView { seed: string; platform: Platform; run_no: number; model: string | null; queries: string[]; queries_exposed: boolean; answer: string | null; citations: Citation[]; client_cited: boolean; cost_usd: number; error: string | null }
 export interface LiveBatchView { id: string; at: string; seeds: string[]; platforms: Platform[]; rows: LiveRowView[] }
@@ -38,6 +43,7 @@ export function LiveFanout({ canEdit, ready, tableReady, batches, domain, show }
   const showForm = show !== "results", showResults = !show || show === "results";
   const [kw, setKw] = useState("");
   const [picked, setPicked] = useState<Platform[]>(PLATFORMS.filter((p) => ready[p]));
+  const [google, setGoogle] = useState<GoogleMode[]>(["ai_mode", "ai_overview"]);
   const [runs, setRuns] = useState(1);
   const [pasteKw, setPasteKw] = useState("");
   const [paste, setPaste] = useState("");
@@ -48,7 +54,7 @@ export function LiveFanout({ canEdit, ready, tableReady, batches, domain, show }
   const [copied, setCopied] = useState(false);
   const kws = keywordsOf(kw);
   const asks = kws.length * picked.length * runs;
-  const est = kws.length * runs * picked.reduce((a, p) => a + EST[p], 0);
+  const est = kws.length * runs * picked.reduce((a, p) => a + EST[p], 0) + kws.length * google.reduce((a, g) => a + (GOOGLE.find((x) => x.key === g)?.est ?? 0), 0);
 
   const batch = batches.find((b) => b.id === batchId) ?? batches[0] ?? null;
   // every query across the batch: which platforms ran it and how often
@@ -67,6 +73,23 @@ export function LiveFanout({ canEdit, ready, tableReady, batches, domain, show }
     const r = await fn();
     setMsg(r.ok ? { ok: true, text: r.message } : { ok: false, text: r.error });
     if (r.ok) { setBatchId(r.batchId); after?.(); router.refresh(); }
+  });
+  /** the picked live platforms (one batch), then AI Mode / AI Overview as simulated runs (shown under Simulated runs) */
+  const askAll = () => start(async () => {
+    setMsg(null);
+    const notes: string[] = [];
+    let ok = true;
+    if (picked.length) {
+      const r = await runLiveFanoutAction({ keywords: kws, platforms: picked, runs });
+      if (r.ok) { setBatchId(r.batchId); notes.push(r.message); } else { ok = false; notes.push(r.error); }
+    }
+    for (const g of google) {
+      const r = await runFanoutAction({ kind: "keywords", items: kws, mode: g, volume: false });
+      const label = GOOGLE.find((x) => x.key === g)!.label;
+      if (r.ok) notes.push(`${label} (simulated): ${r.message}`); else { ok = false; notes.push(`${label}: ${r.error}`); }
+    }
+    setMsg({ ok, text: notes.join(" ") });
+    router.refresh();
   });
   const csv = () => {
     const rows = [["query", "platforms", "times", "keywords"], ...merged.map((q) => [q.query, [...q.platforms].map((p) => LABEL[p]).join(" | "), String(q.n), [...q.seeds].join(" | ")])];
@@ -100,12 +123,22 @@ export function LiveFanout({ canEdit, ready, tableReady, batches, domain, show }
               <div className="space-y-2">
                 <p className="text-sm font-medium">Platforms</p>
                 <div className="flex flex-wrap gap-2">
-                  {PLATFORMS.map((p) => (
-                    <label key={p} className={cn("flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm", ready[p] ? "border-border" : "border-dashed border-border text-muted")} title={ready[p] ? `About ${usd(EST[p])} per question` : "Add the API key in Settings → Organization → Integrations"}>
-                      <input type="checkbox" disabled={!ready[p]} checked={picked.includes(p)} onChange={() => setPicked((x) => (x.includes(p) ? x.filter((y) => y !== p) : [...x, p]))} />
-                      {LABEL[p]}{!ready[p] && <span className="text-[11px]">· no key</span>}
-                    </label>
-                  ))}
+                  {ORDER.map((k) => {
+                    const g = GOOGLE.find((x) => x.key === k);
+                    if (g) return (
+                      <label key={k} className="flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-sm" title={`Google ${g.label} has no API that shows its searches: Claude simulates its fan-out (about ${usd(g.est)} per keyword). Results appear under Simulated runs.`}>
+                        <input type="checkbox" checked={google.includes(g.key)} onChange={() => setGoogle((x) => (x.includes(g.key) ? x.filter((y) => y !== g.key) : [...x, g.key]))} />
+                        {g.label}<span className="text-[11px] text-muted">· simulated</span>
+                      </label>
+                    );
+                    const p = k as Platform;
+                    return (
+                      <label key={p} className={cn("flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm", ready[p] ? "border-border" : "border-dashed border-border text-muted")} title={ready[p] ? `About ${usd(EST[p])} per question` : "Add the API key in Settings → Organization → Integrations"}>
+                        <input type="checkbox" disabled={!ready[p]} checked={picked.includes(p)} onChange={() => setPicked((x) => (x.includes(p) ? x.filter((y) => y !== p) : [...x, p]))} />
+                        {LABEL[p]}{!ready[p] && <span className="text-[11px]">· no key</span>}
+                      </label>
+                    );
+                  })}
                 </div>
                 {PLATFORMS.some((p) => !ready[p]) && <p className="text-xs text-muted">Platforms without a key: add it in <Link href="/settings/organization/integrations" className="underline">Settings → Organization → Integrations</Link>, or use Paste from ChatGPT.</p>}
                 <label className="flex items-center gap-2 text-sm">Ask each
@@ -114,11 +147,11 @@ export function LiveFanout({ canEdit, ready, tableReady, batches, domain, show }
                   </select>
                   <span className="text-xs text-muted">AIs search differently each time; 2–3× shows the stable queries.</span>
                 </label>
-                <button type="button" className={primary} disabled={pending || !kws.length || !picked.length || asks > 30}
-                  onClick={() => run(() => runLiveFanoutAction({ keywords: kws, platforms: picked, runs }))}>
+                <button type="button" className={primary} disabled={pending || !kws.length || (!picked.length && !google.length) || asks > 30}
+                  onClick={askAll}>
                   {pending ? <Loader2 className="size-4 animate-spin" /> : <Radar className="size-4" />} Get real queries
                 </button>
-                <p className="text-xs text-muted">{asks ? `${asks} question${asks === 1 ? "" : "s"} · about ${usd(est)}${asks > 30 ? " · at most 30 per run" : ""}` : "Enter keywords and pick platforms."}{pending ? " · this can take a few minutes" : ""}</p>
+                <p className="text-xs text-muted">{kws.length && (asks || google.length) ? `${asks ? `${asks} question${asks === 1 ? "" : "s"}` : ""}${asks && google.length ? " + " : ""}${google.length ? GOOGLE.filter((g) => google.includes(g.key)).map((g) => g.label).join(" & ") + " (simulated)" : ""} · about ${usd(est)}${asks > 30 ? " · at most 30 per run" : ""}` : "Enter keywords and pick platforms."}{pending ? " · this can take a few minutes" : ""}</p>
               </div>
             </div>
           ) : (

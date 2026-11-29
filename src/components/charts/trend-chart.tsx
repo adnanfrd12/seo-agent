@@ -1,5 +1,6 @@
 "use client";
 
+import { sourceName } from "@/lib/source-name";
 import { useId, useState } from "react";
 import {
   Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -66,7 +67,7 @@ export function TrendChart({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <div className="flex min-w-0 items-baseline gap-2">
           <figcaption id={`${id}-t`} className="truncate text-[15px] font-semibold">{title}</figcaption>
-          {source && <span className="shrink-0 text-xs text-muted">{source}</span>}
+          {source && <span className="shrink-0 rounded-md bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary">{sourceName(source)}</span>}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
           {toolbar}

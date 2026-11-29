@@ -1,3 +1,4 @@
+import { sourceName } from "@/lib/source-name";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 
@@ -10,7 +11,7 @@ export function SectionHeader({
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <h2 id={id} className="text-[15px] font-semibold">{title}</h2>
-          {source && <span className="text-xs text-muted">{source}</span>}
+          {source && <span className="rounded-md bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary">{sourceName(source)}</span>}
         </div>
         {subtitle && <p className="mt-0.5 truncate text-xs text-muted">{subtitle}</p>}
       </div>

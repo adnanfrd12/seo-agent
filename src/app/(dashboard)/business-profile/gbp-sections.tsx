@@ -5,7 +5,9 @@ import { MetricTrend } from "@/components/charts/metric-trend";
 import { TrendChart, type TrendPoint } from "@/components/charts/trend-chart";
 import { BusinessInfo } from "@/components/gbp/business-info";
 import { KeywordTrends, type KeywordTrendRow } from "@/components/gbp/keyword-trends";
-import { PostsGrid, type PostItem } from "@/components/gbp/posts-grid";
+import { GbpPostsTable } from "@/components/gbp/posts-table";
+import { loadAreaIndex, loadGbpPosts } from "@/lib/google/gbp-posts-view";
+import { siteDomain } from "@/lib/technical/security";
 import { ReviewsPanel, type ReviewItem } from "@/components/gbp/reviews-panel";
 import { fmtInt, fmtPercent } from "@/lib/analytics/format";
 import { shiftDays } from "@/lib/analytics/range";
@@ -19,11 +21,6 @@ const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) 
 type Review = {
   id: string; resource_id: string; rating: number | null; text: string | null; reviewer_name: string | null; reviewer_photo_url: string | null;
   reply_text: string | null; replied_at: string | null; reply_state?: string | null; reviewed_at: string | null; source?: string | null;
-};
-type Post = {
-  id: string; summary: string | null; topic_type: string | null; state: string | null; posted_at: string | null; cta_type: string | null; cta_url: string | null;
-  search_url: string | null; media: { url: string | null; thumbnail: string | null }[] | null; metrics: Record<string, number> | null;
-  event: { title?: string } | null; offer: { couponCode?: string; redeemOnlineUrl?: string } | null;
 };
 
 const REVIEW_COLS = "id, resource_id, rating, text, reviewer_name, reviewer_photo_url, reply_text, replied_at, reviewed_at";
@@ -50,16 +47,15 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
   const prevStart = shiftDays(range.start, -len), prevEnd = shiftDays(range.start, -1);
   const names = new Map(resources.map((r) => [r.id, r.display_name]));
 
-  const [daily, prevDaily, rv, ps, kwRows, volumes, dfsPosts] = await Promise.all([
+  const [daily, prevDaily, rv, gp, kwRows, volumes, areaIdx] = await Promise.all([
     loadDaily(supabase, ids, range.start, range.end),
     compare ? loadDaily(supabase, ids, prevStart, prevEnd) : Promise.resolve(new Map<string, DayTotals>()),
     loadReviews(supabase, ids),
-    supabase.from("gbp_posts").select("id, summary, topic_type, state, posted_at, cta_type, cta_url, search_url, media, metrics, event, offer")
-      .in("resource_id", ids).order("posted_at", { ascending: false, nullsFirst: false }).limit(1000),
+    loadGbpPosts(supabase, clientId, ids),
     allRows<{ month: string; keyword: string; impressions: number | null; impressions_threshold: number | null }>((a, b) =>
       supabase.from("gbp_keyword_metrics").select("month, keyword, impressions, impressions_threshold").in("resource_id", ids).order("month").range(a, b), 50000),
     loadVolumes(supabase, clientId),
-    supabase.from("dfs_cache").select("data").eq("client_id", clientId).eq("endpoint", "gbp_posts").eq("params_hash", "self").maybeSingle(),
+    siteDomain(supabase, clientId).catch(() => null).then((host) => loadAreaIndex(supabase, clientId, host)),
   ]);
 
   /* ------------------------------------------------------------ per-metric series */
@@ -94,21 +90,7 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
   }));
 
   /* ------------------------------------------------------------ posts (Google API, else DataForSEO's public copy) */
-  const gPosts = (ps.error ? [] : ps.data ?? []) as Post[];
-  const posts: PostItem[] = gPosts.map((p) => ({
-    id: p.id, summary: p.summary, topic: p.topic_type, state: p.state, date: p.posted_at, image: p.media?.[0]?.url ?? p.media?.[0]?.thumbnail ?? null,
-    ctaType: p.cta_type, ctaUrl: p.cta_url, searchUrl: p.search_url, metrics: p.metrics, mediaCount: p.media?.length ?? 0,
-    event: p.event?.title ?? null, offer: p.offer?.couponCode ?? p.offer?.redeemOnlineUrl ?? null,
-  }));
-  let postSource = "Google API";
-  if (!posts.length) {
-    const d = dfsPosts.data?.data as { posts?: { date: string | null; type: string; text: string; image: string | null; cta: string | null; url: string | null; googleUrl: string | null }[] } | null;
-    (d?.posts ?? []).forEach((p, i) => posts.push({
-      id: `dfs-${i}`, summary: p.text, topic: p.type === "Offer" ? "OFFER" : "STANDARD", state: null, date: p.date, image: p.image, ctaType: p.cta, ctaUrl: p.url,
-      searchUrl: p.googleUrl, metrics: null, mediaCount: p.image ? 1 : 0, event: null, offer: null,
-    }));
-    postSource = "public listing (DataForSEO)";
-  }
+  const posts = gp.posts, postSource = gp.source;
 
   /* ------------------------------------------------------------ keywords */
   const kt = keywordTrends(kwRows);
@@ -151,13 +133,12 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
         <div className="grid gap-4 lg:grid-cols-2">{resources.map((r) => <BusinessInfo key={r.id} info={bizInfo(r)} />)}</div>
       )}
 
-      <section className={card} aria-labelledby="posts-h">
-        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="posts-h" className="text-base font-semibold">Posts</h2>
-          <span className="text-xs text-muted">{posts.length ? `${fmtInt(posts.length)} posts · source: ${postSource}` : ""}</span>
-        </div>
-        {posts.length ? <PostsGrid posts={posts} /> : <p className="text-sm text-muted">No posts stored yet. They are imported with the direct Google connection.</p>}
-      </section>
+      {posts.length ? <GbpPostsTable posts={posts} idx={areaIdx} source={postSource} /> : (
+        <section className={card} aria-labelledby="posts-h">
+          <h2 id="posts-h" className="mb-2 text-base font-semibold">Posts</h2>
+          <p className="text-sm text-muted">No posts stored yet. They are imported with the direct Google connection.</p>
+        </section>
+      )}
 
       <section className={card} aria-labelledby="reviews-h">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">

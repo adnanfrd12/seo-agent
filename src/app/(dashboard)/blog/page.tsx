@@ -13,7 +13,7 @@ import { getSession } from "@/lib/analytics/client-context";
 import { fmtInt } from "@/lib/analytics/format";
 import { resolveRange, shiftDays, todayIn } from "@/lib/analytics/range";
 import { first, type SearchParams } from "@/lib/analytics/url";
-import { analyseBlog, ISSUE_ORDER, ISSUES, lastMonths, loadBlog, loadBlogPerformance } from "@/lib/blog/load";
+import { analyseBlog, ISSUE_ORDER, ISSUES, lastMonths, loadBlog, loadBlogPerformance, type BlogPost } from "@/lib/blog/load";
 import { POST_KW_EST } from "@/lib/blog/keywords";
 import { pathOf } from "@/lib/blog/parse";
 import { dfsConfigured } from "@/lib/dataforseo/client";
@@ -161,7 +161,8 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
     const f = perf.get(pathOf(p.url));
     const issues = a.issues.get(p.id) ?? [];
     return {
-      published: p.published_date ?? "", title: p.title, title_href: `/blog/${p.id}`, words: p.word_count, keyword: p.keywords?.target ?? "",
+      published: p.published_date ?? "", title: p.title, title_href: `/blog/${p.id}`, title_img: p.featured_image?.url ?? null,
+      title_desc: p.excerpt ?? "", title_facts: postFacts(p), words: p.word_count, keyword: p.keywords?.target ?? "",
       area: p.geo?.neighborhood ?? "", zip: p.geo?.zip ?? "", crossings: p.geo?.road_crossings.length ?? 0, landmarks: p.geo?.landmarks.length ?? 0,
       places: [...(p.geo?.road_crossings ?? []), ...(p.geo?.landmarks ?? [])].join("; "),
       map: !p.map ? "none" : p.map.matches_profile ? "your profile" : p.map.matches_profile === false ? "other place" : "map",
@@ -253,7 +254,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
       </div>
 
       <div className="mt-6">
-        <ResearchTable title="All posts" rows={rows} pageSize={25} csvName={`blog-posts-${client.name.replace(/[^\w-]+/g, "-")}`}
+        <ResearchTable title="All posts" rows={rows} grid={{ title: "title", meta: ["published", "area", "words", "clicks", "service"] }} pageSize={25} csvName={`blog-posts-${client.name.replace(/[^\w-]+/g, "-")}`}
           searchKeys={["title", "keyword", "area", "places", "top_query", "dfs_kw", "service", "suggested"]} initialSort={{ key: "published", dir: "desc" }}
           facets={[{ key: "month", label: "Month" }, { key: "map", label: "Map" }, { key: "area", label: "Neighbourhood" }]}
           presets={[
@@ -277,4 +278,24 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
       </div>
     </>
   );
+}
+
+/** "View full description" table under each post: where it targets and what it links to */
+function postFacts(p: BlogPost) {
+  const g = p.geo, list = (xs: string[] | undefined) => (xs ?? []).join(", ");
+  const out = p.links.filter((l) => l.internal && l.url !== p.target_service?.url).slice(0, 6);
+  return [
+    { label: "Neighbourhood", value: g?.neighborhood ?? "" },
+    { label: "City", value: g?.city ?? "" },
+    { label: "ZIP", value: [g?.zip, ...(g?.zip_codes ?? [])].filter((z, i, a) => z && a.indexOf(z) === i).join(", ") },
+    { label: "Nearby areas", value: list(g?.neighborhoods) },
+    { label: "Landmarks", value: list(g?.landmarks) },
+    { label: "Road crossings", value: list(g?.road_crossings) },
+    { label: "Map", value: !p.map ? "" : `${p.map.place_name ?? (p.map.embed ? "Embedded map" : "Map link")}${p.map.matches_profile ? " (your profile)" : p.map.matches_profile === false ? " (another place)" : ""}` },
+    { label: "Linking to", value: p.target_service ? `${p.target_service.title}${p.target_service.anchor ? ` ("${p.target_service.anchor}")` : ""}` : "", href: p.target_service?.url },
+    { label: "Suggested link", value: !p.target_service && p.suggested_service ? p.suggested_service.title : "", href: p.suggested_service?.url },
+    ...out.map((l, i) => ({ label: i === 0 ? "Other links" : "", value: l.anchor || l.path || l.url, href: l.url })),
+    { label: "Target keyword", value: p.keywords?.target ?? "" },
+    { label: "Categories", value: list(p.categories) },
+  ];
 }

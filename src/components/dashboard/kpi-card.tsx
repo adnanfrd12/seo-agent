@@ -1,3 +1,4 @@
+import { sourceName } from "@/lib/source-name";
 import { isFavorable, pctChange, type Num } from "@/lib/analytics/format";
 import { cn } from "@/lib/utils";
 
@@ -66,7 +67,7 @@ export function KpiCard({ label, source, hint, value, previous, mom, yoy, format
               {extra.map((e) => <div key={e.k} className="contents"><dt className="text-muted">{e.k}</dt><dd className="text-right">{format(e.v)}</dd><dd className="text-right"><Change current={value} base={e.v} higherIsBetter={higherIsBetter} /></dd></div>)}
             </dl>
           )}
-          {source && <p className="mt-2 text-faint">Source: {source}</p>}
+          {source && <p className="mt-2 text-faint">Source: {sourceName(source)}</p>}
         </div>
       )}
     </div>

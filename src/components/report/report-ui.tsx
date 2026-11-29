@@ -1,3 +1,4 @@
+import { sourceName } from "@/lib/source-name";
 import { ArrowDownRight, ArrowUpRight, Info, Minus, type LucideIcon } from "lucide-react";
 import { isFavorable, pctChange, type Num } from "@/lib/analytics/format";
 import { cn } from "@/lib/utils";
@@ -31,7 +32,7 @@ export function Chapter({
 }
 
 export function SourceTag({ children }: { children: React.ReactNode }) {
-  return <span className="inline-block rounded-md bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary">Source: {children}</span>;
+  return <span className="inline-block rounded-md bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary">Source: {typeof children === "string" ? sourceName(children) : children}</span>;
 }
 
 function Chip({ label, current, base, higherIsBetter }: { label: string; current: Num; base: Num; higherIsBetter: boolean }) {
