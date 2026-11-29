@@ -142,9 +142,10 @@ export function IndexTable({ rows, stored, canRun, est, site }: { rows: IndexRow
         {diagMode && running && <p role="status" className="text-xs text-muted"><Loader2 className="mr-1 inline size-3 animate-spin" />Diagnosing {busy.size} page{busy.size === 1 ? "" : "s"}…</p>}
         {msg && <p role="status" className={cn("text-xs", msg.ok ? "text-positive" : "text-negative")}>{msg.text}</p>}
       </div>
-      <div className="overflow-x-auto">
+      {/* its own scroll area (both directions) so the header row stays visible while scrolling the pages */}
+      <div className="max-h-[75vh] overflow-auto rounded-lg border border-hairline">
         <table className="w-full text-sm">
-          <thead className="border-b border-hairline">
+          <thead className="sticky top-0 z-10 bg-surface shadow-[inset_0_-1px_0_var(--color-hairline,rgba(0,0,0,0.08))]">
             <tr className="text-[11px] font-semibold uppercase tracking-wide text-muted">
               {diagMode && canRun && <th className="w-8 px-3 py-2"><input type="checkbox" aria-label="Select all shown" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(pageRows.map((r) => r.url)))} /></th>}
               {COLS.map((c) => (
@@ -164,9 +165,9 @@ export function IndexTable({ rows, stored, canRun, est, site }: { rows: IndexRow
                 <Fragment key={r.url}>
                   <tr className="hover:bg-surface-sunken">
                     {diagMode && canRun && <td className="px-3 py-2 align-top">{r.diagnosable && <input type="checkbox" aria-label={`Select ${r.path}`} checked={sel.has(r.url)} onChange={() => toggle(r.url)} />}</td>}
-                    <td className="max-w-[22rem] px-3 py-2 align-top">{site ? <a href={r.url} target="_blank" rel="noreferrer" className="break-all hover:underline">{r.path}</a> : <span className="break-all">{r.path}</span>}</td>
+                    <td className="min-w-[15rem] max-w-[24rem] px-3 py-2 align-top [overflow-wrap:anywhere]">{site ? <a href={r.url} target="_blank" rel="noreferrer" className="hover:underline">{r.path}</a> : <span>{r.path}</span>}</td>
                     <td className="px-3 py-2 align-top"><Tag tone={r.statusTone}>{r.status}</Tag></td>
-                    <td className="min-w-[12rem] px-3 py-2 align-top text-secondary">{r.reason}</td>
+                    <td className="min-w-[11rem] px-3 py-2 align-top text-secondary">{r.reason}</td>
                     <td className="whitespace-nowrap px-3 py-2 align-top">{r.last}</td>
                     <td className="px-3 py-2 align-top">{r.as}</td>
                     <td className="px-3 py-2 align-top">{r.sm}</td>
@@ -175,14 +176,14 @@ export function IndexTable({ rows, stored, canRun, est, site }: { rows: IndexRow
                     <td className="px-3 py-2 text-right align-top tabular-nums">{r.impr}</td>
                     {diagMode && (
                       <>
-                        <td className="min-w-[16rem] px-3 py-2 align-top">
+                        <td className="min-w-[18rem] max-w-[26rem] px-3 py-2 align-top">
                           {!r.diagnosable ? <span className="text-faint">–</span>
                             : d ? <>{d.issue} <Tag tone={d.confidence === "High" ? "bad" : d.confidence === "Medium" ? "warn" : "mute"}>{d.confidence} confidence</Tag></>
                               : e ? <span className="text-negative">{e}</span>
                                 : b ? <span className="text-muted"><Loader2 className="mr-1 inline size-3 animate-spin" />Diagnosing…</span>
                                   : <span className="text-faint">Not diagnosed yet</span>}
                         </td>
-                        <td className="min-w-[16rem] px-3 py-2 align-top">{d ? d.solution : <span className="text-faint">–</span>}</td>
+                        <td className="min-w-[18rem] max-w-[26rem] px-3 py-2 align-top">{d ? d.solution : <span className="text-faint">–</span>}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-right align-top">
                           {d && <button type="button" className="mr-1 rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-surface-muted" aria-expanded={open === r.url} onClick={() => setOpen(open === r.url ? null : r.url)}>{open === r.url ? "Hide" : "Details"}</button>}
                           {canRun && r.diagnosable && <button type="button" disabled={b || running} title={`About ${usd(est)}`} className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-surface-muted disabled:opacity-60" onClick={() => run([r.url], !!d, true)}>
