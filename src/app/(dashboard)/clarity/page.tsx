@@ -54,9 +54,16 @@ export default async function ClarityPage() {
       const head = await supabase.from("clarity_behavior_metrics").select("id", { count: "exact", head: true }).eq("client_id", client.id).gte("metric_date", since);
       if (head.error) return { data: null, error: head.error };
       const pages = Math.min(30, Math.ceil((head.count ?? 0) / 1000));
-      const parts = await Promise.all(Array.from({ length: pages }, (_, i) =>
-        supabase.from("clarity_behavior_metrics").select("metric_date, dimension, value, metric, count, sessions_pct, sessions, raw")
-          .eq("client_id", client.id).gte("metric_date", since).order("metric_date", { ascending: false }).order("id").range(i * 1000, i * 1000 + 999)));
+      const page = (i: number) => supabase.from("clarity_behavior_metrics").select("metric_date, dimension, value, metric, count, sessions_pct, sessions, raw")
+        .eq("client_id", client.id).gte("metric_date", since).order("metric_date", { ascending: false }).order("id").range(i * 1000, i * 1000 + 999);
+      // a few pages at a time (all at once could hit the database's statement timeout), and a failed page is retried once
+      const parts: Awaited<ReturnType<typeof page>>[] = [];
+      for (let i = 0; i < pages; i += 5) {
+        parts.push(...await Promise.all(Array.from({ length: Math.min(5, pages - i) }, async (_, k) => {
+          const r = await page(i + k);
+          return r.error ? page(i + k) : r;
+        })));
+      }
       const failed = parts.find((r) => r.error);
       return failed ? { data: null, error: failed.error } : { data: parts.flatMap((r) => (r.data ?? []) as MetricRow[]), error: null };
     })(),
@@ -87,7 +94,13 @@ export default async function ClarityPage() {
   ]} />;
   const connected = conn?.status === "connected";
 
-  if (metrics.error) return <div>{header}<Unavailable title="Database update needed" body="Apply migration 20261021000011 in Supabase to enable Clarity." /></div>;
+  if (metrics.error) {
+    // only a missing table means the migration isn't applied; anything else (a timeout...) is shown as it is
+    const e = metrics.error as { code?: string; message?: string };
+    const missing = e.code === "42P01" || e.code === "PGRST205";
+    console.error("clarity metrics", e);
+    return <div>{header}<Unavailable title={missing ? "Database update needed" : "Couldn't load Clarity data"} body={missing ? "Apply migration 20261021000011 in Supabase to enable Clarity." : `${e.message ?? "The database didn't answer."} (${e.code ?? "no code"}). Reload the page; if it keeps happening, tell us this message.`} /></div>;
+  }
   if (!connected && !(metrics.data ?? []).length) {
     return (
       <div>
