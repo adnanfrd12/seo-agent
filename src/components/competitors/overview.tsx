@@ -6,10 +6,17 @@ import { ArrowRight, ArrowUpDown, FileText, Gauge, Link2, MapPin, Search, Star, 
 import { fmt, type Fmt } from "@/components/ga4x/fmt";
 import { Info } from "@/components/ga4x/info";
 import { cn } from "@/lib/utils";
+import { useOvPrefs } from "./ov-prefs";
 
 /* The Competitor overview in the reference layout: compact site tiles, sectioned cards, range toggles and end labels. */
 
 export type OvSeries = { name: string; color: string; values: (number | null)[]; own?: boolean };
+
+/** A part of the page the Overview settings can hide. */
+export function OvShow({ scope, id, children }: { scope: string; id: string; children: React.ReactNode }) {
+  const [p] = useOvPrefs(scope);
+  return p.hide.includes(id) ? null : <div className="break-inside-avoid-page">{children}</div>;
+}
 
 /** Section heading with the accent bar ("Search visibility", "Rankings & opportunities", …). */
 export function Section({ title, sub, right }: { title: string; sub?: string; right?: React.ReactNode }) {
@@ -73,7 +80,11 @@ function AreaSpark({ values, color, id }: { values: (number | null)[]; color: st
 }
 
 export type Tile = { domain: string; name: string; color: string; own: boolean; visits: number | null; kw: number | null; spark: (number | null)[] };
-export function SiteTiles({ tiles }: { tiles: Tile[] }) {
+export function SiteTiles({ tiles, scope }: { tiles: Tile[]; scope: string }) {
+  const [p] = useOvPrefs(scope);
+  const back = Number(p.compare);
+  const delta = (v: (number | null)[]) => { const n = v.length - 1, cur = v[n], prev = v[n - back]; return cur == null || prev == null || !prev ? null : (cur - prev) / prev; };
+  const label = back === 1 ? "vs previous month" : `vs ${back} months earlier`;
   return (
     <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
       {tiles.map((t) => (
@@ -88,7 +99,8 @@ export function SiteTiles({ tiles }: { tiles: Tile[] }) {
             {t.own && <span className="shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold" style={{ background: `color-mix(in srgb, ${t.color} 14%, transparent)`, color: t.color }}>Your site</span>}
           </div>
           <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-end gap-3">
-            <div><p className="text-[22px] font-semibold leading-none tabular-nums">{fmt("k", t.visits)}</p><p className="mt-1 text-[11px] text-muted">Est. visits / month</p></div>
+            <div><p className="text-[22px] font-semibold leading-none tabular-nums">{fmt("k", t.visits)}</p><p className="mt-1 text-[11px] text-muted">Est. visits / month</p>
+              {p.deltas && (() => { const d = delta(t.spark); return d == null ? null : <p className={cn("mt-1 text-[11px] font-semibold tabular-nums", d >= 0 ? "text-positive" : "text-negative")} title={`Estimated traffic ${label}`}>{d >= 0 ? "▲" : "▼"} {fmt("pct", Math.abs(d))} <span className="font-normal text-muted">{back === 1 ? "MoM" : `${back}M`}</span></p>; })()}</div>
             <span className="h-8 w-px bg-hairline" aria-hidden />
             <div><p className="text-[17px] font-semibold leading-none tabular-nums">{fmt("k", t.kw)}</p><p className="mt-1 text-[11px] text-muted">keywords</p></div>
           </div>
@@ -104,9 +116,13 @@ export function SiteTiles({ tiles }: { tiles: Tile[] }) {
 const niceMax = (v: number) => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)), n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p; };
 
 /** Multi-site line (or bar) chart with 3M/6M/12M ranges, end-of-line value labels and a hover readout. */
-export function TrendPanel({ title, sub, info, labels, series, yLabel, f = "k", bars = false, compact = false }: { title: string; sub: string; info?: string; labels: string[]; series: OvSeries[]; yLabel: string; f?: Fmt; bars?: boolean; compact?: boolean }) {
-  const [range, setRange] = useState<"3" | "6" | "12">("12");
-  const [kind, setKind] = useState<"line" | "bar">("line");
+export function TrendPanel({ title, sub, info, labels, series, yLabel, f = "k", bars = false, compact = false, scope }: { title: string; sub: string; info?: string; labels: string[]; series: OvSeries[]; yLabel: string; f?: Fmt; bars?: boolean; compact?: boolean; scope: string }) {
+  const [p, save] = useOvPrefs(scope);
+  const [rangeSel, setRangeSel] = useState<"3" | "6" | "12" | null>(null);
+  const [kindSel, setKindSel] = useState<"line" | "bar" | null>(null);
+  const range = rangeSel ?? p.range, kind = bars ? kindSel ?? p.kind : "line";
+  const setRange = (v: "3" | "6" | "12") => { setRangeSel(v); if (p.remember) save({ ...p, range: v }); };
+  const setKind = (v: "line" | "bar") => { setKindSel(v); if (p.remember) save({ ...p, kind: v }); };
   const [hover, setHover] = useState<number | null>(null);
   const n = Math.min(Number(range), labels.length), from = labels.length - n;
   const L = labels.slice(from), S = series.map((s) => ({ ...s, v: s.values.slice(from) }));
@@ -126,7 +142,7 @@ export function TrendPanel({ title, sub, info, labels, series, yLabel, f = "k", 
       <div className="relative">
         <svg viewBox={`0 0 ${W} ${H}`} className="w-full overflow-visible text-[11px]" role="img" aria-label={title}
           onMouseLeave={() => setHover(null)}
-          onMouseMove={(e) => { const box = e.currentTarget.getBoundingClientRect(), px = ((e.clientX - box.left) / box.width) * W; setHover(Math.max(0, Math.min(L.length - 1, kind === "bar" ? Math.floor((px - l) / bw) : Math.round(((px - l) / iw) * (L.length - 1))))); }}>
+          onMouseMove={(e) => { if (!p.hover) return; const box = e.currentTarget.getBoundingClientRect(), px = ((e.clientX - box.left) / box.width) * W; setHover(Math.max(0, Math.min(L.length - 1, kind === "bar" ? Math.floor((px - l) / bw) : Math.round(((px - l) / iw) * (L.length - 1))))); }}>
           {[0, 1, 2, 3, 4].map((k) => { const v = (ymax * k) / 4; return <g key={k}><line x1={l} x2={W - r} y1={y(v)} y2={y(v)} stroke="var(--hairline)" /><text x={l - 8} y={y(v) + 4} textAnchor="end" fill="var(--muted)">{fmt(f, v)}</text></g>; })}
           <text transform={`translate(12 ${t + ih / 2}) rotate(-90)`} textAnchor="middle" fill="var(--muted)">{yLabel}</text>
           {L.map((lab, i) => (L.length <= (compact ? 6 : 12) || i % 2 === (L.length - 1) % 2) && <text key={lab + i} x={kind === "bar" ? l + bw * (i + 0.5) : x(i)} y={H - 8} textAnchor="middle" fill="var(--muted)">{lab.replace(/ \d\d$/, "")}</text>)}
@@ -140,7 +156,7 @@ export function TrendPanel({ title, sub, info, labels, series, yLabel, f = "k", 
                 return <g key={s.name}>{segs.map((d, k) => <path key={k} d={d} fill="none" stroke={s.color} strokeWidth={s.own ? 3 : 2.25} strokeLinejoin="round" strokeLinecap="round" />)}
                   {hover != null && s.v[hover] != null && <circle cx={x(hover)} cy={y(s.v[hover] as number)} r={4} fill={s.color} stroke="var(--surface)" strokeWidth={2} />}</g>;
               })}
-              {ends.map((e) => <g key={e.s.name}><circle cx={x(e.i)} cy={y(e.v)} r={4.5} fill="var(--surface)" stroke={e.s.color} strokeWidth={2.25} /><text x={x(e.i) + 9} y={e.y + 4} fill={e.s.color} fontWeight={700} fontSize={12}>{fmt(f, e.v)}</text></g>)}
+              {p.endLabels && ends.map((e) => <g key={e.s.name}><circle cx={x(e.i)} cy={y(e.v)} r={4.5} fill="var(--surface)" stroke={e.s.color} strokeWidth={2.25} /><text x={x(e.i) + 9} y={e.y + 4} fill={e.s.color} fontWeight={700} fontSize={12}>{fmt(f, e.v)}</text></g>)}
             </>
           ) : S.map((s, si) => s.v.map((v, i) => v == null ? null : <rect key={`${s.name}${i}`} x={l + bw * i + (bw - gw) / 2 + si * sw} y={y(v)} width={Math.max(1, sw - 1.5)} height={t + ih - y(v)} rx={2} fill={s.color} opacity={hover == null || hover === i ? 1 : 0.45} />))}
         </svg>

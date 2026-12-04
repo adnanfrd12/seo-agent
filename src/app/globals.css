@@ -236,3 +236,12 @@ a.lift:hover, button.lift:hover { border-color: var(--border-strong); }
 dialog.app-dialog[open] { animation: dialog-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
 dialog.app-dialog[open]::backdrop { animation: backdrop-in 0.18s ease-out; }
 @media (prefers-reduced-motion: reduce) { dialog.app-dialog[open], dialog.app-dialog[open]::backdrop { animation: none; } }
+
+/* Competitor overview "Export report → PDF": print the whole page, not just the visible part of the scrolling frame */
+@media print {
+  body:has(.cm-report) .h-dvh { height: auto !important; overflow: visible !important; }
+  body:has(.cm-report) main { overflow: visible !important; }
+  .cm-report .overflow-x-auto { overflow: visible !important; }
+  .cm-report section { break-inside: avoid; box-shadow: none !important; }
+  body:has(.cm-report) .h-14.border-b { display: none !important; }
+}

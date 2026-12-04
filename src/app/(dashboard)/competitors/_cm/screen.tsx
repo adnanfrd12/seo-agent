@@ -16,8 +16,10 @@ import { refreshModuleNow } from "../cm-actions";
 const short = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : "–");
 
 /** The frame of every Competitors screen: title, the five sites with their colours, data dates and Refresh now. */
-export async function CmScreen({ title, description, screen, children }: {
+export async function CmScreen({ title, description, screen, children, actions }: {
   title: string; description: string; screen: string | null; children: (m: Module, canEdit: boolean) => React.ReactNode | Promise<React.ReactNode>;
+  /** extra header buttons, left of Refresh now */
+  actions?: (m: Module, canEdit: boolean) => React.ReactNode;
 }) {
   const { client } = await getSession();
   if (!client) return null;
@@ -36,7 +38,7 @@ export async function CmScreen({ title, description, screen, children }: {
   const wins = screen ? m.wins.filter((w) => w.screen.includes(screen) || screen === "overview").map((w, i) => ({ ...w, rank: i + 1 })) : [];
   return (
     <>
-      {header(canEdit ? <RefreshNow action={refreshModuleNow} estimate={moduleEstimate(m.sites.length)} /> : undefined)}
+      {header(actions || canEdit ? <div className="flex flex-wrap items-center justify-end gap-2 print:hidden">{actions?.(m, canEdit)}{canEdit && <RefreshNow action={refreshModuleNow} estimate={moduleEstimate(m.sites.length)} />}</div> : undefined)}
       <div className="-mt-3 mb-5 flex flex-wrap items-center gap-2 text-xs">
         {m.sites.map((s) => <span key={s.domain} className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-1 font-medium"><Dot color={s.color} />{s.name}{s.own ? " (you)" : ""}</span>)}
         <span className="rounded-md border border-border bg-surface px-2 py-1 text-secondary">{marketLabel(m.target.location_code)} · {m.target.language_code}</span>
