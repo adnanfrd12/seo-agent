@@ -34,13 +34,13 @@ export default function KeywordGapPage() {
               <Card title="Gap size by type" tech="Labs domain_intersection + ranked_keywords" sub="Number of keywords in each gap group (Semrush-style keyword gap)" span={6}>
                 <ColChart id="cm-gapsize" labels={GCAT.slice(0, 6).map((c) => c[1])} series={[{ name: "Keywords", values: GCAT.slice(0, 6).map((c) => cnt(c[0])), color: C[0] }]} f="int" />
               </Card>
-              <Card title="Search volume you're missing" tech="Σ search_volume where competitor ≤ 20 and you don't rank" sub="Monthly searches on keywords each competitor ranks top 20 for and you don't" span={6}>
+              <Card title="Search volume you're missing" kind="calc" tech="Σ search_volume where competitor ≤ 20 and you don't rank" sub="Monthly searches on keywords each competitor ranks top 20 for and you don't" span={6}>
                 <BarList rows={[...miss].sort((a, b) => b.value - a.value).map((x) => ({ ...x, right: `${fmt("k", x.value)}/mo` }))} />
               </Card>
               <Card title="Opportunity map" tech="x: keyword_difficulty · y: search_volume" sub="Untapped (orange) and weak (green) keywords. Top-left = easiest big wins.">
                 <Scatter points={opp.map((g) => ({ x: g.kd ?? 0, y: g.vol ?? 0, s: g.vol ?? 1, label: g.kw, show: (g.vol ?? 0) >= (opp[8]?.vol ?? 0), c: g.cats.includes("weak") ? C[2] : C[1] }))} xLabel="Keyword difficulty (0-100)" yLabel="Searches / mo" xf="int" yf="k" />
               </Card>
-              <Card title="Placement plan" tech="keyword → page and section"
+              <Card title="Placement plan" kind="calc" tech="keyword → page and section"
                 sub="Each gap keyword mapped to the best page on your site (matched on the page address and where you already rank), with the section to add, or a new page. Grouped by page."
                 info="Suggestions are made by fixed rules from the data (the page you rank with, else the page whose address shares the most words with the keyword; questions become FAQ items or a short guide; no match becomes a new page). They're marked 'Auto'. Add only services the business really offers.">
                 <MissList items={[...byPage].sort((a, b) => b[1].reduce((t, g) => t + (g.vol ?? 0), 0) - a[1].reduce((t, g) => t + (g.vol ?? 0), 0)).slice(0, 12).map(([p, l]) => ({

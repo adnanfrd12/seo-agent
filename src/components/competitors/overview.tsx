@@ -6,6 +6,8 @@ import { ArrowRight, ArrowUpDown, FileText, Gauge, Link2, MapPin, Search, Star, 
 import { fmt, type Fmt } from "@/components/ga4x/fmt";
 import { Info } from "@/components/ga4x/info";
 import { cn } from "@/lib/utils";
+import { SourceNote, type SourceProp } from "@/components/dashboard/source";
+import type { SourceKind } from "@/lib/source-name";
 import { useOvPrefs } from "./ov-prefs";
 
 /* The Competitor overview in the reference layout: compact site tiles, sectioned cards, range toggles and end labels. */
@@ -35,7 +37,7 @@ export function Section({ title, sub, right }: { title: string; sub?: string; ri
 }
 
 /** A card in the overview style: title, plain subtitle, optional controls on the right. */
-export function Panel({ title, sub, info, head, children, className }: { title: string; sub?: string; info?: string; head?: React.ReactNode; children: React.ReactNode; className?: string }) {
+export function Panel({ title, sub, info, head, children, className, source, kind }: { title: string; sub?: string; info?: string; head?: React.ReactNode; children: React.ReactNode; className?: string; source?: SourceProp; kind?: SourceKind }) {
   return (
     <section className={cn("min-w-0 rounded-xl border border-border bg-surface p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]", className)}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -46,6 +48,7 @@ export function Panel({ title, sub, info, head, children, className }: { title: 
         {head}
       </div>
       {children}
+      <SourceNote src={source} kind={kind} className="mt-auto pt-3" />
     </section>
   );
 }
@@ -107,6 +110,7 @@ export function SiteTiles({ tiles, scope }: { tiles: Tile[]; scope: string }) {
           <div className="mt-2"><AreaSpark values={t.spark} color={t.color} id={t.domain.replace(/\W/g, "")} /></div>
         </div>
       ))}
+      <SourceNote kind="est" className="col-span-full mt-0" />
     </div>
   );
 }
@@ -116,7 +120,7 @@ export function SiteTiles({ tiles, scope }: { tiles: Tile[]; scope: string }) {
 const niceMax = (v: number) => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)), n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p; };
 
 /** Multi-site line (or bar) chart with 3M/6M/12M ranges, end-of-line value labels and a hover readout. */
-export function TrendPanel({ title, sub, info, labels, series, yLabel, f = "k", bars = false, compact = false, scope }: { title: string; sub: string; info?: string; labels: string[]; series: OvSeries[]; yLabel: string; f?: Fmt; bars?: boolean; compact?: boolean; scope: string }) {
+export function TrendPanel({ title, sub, info, labels, series, yLabel, f = "k", bars = false, compact = false, scope, sourceKind }: { title: string; sub: string; info?: string; labels: string[]; series: OvSeries[]; yLabel: string; f?: Fmt; bars?: boolean; compact?: boolean; scope: string; sourceKind?: SourceKind }) {
   const [p, save] = useOvPrefs(scope);
   const [rangeSel, setRangeSel] = useState<"3" | "6" | "12" | null>(null);
   const [kindSel, setKindSel] = useState<"line" | "bar" | null>(null);
@@ -138,7 +142,7 @@ export function TrendPanel({ title, sub, info, labels, series, yLabel, f = "k", 
   const head = <div className="flex flex-wrap gap-2">{bars && <Seg value={kind} set={setKind} options={[["line", "Line"], ["bar", "Bar"]]} />}<Seg value={range} set={(v) => { setRange(v); setHover(null); }} options={[["3", "3M"], ["6", "6M"], ["12", "12M"]]} /></div>;
   const bw = iw / Math.max(L.length, 1), gw = Math.min(bw * 0.8, 70), sw = gw / Math.max(S.length, 1);
   return (
-    <Panel title={title} sub={sub} info={info} head={head}>
+    <Panel title={title} sub={sub} info={info} head={head} kind={sourceKind}>
       <div className="relative">
         <svg viewBox={`0 0 ${W} ${H}`} className="w-full overflow-visible text-[11px]" role="img" aria-label={title}
           onMouseLeave={() => setHover(null)}
@@ -180,7 +184,7 @@ export function SovPanel({ parts, you, sub, info }: { parts: { label: string; va
   const R = 78, ri = 54, c = 90;
   const P = (rr: number, ang: number) => `${(c + rr * Math.cos(ang)).toFixed(2)},${(c + rr * Math.sin(ang)).toFixed(2)}`;
   return (
-    <Panel title="Share of voice" sub={sub} info={info} className="flex flex-col">
+    <Panel title="Share of voice" sub={sub} info={info} className="flex flex-col" kind="est">
       <div className="mx-auto">
         <svg viewBox="0 0 180 180" width={190} height={190} role="img" aria-label={`Your share of voice ${fmt("pct", you)}`}>
           {tot ? parts.map((p) => {
@@ -261,6 +265,7 @@ export function ComparisonTable({ rows }: { rows: CmpRow[] }) {
           </tbody>
         </table>
       </div>
+      <SourceNote className="mt-0 border-t border-hairline px-4 py-2" />
     </section>
   );
 }
@@ -287,6 +292,7 @@ export function QuickWinsTable({ wins }: { wins: { key: string; type: string; ti
           ); })}
         </tbody>
       </table>
+      <SourceNote kind="calc" src="dfs" className="mt-0 border-t border-hairline px-4 py-2" />
     </section>
   );
 }

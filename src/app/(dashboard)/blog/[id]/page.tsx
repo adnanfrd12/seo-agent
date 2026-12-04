@@ -12,6 +12,7 @@ import { pathOf, shareLinks } from "@/lib/blog/parse";
 import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
 import { CopyLink } from "../copy-link";
+import { SourceScope } from "@/components/dashboard/source";
 
 const day = (d: string | null) => (d ? new Date(d.length === 10 ? `${d}T00:00:00Z` : d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "—");
 const SEV = { high: "bg-negative", medium: "bg-warn", low: "bg-faint" } as const;
@@ -37,9 +38,11 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
   const g = post.geo, m = post.map, img = post.featured_image;
   const linksOut = post.links;
   const dfsKw = post.keywords?.dfs ?? [];
+  // the post was read from WordPress, or from the sitemap / a crawl when WordPress isn't reachable
+  const bSrc = post.source === "wordpress" ? "wordpress" : "crawl";
 
   return (
-    <>
+    <SourceScope src={bSrc}>
       <Link href="/blog" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted hover:text-foreground"><ArrowLeft className="size-4" aria-hidden /> Blog Content</Link>
       <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 max-w-4xl">
@@ -61,10 +64,10 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
       <section aria-label="Post summary" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatCard label="Words" value={fmtInt(post.word_count)} sub={post.word_count < 600 ? "under 600" : "600+"} tone={post.word_count < 600 ? "warn" : undefined} />
         <StatCard label="Internal links" value={fmtInt(post.internal_links)} sub={`${fmtInt(post.external_links)} to other sites`} />
-        <StatCard label="Links in" value={fmtInt(inbound.length)} sub="from other posts" tone={inbound.length ? undefined : "warn"} />
-        <StatCard label="Clicks (90 days)" value={f ? fmtInt(f.clicks) : "—"} sub={f ? `${fmtInt(f.impressions)} impressions` : "Search Console"} />
-        <StatCard label="Average position" value={f?.position != null ? f.position.toFixed(1) : "—"} sub={f ? `${fmtInt(f.queries)} queries` : "Search Console"} />
-        <StatCard label="Page views (90 days)" value={f ? fmtInt(f.views) : "—"} sub={f ? `${fmtInt(f.sessions)} entrances` : "GA4"} />
+        <StatCard label="Links in" kind="calc" value={fmtInt(inbound.length)} sub="from other posts" tone={inbound.length ? undefined : "warn"} />
+        <StatCard label="Clicks (90 days)" source="gsc" value={f ? fmtInt(f.clicks) : "—"} sub={f ? `${fmtInt(f.impressions)} impressions` : "Search Console"} />
+        <StatCard label="Average position" source="gsc" value={f?.position != null ? f.position.toFixed(1) : "—"} sub={f ? `${fmtInt(f.queries)} queries` : "Search Console"} />
+        <StatCard label="Page views (90 days)" source="ga4" value={f ? fmtInt(f.views) : "—"} sub={f ? `${fmtInt(f.sessions)} entrances` : "GA4"} />
       </section>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
@@ -77,7 +80,7 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
             </div>
           )}
         </Panel>
-        <Panel title="Area targeted" sub={g?.model ? "Read from the post by Claude" : "From the post's map link"}>
+        <Panel title="Area targeted" source={g?.model ? [bSrc, "claude"] : bSrc} kind={g?.model ? "ai" : "api"} sub={g?.model ? "Read from the post by Claude" : "From the post's map link"}>
           {!g ? <p className="text-sm text-muted">No area found yet.</p> : (
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px]">
               <dt className="text-muted">Neighbourhood</dt><dd>{g.neighborhood ?? "—"}</dd>
@@ -103,7 +106,7 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <Panel title="Keywords" sub="Target from the text; queries from Search Console (last 90 days)">
+        <Panel title="Keywords" source={[bSrc, "gsc"]} sub="Target from the text; queries from Search Console (last 90 days)">
           <div className="space-y-3 text-[13px]">
             <p><span className="text-muted">Target keyword: </span><span className="font-medium"><KeywordLink q={post.keywords?.target} /></span></p>
             {post.keywords?.dfs_source === "page" && dfsKw.length === 0 && <p className="text-muted">DataForSEO: no Google rankings for this address yet (checked {day(post.keywords.dfs_at ?? null)}).</p>}
@@ -120,7 +123,7 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
             ) : <p className="text-muted">No Google queries for this post in the last 90 days.</p>}
           </div>
         </Panel>
-        <Panel title="Service page">
+        <Panel title="Service page" kind="calc">
           <div className="space-y-3 text-[13px]">
             {post.target_service
               ? <p><span className="text-muted">Links to: </span><a className={cn("font-medium", link)} href={post.target_service.url} target="_blank" rel="noopener noreferrer">{post.target_service.title}</a>{post.target_service.anchor ? <span className="text-muted"> (anchor &ldquo;{post.target_service.anchor}&rdquo;)</span> : null}</p>
@@ -142,7 +145,7 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
 
       {dfsKw.length > 0 && (
         <div className="mt-4">
-          <Panel title="Keywords this post ranks for (DataForSEO)"
+          <Panel title="Keywords this post ranks for (DataForSEO)" source="dfs"
             sub={`${dfsKw.length} keywords · ${post.keywords?.dfs_source === "page" ? "the post's own list" : "matched from the site's keyword list"}${post.keywords?.dfs_at ? ` · ${day(post.keywords.dfs_at)}` : ""}`}>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[34rem] text-[13px]">
@@ -171,7 +174,7 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
             ))}</ul>
           )}
         </Panel>
-        <Panel title="Posts linking here" sub={inbound.length ? `${inbound.length} other post${inbound.length === 1 ? "" : "s"}` : "No other post links to this one"}>
+        <Panel title="Posts linking here" kind="calc" sub={inbound.length ? `${inbound.length} other post${inbound.length === 1 ? "" : "s"}` : "No other post links to this one"}>
           {inbound.length === 0 ? <p className="text-sm text-muted">Link to it from related posts so readers and Google can find it.</p> : (
             <ul className="divide-y divide-hairline text-[13px]">{inbound.map((x) => (
               <li key={x.id} className="py-1.5"><Link href={`/blog/${x.id}`} className="font-medium hover:underline">{x.title}</Link><span className="block text-xs text-muted">anchor &ldquo;{x.anchor || "—"}&rdquo;</span></li>
@@ -179,6 +182,6 @@ export default async function BlogPostPage({ params }: { params: Promise<{ id: s
           )}
         </Panel>
       </div>
-    </>
+    </SourceScope>
   );
 }

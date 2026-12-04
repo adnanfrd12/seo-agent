@@ -238,7 +238,7 @@ export function ReportBody({ d, opts }: { d: ReportData; opts: ReportOptions }) 
             </div>
           )}
           {d.gbpRanks.length > 0 && (
-            <ReportTable<ReportData["gbpRanks"][number]> title="Local map rankings (latest geogrid scan per search term)" source="Local Brand Manager" empty="" rows={d.gbpRanks}
+            <ReportTable<ReportData["gbpRanks"][number]> title="Local map rankings (latest geogrid scan per search term)" source="Local Brand Manager API" empty="" rows={d.gbpRanks}
               columns={[
                 { label: "Search term", render: (x) => x.term },
                 { label: "Scanned", render: (x) => (x.scannedAt ? x.scannedAt.slice(0, 10) : "—") },
@@ -399,7 +399,7 @@ export function ReportBody({ d, opts }: { d: ReportData; opts: ReportOptions }) 
               ]} /></TrendSet>
             )}
             {gscOk && (
-              <ReportTable<{ metric: string; google: string; bing: string }> title="Google vs Bing (this period)" source="GSC · Bing" empty="" rows={[
+              <ReportTable<{ metric: string; google: string; bing: string }> title="Google vs Bing (this period)" source="Google Search Console + Bing Webmaster Tools API" empty="" rows={[
                 { metric: "Clicks", google: fmtInt(pick(s, "clicks")), bing: fmtInt(pick(bg.totals, "clicks")) },
                 { metric: "Impressions", google: fmtInt(pick(s, "impressions")), bing: fmtInt(pick(bg.totals, "impressions")) },
                 { metric: "CTR", google: pct2(pick(s, "ctr")), bing: pct2(pick(bg.totals, "ctr")) },
@@ -600,14 +600,14 @@ export function ReportBody({ d, opts }: { d: ReportData; opts: ReportOptions }) 
         <Chapter n={no(CH.blog)} id="ch-blog" icon={Newspaper} title={CH.blog}
           subtitle="Posts released this period and how the blog supports local search" sources={["Website", ...(gscOk ? ["GSC"] : [])]}>
           <TileGrid>
-            <StatTile label="Posts released" icon={Newspaper} source="Website" format={fmtInt} value={d.blog.inRange} previous={d.blog.previous} />
-            <StatTile label="Posts on the blog" icon={Newspaper} source="Website" format={fmtInt} value={d.blog.total} />
-            <StatTile label="Average words" icon={Activity} source="Website" format={fmtInt} value={d.blog.avgWords} />
-            <StatTile label="Map to your profile" icon={MapPin} source="Website" format={(v) => (v == null ? "—" : `${v}%`)} value={d.blog.mapToProfile} />
-            <StatTile label="Link a service page" icon={Link2} source="Website" format={(v) => (v == null ? "—" : `${v}%`)} value={d.blog.withService} />
+            <StatTile label="Posts released" icon={Newspaper} source={d.blog.source === "wordpress" ? "WordPress REST API" : "Crawl of your website"} format={fmtInt} value={d.blog.inRange} previous={d.blog.previous} />
+            <StatTile label="Posts on the blog" icon={Newspaper} source={d.blog.source === "wordpress" ? "WordPress REST API" : "Crawl of your website"} format={fmtInt} value={d.blog.total} />
+            <StatTile label="Average words" icon={Activity} source={d.blog.source === "wordpress" ? "WordPress REST API" : "Crawl of your website"} format={fmtInt} value={d.blog.avgWords} />
+            <StatTile label="Map to your profile" icon={MapPin} source={d.blog.source === "wordpress" ? "WordPress REST API" : "Crawl of your website"} format={(v) => (v == null ? "—" : `${v}%`)} value={d.blog.mapToProfile} />
+            <StatTile label="Link a service page" icon={Link2} source={d.blog.source === "wordpress" ? "WordPress REST API" : "Crawl of your website"} format={(v) => (v == null ? "—" : `${v}%`)} value={d.blog.withService} />
           </TileGrid>
           {d.blog.posts.length > 0 ? (
-            <ReportTable<(typeof d.blog.posts)[number]> title="Posts released this period" source="Website" empty="" rows={d.blog.posts}
+            <ReportTable<(typeof d.blog.posts)[number]> title="Posts released this period" source={d.blog.source === "wordpress" ? "WordPress REST API" : "Crawl of your website"} empty="" rows={d.blog.posts}
               columns={[
                 { label: "Date", render: (x) => x.date ?? "—" },
                 { label: "Post", render: (x) => <span className="break-words">{x.title}</span> },
@@ -627,19 +627,19 @@ export function ReportBody({ d, opts }: { d: ReportData; opts: ReportOptions }) 
         <Chapter n={no(CH.technical)} id="ch-technical" icon={ShieldCheck} title={CH.technical}
           subtitle="Technical health, scores by area and the top fixes" sources={["Crawl", "Lighthouse", "Website"]}>
           <TileGrid>
-            <StatTile label="Technical SEO score" icon={ShieldCheck} source="Weighted" format={(v) => (v == null ? "—" : `${v}/100`)} value={d.technical.overall} />
+            <StatTile label="Technical SEO score" icon={ShieldCheck} source="DataForSEO API + Crawl of your website · Calculated" format={(v) => (v == null ? "—" : `${v}/100`)} value={d.technical.overall} />
             {d.technical.categories.filter((c) => c.score != null).slice(0, 3).map((c) => (
               <StatTile key={c.key} label={c.label} icon={Gauge} source={`${c.weight}%`} format={(v) => (v == null ? "—" : `${v}/100`)} value={c.score} />
             ))}
           </TileGrid>
-          <ReportTable<(typeof d.technical.categories)[number]> title="Category scores" source="Weighted checks" empty="" rows={d.technical.categories}
+          <ReportTable<(typeof d.technical.categories)[number]> title="Category scores" source="DataForSEO API + Crawl of your website · Calculated" empty="" rows={d.technical.categories}
             columns={[
               { label: "Category", render: (c) => c.label },
               { label: "Weight", align: "right", render: (c) => `${c.weight}%` },
               { label: "Score", align: "right", render: (c) => (c.score == null ? "Not measured" : `${c.score}/100`) },
               { label: "Checks needing work", align: "right", render: (c) => fmtInt(c.checks.filter((x) => x.status === "fail" || x.status === "warn").length) },
             ]} />
-          <ReportTable<(typeof d.technical.recs)[number]> title="Top recommended changes" source="Technical SEO" empty="Every measured check passes." rows={d.technical.recs.slice(0, 8)}
+          <ReportTable<(typeof d.technical.recs)[number]> title="Top recommended changes" source="DataForSEO API + Crawl of your website · Calculated" empty="Every measured check passes." rows={d.technical.recs.slice(0, 8)}
             columns={[
               { label: "Priority", render: (x) => x.priority },
               { label: "Problem", render: (x) => x.problem },

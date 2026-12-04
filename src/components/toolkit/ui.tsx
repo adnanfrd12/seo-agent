@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { SourceNote, type SourceProp } from "@/components/dashboard/source";
+import type { SourceKind } from "@/lib/source-name";
 
 /** Shared building blocks for the SEO Toolkit pages. */
 export function BackToToolkit() {
@@ -19,21 +21,23 @@ export function RunBar({ children, fetchedAt, cost, note }: { children: React.Re
   );
 }
 
-export function Card({ title, children, className, right }: { title?: string; children: React.ReactNode; className?: string; right?: React.ReactNode }) {
+export function Card({ title, children, className, right, source, kind }: { title?: string; children: React.ReactNode; className?: string; right?: React.ReactNode; source?: SourceProp; kind?: SourceKind }) {
   return (
     <section className={cn("min-w-0 rounded-[10px] border border-border bg-surface p-4 sm:p-5", className)} aria-label={title}>
       {title && <div className="mb-3 flex items-baseline justify-between gap-3"><h2 className="text-[15px] font-semibold">{title}</h2>{right && <span className="shrink-0 text-xs text-muted">{right}</span>}</div>}
       {children}
+      <SourceNote src={source} kind={kind} />
     </section>
   );
 }
 
-export function Stat({ label, value, sub }: { label: string; value: React.ReactNode; sub?: string }) {
+export function Stat({ label, value, sub, source, kind }: { label: string; value: React.ReactNode; sub?: string; source?: SourceProp; kind?: SourceKind }) {
   return (
     <div className="min-w-0 rounded-[10px] border border-border bg-surface p-4">
       <p className="text-xs text-muted">{label}</p>
       <p className="mt-1 truncate text-2xl font-semibold tabular-nums">{value}</p>
       {sub && <p className="mt-0.5 truncate text-xs text-muted">{sub}</p>}
+      <SourceNote src={source} kind={kind} className="mt-2" />
     </div>
   );
 }

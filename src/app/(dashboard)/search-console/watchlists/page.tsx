@@ -35,7 +35,7 @@ export default async function WatchlistsPage({ searchParams }: { searchParams: P
               <Card title="Shown on Google, never clicked" tech="Impressions without a click" span={4}>
                 <BarList rows={nc.slice(0, 8).map((p) => ({ label: pathOf(p.page), value: p.impressions, color: C[7] }))} empty="Every page shown on Google got at least one click." />
               </Card>
-              <Card title="Why these pages never show on Google" tech="Why they get no impressions" span={4}>
+              <Card title="Why these pages never show on Google" source="gsc+crawl" kind="calc" tech="Why they get no impressions" span={4}>
                 <Donut parts={CATS.map((c, i) => ({ label: c, value: ni.filter((x) => x.cat === c).length, color: [C[7], C[3], C[6], C[5], C[1], "var(--cat-other)"][i] })).filter((x) => x.value)} />
               </Card>
               <Card title="Click rate: before vs now" tech="CTR before vs now" sub="Points above the diagonal improved. Bubble = impressions." span={4}>
@@ -51,7 +51,7 @@ export default async function WatchlistsPage({ searchParams }: { searchParams: P
                 <Table site={site} facets={[{ k: "reason", label: "Likely reason" }]} rows={nc.map((p) => ({ page: pathOf(p.page), impressions: p.impressions, pos: p.pos, top: p.topQuery ?? "–", reason: p.reason, todo: p.todo }))}
                   cols={[{ k: "page", label: "Page", kind: "page" }, { k: "impressions", label: "Impr.", num: true }, { k: "pos", label: "Pos", num: true, f: "dec1" }, { k: "top", label: "Top query", wrap: true }, { k: "reason", label: "Likely reason", wrap: true }, { k: "todo", label: "What to do", wrap: true }]} empty="No page with impressions and zero clicks." />
               </Card>
-              <Card title="Pages Google never shows" tech="Pages and posts with no impressions" info="From the URL inventory (sitemaps, crawl, Search Console), joined with inspections.">
+              <Card title="Pages Google never shows" source="gsc+crawl" tech="Pages and posts with no impressions" info="From the URL inventory (sitemaps, crawl, Search Console), joined with inspections.">
                 <Table site={site} facets={[{ k: "cat", label: "Category" }, { k: "status", label: "Index status" }]} rows={ni.map((p) => ({ page: pathOf(p.url), status: p.status, links: p.linksIn, cat: p.cat, reason: p.reason, todo: p.todo }))}
                   cols={[{ k: "page", label: "Page", kind: "page" }, { k: "status", label: "Index status", wrap: true }, { k: "links", label: "Internal links in", num: true }, { k: "reason", label: "Likely reason", wrap: true }, { k: "todo", label: "What to do", wrap: true }]} empty="Every known page was shown on Google in this period." />
               </Card>

@@ -63,7 +63,7 @@ export function AiInsightsBlock({ d, linked }: { d: ReportData; linked: boolean 
       </div>
       <FindingsPair left={{ title: "Significant improvements (AI)", tone: "good", items: ai.improvements.length ? ai.improvements : ["None with enough evidence."] }}
         right={{ title: "Significant declines (AI)", tone: "bad", items: ai.declines.length ? ai.declines : ["None with enough evidence."] }} />
-      <ReportTable<(typeof ai.recommendations)[number]> title="Recommendations" source="AI analysis of API data" empty="No recommendations with valid evidence."
+      <ReportTable<(typeof ai.recommendations)[number]> title="Recommendations" source="Claude (Anthropic) · AI-generated from API data" empty="No recommendations with valid evidence."
         rows={ai.recommendations.slice(0, 10)} columns={[
           { label: "Priority", render: (r) => <span className="font-semibold capitalize">{r.priority}</span> },
           { label: "Recommendation", render: (r) => <span><span className="font-medium">{r.title}</span><br /><span className="text-xs text-muted">{r.recommended_action}</span></span> },

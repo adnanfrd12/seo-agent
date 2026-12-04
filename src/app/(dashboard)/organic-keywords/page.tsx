@@ -99,9 +99,9 @@ export default async function OrganicKeywordsPage() {
       {header}{chrome}
       <section aria-label="Organic summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-4">
         <KpiCard label="Ranking keywords" source="DFS" format={fmtInt} value={o.keywords} previous={prev ? Number(prev.organic_keywords) : null} hint="Keywords where the site ranks in Google's top 100." />
-        <KpiCard label="Est. monthly organic traffic" source="DFS" format={fmtInt} value={Math.round(o.traffic)} previous={prev ? Math.round(Number(prev.organic_traffic)) : null} hint="Estimated visits per month from these rankings, based on search volume and position. An estimate, not measured traffic." />
+        <KpiCard label="Est. monthly organic traffic" kind="est" source="DFS" format={fmtInt} value={Math.round(o.traffic)} previous={prev ? Math.round(Number(prev.organic_traffic)) : null} hint="Estimated visits per month from these rankings, based on search volume and position. An estimate, not measured traffic." />
         <KpiCard label="Top-10 keywords" source="DFS" format={fmtInt} value={top10} previous={null} />
-        <KpiCard label="Traffic value / month" source="DFS" format={usd0} value={o.traffic_value} previous={null} hint="What the same traffic would cost through Google Ads." />
+        <KpiCard label="Traffic value / month" kind="est" source="DFS" format={usd0} value={o.traffic_value} previous={null} hint="What the same traffic would cost through Google Ads." />
       </section>
       {links && (
         <p className="mt-2 text-xs text-muted">Backlinks: {fmtInt(links.data.backlinks)} from {fmtInt(links.data.referring_domains)} referring domains · domain rank {fmtInt(links.data.rank)}</p>
@@ -128,7 +128,7 @@ export default async function OrganicKeywordsPage() {
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <Scatter title="Where the opportunities are" sub="Highlighted: quick wins (positions 4–20, 100+ searches)" dots={dots}
           xLabel="Position" yLabel="Searches / mo" xMax={100} band={{ from: 4, to: 20, label: "Quick-win zone" }} legend={["Quick win", "Other keyword"]} />
-        <BarList title="Pages with the most estimated traffic" valueLabel="Est. visits / mo" items={topPages} emptyText="No ranking pages yet." />
+        <BarList title="Pages with the most estimated traffic" sourceKind="est" valueLabel="Est. visits / mo" items={topPages} emptyText="No ranking pages yet." />
       </div>
 
       {snaps.length >= 2 && (
@@ -158,7 +158,7 @@ export default async function OrganicKeywordsPage() {
           ]} />
 
         {relevant ? (
-          <ResearchTable title="Top pages by organic traffic" rows={relevant.data} searchKeys={["page"]} initialSort={{ key: "traffic", dir: "desc" }} csvName={`top-pages-${target.domain}`}
+          <ResearchTable sourceKind="est" title="Top pages by organic traffic" rows={relevant.data} searchKeys={["page"]} initialSort={{ key: "traffic", dir: "desc" }} csvName={`top-pages-${target.domain}`}
             ranges={[{ key: "traffic", label: "Est. traffic" }, { key: "keywords", label: "Keywords" }]}
             columns={[
               { key: "page", label: "Page", type: "url" }, { key: "traffic", label: "Est. traffic", type: "dec" }, { key: "keywords", label: "Keywords", type: "int" },
@@ -166,7 +166,7 @@ export default async function OrganicKeywordsPage() {
               { key: "new", label: "New", type: "int" }, { key: "lost", label: "Lost", type: "int" },
             ]} />
         ) : (
-          <ResearchTable title="Top pages by organic traffic" rows={[...pages.values()]} searchKeys={["url"]} initialSort={{ key: "traffic", dir: "desc" }}
+          <ResearchTable sourceKind="est" title="Top pages by organic traffic" rows={[...pages.values()]} searchKeys={["url"]} initialSort={{ key: "traffic", dir: "desc" }}
             columns={[
               { key: "url", label: "Page", type: "url" }, { key: "keywords", label: "Keywords", type: "int" }, { key: "best", label: "Best position", type: "int" },
               { key: "traffic", label: "Est. traffic", type: "dec" }, { key: "volume", label: "Total volume", type: "int" },

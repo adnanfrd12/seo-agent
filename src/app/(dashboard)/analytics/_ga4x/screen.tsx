@@ -2,6 +2,7 @@ import Link from "next/link";
 import { AiScreenTools } from "@/components/aiqw/screen-tools";
 import { screenForPath } from "@/lib/aiqw/screens";
 import { TabHeader } from "@/components/dashboard/tab-header";
+import { SourceScope } from "@/components/dashboard/source";
 import { EmptyState } from "@/components/dashboard/page-header";
 import { FilterSelect } from "@/components/dashboard/filter-select";
 import { SyncButton } from "@/components/ga4x/info";
@@ -61,7 +62,7 @@ export async function Ga4xScreen({ sp, path, title, description, users, children
       {Object.keys(g.meta.errors).length > 0 && (
         <p className="mb-4 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-xs text-warn">Some GA4 reports failed on the last sync and show as empty: {Object.entries(g.meta.errors).map(([k, e]) => `${k} (${e.slice(0, 90)})`).join("; ")}.</p>
       )}
-      {await children(v)}
+      <SourceScope src="ga4">{await children(v)}</SourceScope>
       <AiScreenTools screen={screenForPath(path)} />
     </>
   );

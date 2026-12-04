@@ -61,7 +61,7 @@ export default function CitationsPage() {
               <Card title="Review sites" tech="Google: my_business_info · others: rich-snippet rating in Google results" sub="Rating and number of reviews on each platform">
                 <Table cols={[{ k: "p", label: "Platform" }, ...S.map((s, i) => ({ k: `v${i}`, label: s.short, num: true }))]} rows={m.rev.map((r) => ({ p: r.platform, ...Object.fromEntries(S.map((_, i) => [`v${i}`, r.r[i] ? `★ ${r.r[i]![0].toFixed(1)} (${r.r[i]![1]})` : "–"])) }))} />
               </Card>
-              <Card title="Citation gap" tech="listed on 2+ competitors, not you" sub="Claim these first, with exactly the same name, address and phone as the website.">
+              <Card title="Citation gap" kind="calc" tech="listed on 2+ competitors, not you" sub="Claim these first, with exactly the same name, address and phone as the website.">
                 {notSearched ? <NotYet what="Listings not searched yet" why={why} /> :
                   <Table cols={[{ k: "n", label: "Listing" }, { k: "cat", label: "Kind" }, { k: "c", label: "Competitors listed", num: true }, ...S.slice(1).map((_, i) => ycol(i + 1))]}
                     rows={gap.map((c) => ({ n: c.name, cat: c.kind, c: c.listed.slice(1).filter(Boolean).length, ...Object.fromEntries(c.listed.map((v, i) => [`x${i}`, v ? 1 : 0])) })).sort((a, b) => b.c - a.c)} empty="No gaps: you're listed wherever 2+ competitors are." />}

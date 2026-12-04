@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { SourceNote } from "@/components/dashboard/source";
 
 export interface KeywordRow { keyword: string; href: string; volume: number; position: number | null; posts: number; postTitle: string; postHref: string; postUrl: string }
 export interface PostRow { title: string; href: string; url: string; clicks: number; impressions: number; ctr: number | null; position: number | null; queries: number; topQuery: string | null; views: number }
@@ -152,6 +153,7 @@ export function BlogInsightTabs({ keywords, posts, queries, gscOn, keywordsEmpty
         ) : <p className="px-4 py-8 text-center text-sm text-muted">{gscOn ? "No queries in this period." : "Connect Search Console to see the queries per post."}</p>)}
       </div>
       <Pager page={page} pages={Math.ceil(cur.count / PAGE)} set={setPage} />
+      <SourceNote src={tab === "keywords" ? "dfs" : tab === "posts" ? "gsc+ga4" : "gsc"} className="mt-0 border-t border-hairline px-4 py-2" />
     </section>
   );
 }

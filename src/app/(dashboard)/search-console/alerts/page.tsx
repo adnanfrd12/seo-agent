@@ -24,26 +24,26 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
         return (
           <>
             <Grid>
-              <Card title="What changed and why" tech="Insights" sub="Written automatically from the numbers each day.">
+              <Card title="What changed and why" kind="calc" tech="Insights" sub="Written automatically from the numbers each day.">
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{cards.map((c) => <Insight key={c.title} {...c} />)}</div>
               </Card>
             </Grid>
             <Band title="Charts" />
             <Grid>
-              <Card title="Alerts each week" tech="Alerts per week" sub="By severity, last 12 weeks." info="By severity, last 12 weeks (rules replayed over the synced history)." span={7}>
+              <Card title="Alerts each week" kind="calc" tech="Alerts per week" sub="By severity, last 12 weeks." info="By severity, last 12 weeks (rules replayed over the synced history)." span={7}>
                 <ColChart id="gsc-alerts-wk" labels={weeks.map(sd)} series={sev} />
               </Card>
-              <Card title="Kinds of alerts" tech="Alerts by type" sub="Last 90 days." span={5}>
+              <Card title="Kinds of alerts" kind="calc" tech="Alerts by type" sub="Last 90 days." span={5}>
                 {types.length ? <Donut parts={types} /> : <p className="py-6 text-center text-sm text-muted">No alert fired in the last 90 days.</p>}
               </Card>
             </Grid>
             <Band title="Tables and lists" />
             <Grid>
-              <Card title="Alerts that fired" tech="Alert events">
+              <Card title="Alerts that fired" kind="calc" tech="Alert events">
                 <Table facets={[{ k: "type", label: "Type" }, { k: "sev", label: "Severity" }]} rows={ev.map((e) => ({ date: sd(e.date), sev: e.severity, sevTone: e.severity === "High" ? "bad" : e.severity === "Medium" ? "warn" : "acc", type: e.type, text: e.text }))}
                   cols={[{ k: "date", label: "Date" }, { k: "sev", label: "Severity", kind: "tag" }, { k: "type", label: "Type" }, { k: "text", label: "What happened", wrap: true }]} empty="No alert fired in the last 90 days." />
               </Card>
-              <Card title="Alerts we watch for you" tech="Alert rules" sub="Shown on this screen only; email and Slack aren't set up yet.">
+              <Card title="Alerts we watch for you" source={false} tech="Alert rules" sub="Shown on this screen only; email and Slack aren't set up yet.">
                 <Table rows={RULES} cols={[{ k: "rule", label: "Rule" }, { k: "scope", label: "Scope", wrap: true }, { k: "condition", label: "Condition", wrap: true }, { k: "sends", label: "Sends to" }]} />
               </Card>
             </Grid>

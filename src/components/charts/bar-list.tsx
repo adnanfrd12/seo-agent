@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { SourceNote, type SourceProp } from "@/components/dashboard/source";
+import type { SourceKind } from "@/lib/source-name";
 
 export interface BarItem {
   label: string;
@@ -14,9 +16,9 @@ export interface BarItem {
 
 /** Ranked horizontal bars, single hue (magnitude). Exact values are always printed beside the bar. */
 export function BarList({
-  title, items, valueLabel, emptyText = "No data for this period.", limit,
+  title, items, valueLabel, emptyText = "No data for this period.", limit, source, sourceKind,
 }: {
-  title: string; items: BarItem[]; valueLabel: string; emptyText?: string;
+  title: string; items: BarItem[]; valueLabel: string; emptyText?: string; source?: SourceProp; sourceKind?: SourceKind;
   /** rows shown before a "Show more" control; all rows when omitted */
   limit?: number;
 }) {
@@ -66,6 +68,7 @@ export function BarList({
           )}
         </>
       )}
+      <SourceNote src={source} kind={sourceKind} />
     </section>
   );
 }

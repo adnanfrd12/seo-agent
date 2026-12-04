@@ -2,6 +2,7 @@ import Link from "next/link";
 import { AiScreenTools } from "@/components/aiqw/screen-tools";
 import { screenForPath } from "@/lib/aiqw/screens";
 import { TabHeader } from "@/components/dashboard/tab-header";
+import { SourceScope } from "@/components/dashboard/source";
 import { EmptyState } from "@/components/dashboard/page-header";
 import { SyncButton } from "@/components/ga4x/info";
 import { getSession } from "@/lib/analytics/client-context";
@@ -56,7 +57,7 @@ export async function GscScreen({ sp, path, title, description, types = false, c
         )}
       </div>
       {Object.keys(g.meta.errors).length > 0 && <p className="mb-4 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-xs text-warn">Some Search Console reports failed on the last sync: {Object.entries(g.meta.errors).map(([k, e]) => `${k} (${e.slice(0, 90)})`).join("; ")}.</p>}
-      {await children(v)}
+      <SourceScope src="gsc">{await children(v)}</SourceScope>
       <AiScreenTools screen={screenForPath(path)} />
     </>
   );

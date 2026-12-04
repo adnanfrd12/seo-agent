@@ -3,6 +3,7 @@ import { ArrowRight } from "lucide-react";
 import type { Highlight } from "@/lib/overview/highlights";
 import { cn } from "@/lib/utils";
 import { ExplainIssue } from "./explain-issue";
+import { SourceNote, type SourceProp } from "./source";
 
 const TONE = {
   good: { dot: "bg-positive", label: "Improved" },
@@ -15,7 +16,7 @@ const TONE = {
  * placed above the detailed numbers of a tab, as quiet rows with a status dot. Falls back to an
  * explicit "stable" message so the strip never silently disappears.
  */
-export function Highlights({ items, stableNote }: { items: Highlight[]; stableNote?: string }) {
+export function Highlights({ items, stableNote, source }: { items: Highlight[]; stableNote?: string; source?: SourceProp }) {
   const list = items.length ? items : [{ tone: "info" as const, title: "A steady period", detail: stableNote ?? "No metric moved enough to flag.", href: undefined, action: undefined }];
   return (
     <section aria-label="What stands out" className="mb-6 overflow-hidden rounded-[10px] border border-border bg-surface">
@@ -44,6 +45,7 @@ export function Highlights({ items, stableNote }: { items: Highlight[]; stableNo
           );
         })}
       </ul>
+      <SourceNote src={source} kind="calc" className="mt-0 border-t border-hairline px-4 py-2" />
     </section>
   );
 }

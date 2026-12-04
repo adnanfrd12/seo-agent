@@ -67,7 +67,7 @@ export default async function LeadSetupPage({ searchParams }: { searchParams: Pr
           <>
             <Band title="Charts" />
             <Grid>
-              <Card title="Google Analytics setup check" tech="Property configuration check" sub="Steps for each fix are in the quick wins below." info="Read through the Admin API. Fix each item in GA4 Admin (steps in the quick wins below).">
+              <Card title="Google Analytics setup check" kind="calc" tech="Property configuration check" sub="Steps for each fix are in the quick wins below." info="Read through the Admin API. Fix each item in GA4 Admin (steps in the quick wins below).">
                 <div className="grid gap-x-8 gap-y-2 md:grid-cols-2">
                   {audit.map(([l, ok, note]) => (
                     <div key={l} className="flex items-baseline justify-between gap-3 border-b border-hairline py-1.5 text-[13px]">
@@ -77,7 +77,7 @@ export default async function LeadSetupPage({ searchParams }: { searchParams: Pr
                   ))}
                 </div>
               </Card>
-              <Card title="Tracking coverage" info="Lead actions tracked = lead actions found on the site that GA4 receives an event for ÷ all found. Key event coverage = lead events marked as key events ÷ lead events. Configuration score = checks passed ÷ checks that can be read. Leads with source = leads with a known session source ÷ leads.">
+              <Card title="Tracking coverage" source="ga4+crawl" kind="calc" info="Lead actions tracked = lead actions found on the site that GA4 receives an event for ÷ all found. Key event coverage = lead events marked as key events ÷ lead events. Configuration score = checks passed ÷ checks that can be read. Leads with source = leads with a known session source ÷ leads.">
                 <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                   <Gauge v={foundKinds.length ? foundKinds.filter((r) => r.tone === "good").length / foundKinds.length : null} label="Lead actions tracked" sub={`${foundKinds.filter((r) => r.tone === "good").length} of ${foundKinds.length} found on the site`} color={C[2]} />
                   <Gauge v={namedLead.length ? keyCov / namedLead.length : null} label="Lead events that are key events" sub={`${keyCov} of ${namedLead.length}`} color={C[0]} />
@@ -117,7 +117,7 @@ export default async function LeadSetupPage({ searchParams }: { searchParams: Pr
                   </table>
                 </div>
               </Card>
-              <Card title="Actions on your site that aren't tracked yet" tech="Tracking gaps" sub={`Found on ${site.replace(/^https?:\/\//, "") || "the site"} (${(g.meta.crawl?.pages ?? []).join(", ") || "not checked"}) vs events GA4 receives.`} span={5}>
+              <Card title="Actions on your site that aren't tracked yet" source="crawl+ga4" kind="calc" tech="Tracking gaps" sub={`Found on ${site.replace(/^https?:\/\//, "") || "the site"} (${(g.meta.crawl?.pages ?? []).join(", ") || "not checked"}) vs events GA4 receives.`} span={5}>
                 <table className="w-full text-sm">
                   <thead className="border-b border-hairline text-[11px] font-semibold uppercase tracking-wide text-muted"><tr><th className="px-2 py-2 text-left">Action</th><th className="px-2 py-2 text-left">On site</th><th className="px-2 py-2 text-left">Status</th></tr></thead>
                   <tbody className="divide-y divide-hairline">
@@ -133,7 +133,7 @@ export default async function LeadSetupPage({ searchParams }: { searchParams: Pr
                   </div>
                 )}
               </Card>
-              <Card title="Your service area" sub="One city per line." info="Cities you serve: used for 'Leads from service area', the city tags and the local-proof quick wins.">
+              <Card title="Your service area" source={false} sub="One city per line." info="Cities you serve: used for 'Leads from service area', the city tags and the local-proof quick wins.">
                 <ServiceAreaForm initial={areaSource === "Saved on Lead setup" ? g.serviceAreaNames : []} source={`${areaSource}${g.serviceArea.length ? ` (${g.serviceArea.length} cities)` : ""}`} action={setServiceArea} disabled={!canEdit} />
               </Card>
             </Grid>

@@ -156,7 +156,7 @@ export function GeoGridWorkspace({ scans, schedules, canEdit, ready, hasLocation
                     <span className="rounded-md bg-surface-muted px-1.5 py-0.5 font-medium text-secondary">{dayLabel(s.scannedAt)}</span>
                     <span className="rounded-md bg-surface-muted px-1.5 py-0.5 text-secondary">{s.size}×{s.size}{s.radiusMiles ? ` · ${s.radiusMiles} mi` : ""}</span>
                     <span className="rounded-md bg-surface-muted px-1.5 py-0.5 text-secondary">Top-3 {pct(s.solv)}</span>
-                    <span className="rounded-md bg-surface-muted px-1.5 py-0.5 text-secondary">{s.source === "lbm" ? "Local Brand Manager" : "DataForSEO"}</span>
+                    <span className="rounded-md bg-surface-muted px-1.5 py-0.5 text-secondary">Source: {s.source === "lbm" ? "Local Brand Manager API" : "DataForSEO API"}</span>
                     {s.tag && <span className="rounded-md bg-accent-soft px-1.5 py-0.5 font-medium text-accent">{s.tag}</span>}
                   </div>
                 </div>
@@ -275,7 +275,7 @@ function ScanDialog({ scan, address, initialPoint, prev, canEdit, selected, onTo
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-bold">{scan.keyword}</h2>
                 <span className="rounded-md border border-accent/30 bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent">{size}x{size} Grid{scan.radiusMiles ? ` (${scan.radiusMiles} mi radius)` : ""}</span>
-                <span className="rounded-md bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary">{scan.source === "lbm" ? "Local Brand Manager" : "DataForSEO"}{scan.tag ? ` · ${scan.tag}` : ""}</span>
+                <span className="rounded-md bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary">Source: {scan.source === "lbm" ? "Local Brand Manager API" : "DataForSEO API"}{scan.tag ? ` · ${scan.tag}` : ""}</span>
               </div>
               <p className="mt-0.5 flex items-center gap-1 text-xs text-muted"><MapPin className="size-3.5 shrink-0" aria-hidden />{targetName}{address && !rival ? ` • ${address}` : ""}</p>
             </div>

@@ -175,7 +175,7 @@ export default async function RankTrackingPage() {
         <>
           <section aria-label="Ranking summary" className="grid grid-cols-2 gap-3 lg:grid-cols-3">
             <StatCard label="In the Google map pack" value={`${inPack} of ${checkedSerp.length}`} sub={`#1 for ${packFirst}`} tone={inPack ? "good" : undefined} />
-            <StatCard label="Searched from" value={from === "country" || !from ? "United States" : from} sub="the business location, like a nearby customer" />
+            <StatCard label="Searched from" source={false} value={from === "country" || !from ? "United States" : from} sub="the business location, like a nearby customer" />
             <KpiCard label="Organic average position" source="DFS" format={(n) => (n == null ? "—" : n.toFixed(1))} value={avg} previous={prevPoint?.avg ?? null} higherIsBetter={false} hint="Across keywords found in the top 30. Lower is better." />
             <KpiCard label="Organic top 3" source="DFS" format={fmtInt} value={top3} previous={null} />
             <KpiCard label="Organic top 10" source="DFS" format={fmtInt} value={top10} previous={prevPoint?.top10 ?? null} />

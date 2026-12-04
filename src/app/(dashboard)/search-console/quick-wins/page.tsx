@@ -30,24 +30,24 @@ export default async function GscQuickWinsPage({ searchParams }: { searchParams:
         return (
           <>
             <Kpis>
-              <Kpi label="Changes we found" tech="Quick wins found" value={String(wins.length)} note={`${wins.length} still to do`} />
-              <Kpi label="Extra clicks you could get" tech="Estimated gain" value={`+${total}`} note="clicks/mo if all are done" />
-              <Kpi label="Quick and easy changes" tech="Low-effort wins" value={String(wins.filter((w) => w.effort === "Low").length)} note="under an hour each" />
-              <Kpi label="Pages affected" value={String(new Set(wins.map((w) => w.page)).size)} />
+              <Kpi label="Changes we found" kind="calc" tech="Quick wins found" value={String(wins.length)} note={`${wins.length} still to do`} />
+              <Kpi label="Extra clicks you could get" kind="est" tech="Estimated gain" value={`+${total}`} note="clicks/mo if all are done" />
+              <Kpi label="Quick and easy changes" kind="calc" tech="Low-effort wins" value={String(wins.filter((w) => w.effort === "Low").length)} note="under an hour each" />
+              <Kpi label="Pages affected" kind="calc" value={String(new Set(wins.map((w) => w.page)).size)} />
               <div className="flex min-w-0 flex-col rounded-[10px] border border-border bg-surface p-3.5"><div className="text-[13px] font-medium">Done</div><QwDone scope={scope} total={wins.length} /></div>
             </Kpis>
             <Band title="Charts" />
             <Grid>
-              <Card title="What to do first" tech="Impact vs effort" info="Each bubble is a quick win. Top-left = do first (big gain, little work)." span={7}>
+              <Card title="What to do first" kind="est" tech="Impact vs effort" info="Each bubble is a quick win. Top-left = do first (big gain, little work)." span={7}>
                 <Scatter points={wins.map((w) => ({ x: EFF[w.effort] + (w.rank % 5) * 0.06, y: w.gain, s: w.score, label: `#${w.rank} ${w.title}`, show: w.rank <= 5, c: w.effort === "Low" ? C[2] : w.effort === "Medium" ? C[3] : C[7] }))} xLabel="Effort (1 = low, 3 = high)" yLabel="Extra clicks a month" xf="dec1" yf="dec1" quad={[["Do first", 0, 1], ["Plan", 1, 1]]} />
               </Card>
-              <Card title="Which kinds of changes pay off most" tech="Gain by type of change" span={5}>
+              <Card title="Which kinds of changes pay off most" kind="est" tech="Gain by type of change" span={5}>
                 <BarList rows={byType.map((r) => ({ label: r.k, value: r.v, color: C[0] }))} f="dec1" />
               </Card>
-              <Card title="Which pages to work on" tech="Gain by page">
+              <Card title="Which pages to work on" kind="est" tech="Gain by page">
                 <Treemap items={byPage.slice(0, 16).map((r, i) => ({ label: r.k, value: Math.round(r.v * 10) / 10, color: C[i % C.length] }))} f="dec1" />
               </Card>
-              <Card title="Your to-do list" tech="All quick wins" sub={'Tick "Done" as you go (saved in this browser).'}
+              <Card title="Your to-do list" kind="calc" tech="All quick wins" sub={'Tick "Done" as you go (saved in this browser).'}
                 info="Built by fixed rules from the last 28 days of Search Console data, our crawl of the site and the URL Inspection results. Gain = extra clicks a month from the expected click rate at the target position. Score = gain × confidence (1 / 0.75 / 0.5) ÷ effort (1 / 2 / 3). Suggested text never invents facts: anything not on the site is a [placeholder].">
                 {wins.length ? <QwList wins={wins} scope={scope} unit="clicks/mo" /> : <p className="py-6 text-sm text-muted">No quick wins right now: none of the rules found a page holding clicks back in the last 28 days.</p>}
               </Card>
@@ -57,7 +57,7 @@ export default async function GscQuickWinsPage({ searchParams }: { searchParams:
               {SCREENS.map(([id, label, href]) => {
                 const list = gscForScreen(wins, id);
                 return (
-                  <Card key={id} title={label} sub={<>{list.length} task{list.length === 1 ? "" : "s"} from the <Link href={href} className="underline underline-offset-2">{label}</Link> screen.</>}>
+                  <Card key={id} title={label} kind="calc" sub={<>{list.length} task{list.length === 1 ? "" : "s"} from the <Link href={href} className="underline underline-offset-2">{label}</Link> screen.</>}>
                     <Table limit={10} rows={list.map((w) => ({ rank: w.rank, title: w.title, page: w.page, where: w.where, gain: w.gain, effort: w.effort }))} empty="Nothing to change from this screen right now."
                       cols={[{ k: "rank", label: "#", num: true }, { k: "title", label: "Change", wrap: true }, { k: "page", label: "Page", kind: "mono" }, { k: "where", label: "Where on the page", wrap: true }, { k: "gain", label: "Est. gain", num: true, f: "dec1" }, { k: "effort", label: "Effort" }]} />
                   </Card>

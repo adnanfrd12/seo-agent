@@ -19,6 +19,7 @@ import { resolveRange } from "@/lib/analytics/range";
 import { dailySeries, type TrendData } from "@/lib/analytics/trend";
 import { first, withParams, type SearchParams } from "@/lib/analytics/url";
 import { resourceOptions, resourceScope } from "@/lib/analytics/resource-scope";
+import { SourceScope } from "@/components/dashboard/source";
 
 const PATH = "/analytics";
 const PAGE_SIZE = 10;
@@ -261,7 +262,7 @@ export default async function Ga4Page({ searchParams }: { searchParams: Promise<
   const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((label, i) => ({ label, value: wdAvg[i], highlight: wdAvg[i] > 0 && wdAvg[i] === Math.max(...wdAvg) }));
 
   return (
-    <>
+    <SourceScope src="ga4">
       {header}
       <RangeSelector path={PATH} sp={sp} range={range} />
       {filters}
@@ -436,6 +437,6 @@ export default async function Ga4Page({ searchParams }: { searchParams: Promise<
           />
         </div>
       </div>
-    </>
+    </SourceScope>
   );
 }

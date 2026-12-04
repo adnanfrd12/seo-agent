@@ -14,6 +14,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { HeaderContent, SidebarClient } from "@/components/layout/header-content";
 import { BrandStyle } from "@/components/org/branding/brand-style";
 import { Nova } from "@/components/nova/nova";
+import { RouteSourceScope } from "@/components/dashboard/source";
 
 /** The active organization's display name and favicon in the browser tab (nothing set: SEO Insights). */
 export async function generateMetadata(): Promise<Metadata> {
@@ -99,7 +100,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       header={<HeaderContent client={client} user={user} lastSyncedAt={lastSync?.last_synced_at ?? null} />}
     >
       <Suspense fallback={null}><RangeMemory /><NavProgress /></Suspense>
-      {children}
+      <RouteSourceScope>{children}</RouteSourceScope>
     </AppShell>
     <Nova firstName={user.fullName?.split(" ")[0] ?? null} clientName={client.name} canEdit={["owner", "admin"].includes(client.role)} />
     </>

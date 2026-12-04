@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Download, ImageOff, LayoutGrid, Rows3, SlidersHorizontal } from "lucide-react";
 import { toCsv } from "@/lib/analytics/csv";
 import { cn } from "@/lib/utils";
+import { SourceNote, type SourceProp } from "@/components/dashboard/source";
+import type { SourceKind } from "@/lib/source-name";
 import { keywordHref } from "@/lib/keyword-href";
 
 export type ColType = "text" | "int" | "dec" | "usd" | "date" | "url" | "link" | "open" | "bool" | "badge" | "spark" | "change" | "spam" | "delta" | "keyword";
@@ -137,8 +139,8 @@ const passes = (row: Row, p: Preset) => p.where.every((w) => {
  * Client-side table for stored research data: search, sort, filter presets, "show more" and CSV export.
  * Everything is already in the page, so none of this ever calls an API.
  */
-export function ResearchTable({ title, rows, columns, searchKeys = [], presets = [], ranges = [], facets = [], initialSort, pageSize = 25, empty = "No data yet.", csvName, note, grid, defaultLayout = "table" }: {
-  title: string; rows: Row[]; columns: Col[]; searchKeys?: string[]; presets?: Preset[];
+export function ResearchTable({ title, rows, columns, searchKeys = [], presets = [], ranges = [], facets = [], initialSort, pageSize = 25, empty = "No data yet.", csvName, note, grid, defaultLayout = "table", source, sourceKind }: {
+  title: string; source?: SourceProp; sourceKind?: SourceKind; rows: Row[]; columns: Col[]; searchKeys?: string[]; presets?: Preset[];
   /** numeric columns that get min / max inputs */
   ranges?: { key: string; label: string }[];
   /** text columns (intent, type...) that get a dropdown of the values present in the data */
@@ -337,6 +339,7 @@ export function ResearchTable({ title, rows, columns, searchKeys = [], presets =
         </>
       )}
       {note && <p className="border-t border-hairline px-4 py-2.5 text-xs text-muted sm:px-5">{note}</p>}
+      <SourceNote src={source} kind={sourceKind} className="mt-0 border-t border-hairline px-4 py-2 sm:px-5" />
     </section>
   );
 }

@@ -23,6 +23,7 @@ import { pickHighlights } from "@/lib/overview/highlights";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { BlogSync } from "./blog-sync";
+import { SourceScope } from "@/components/dashboard/source";
 
 export const maxDuration = 300; // the first read of a large blog runs from this page
 
@@ -107,6 +108,8 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
   const totals = posts.reduce((t, p) => { const f = perf.get(pathOf(p.url)); return f ? { clicks: t.clicks + f.clicks, impressions: t.impressions + f.impressions, views: t.views + f.views } : t; }, { clicks: 0, impressions: 0, views: 0 });
   const gscOn = perf.size > 0;
   const source = posts[0]?.source === "sitemap" ? "the sitemap" : "WordPress";
+  // where the posts were read from: the WordPress REST API, or the sitemap / a crawl of the site as the fallback
+  const blogSrc = posts[0]?.source === "sitemap" || posts[0]?.source === "crawler" ? "crawl" : "wordpress";
 
   const picks = pickHighlights([
     withService === 0
@@ -176,7 +179,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
   });
 
   return (
-    <>
+    <SourceScope src={blogSrc}>
       {header}
       <p className="mb-5 text-sm"><span className="font-semibold">{fmtInt(n)} posts</span><span className="text-muted"> · read {ago(blog.lastFetched)} from {source} · places and keywords read for {fmtInt(read)} of {fmtInt(n)} · refreshed daily</span></p>
 
@@ -187,8 +190,8 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
         <StatCard label="Featured image" value={`${pct(withImage)}%`} sub={noAlt ? `${noAlt} without alt text` : "all with alt text"} />
         <StatCard label="Map to your profile" value={`${pct(toProfile)}%`} sub={`${pct(withMap)}% have a map`} tone={toProfile === n ? "good" : toProfile < withMap ? "bad" : undefined} />
         <StatCard label="Link a service page" value={`${pct(withService)}%`} sub={`${fmtInt(n - withService)} posts don't`} tone={pct(withService) >= 70 ? "good" : "bad"} />
-        <StatCard label="Clicks from Google" value={gscOn ? fmtInt(totals.clicks) : "—"} sub={gscOn ? `${fmtInt(totals.impressions)} impressions · selected period` : "Search Console not connected"} />
-        <StatCard label="Blog page views" value={fmtInt(totals.views)} sub="GA4 · selected period" />
+        <StatCard label="Clicks from Google" source="gsc" value={gscOn ? fmtInt(totals.clicks) : "—"} sub={gscOn ? `${fmtInt(totals.impressions)} impressions · selected period` : "Search Console not connected"} />
+        <StatCard label="Blog page views" source="ga4" value={fmtInt(totals.views)} sub="GA4 · selected period" />
       </section>
       {picks.length > 0 && <div className="mt-6"><Highlights items={picks} /></div>}
 
@@ -215,11 +218,11 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <BarList title="Issues to fix" valueLabel="Posts" emptyText="No issues found."
+        <BarList title="Issues to fix" sourceKind="calc" valueLabel="Posts" emptyText="No issues found."
           items={issueRows.map((x) => ({ label: ISSUES[x.k].label, value: x.value, detail: `${pct(x.value)}%` }))} />
         {a.services.length > 0
           ? <BarList title="Service pages the posts link to" valueLabel="Posts" items={unique(a.services.slice(0, 10).map((s) => ({ label: s.title, url: s.url, value: s.count })))} />
-          : <BarList title="Service pages the posts should link to" valueLabel="Posts (suggested)" emptyText="No matching service pages found."
+          : <BarList title="Service pages the posts should link to" sourceKind="calc" valueLabel="Posts (suggested)" emptyText="No matching service pages found."
               items={unique(a.suggested.slice(0, 10).map((s) => ({ label: s.title, url: s.url, value: s.count })))} />}
         <BarList title="Neighbourhoods covered" valueLabel="Posts" emptyText="No neighbourhood found yet."
           items={a.areas.slice(0, 10).map((x) => ({ label: x.name, value: x.count }))} />
@@ -254,7 +257,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
       </div>
 
       <div className="mt-6">
-        <ResearchTable title="All posts" rows={rows} grid={{ title: "title", meta: ["published", "area", "words", "clicks", "service"] }} pageSize={25} csvName={`blog-posts-${client.name.replace(/[^\w-]+/g, "-")}`}
+        <ResearchTable title="All posts" source={gscOn ? [blogSrc, "gsc", "ga4"] : [blogSrc, "ga4"]} rows={rows} grid={{ title: "title", meta: ["published", "area", "words", "clicks", "service"] }} pageSize={25} csvName={`blog-posts-${client.name.replace(/[^\w-]+/g, "-")}`}
           searchKeys={["title", "keyword", "area", "places", "top_query", "dfs_kw", "service", "suggested"]} initialSort={{ key: "published", dir: "desc" }}
           facets={[{ key: "month", label: "Month" }, { key: "map", label: "Map" }, { key: "area", label: "Neighbourhood" }]}
           presets={[
@@ -276,7 +279,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
             { key: "issues", label: "Issues", type: "int" }, { key: "read", label: "Read", type: "open" },
           ]} />
       </div>
-    </>
+    </SourceScope>
   );
 }
 

@@ -26,10 +26,10 @@ export default function CompetitorRankingsPage() {
           <>
             <Kpis>
               <Kpi label="Tracked keywords" tech="rank_keywords" value={String(tk.length)} note={`checked for ${me.name}'s market`} />
-              <Kpi label="Your average position" tech="mean(position) where ranked" value={me.avgPos == null ? "–" : String(me.avgPos)} cur={m.wAvg[0].at(-1) ?? null} prev={m.wAvg[0].find((v) => v != null) ?? null} invert note={`first week shown: ${fmt("dec1", m.wAvg[0].find((v) => v != null) ?? null)}`} />
+              <Kpi label="Your average position" kind="calc" tech="mean(position) where ranked" value={me.avgPos == null ? "–" : String(me.avgPos)} cur={m.wAvg[0].at(-1) ?? null} prev={m.wAvg[0].find((v) => v != null) ?? null} invert note={`first week shown: ${fmt("dec1", m.wAvg[0].find((v) => v != null) ?? null)}`} />
               <Kpi label="Your top-3 rankings" value={String(me.top3)} note={lead ? `leader: ${lead.top3} (${lead.short})` : undefined} />
               <Kpi label="Map pack #1" tech="local_pack position 1" value={String(me.pack1)} note={`of ${local} local keywords`} />
-              <Kpi label="Share of voice" tech="Σ vol×CTR(pos) ÷ Σ vol×CTR(1)" value={fmt("pct", me.sov)} cur={m.wSov[0].at(-1) ?? null} prev={m.wSov[0][0] ?? null} />
+              <Kpi label="Share of voice" kind="est" tech="Σ vol×CTR(pos) ÷ Σ vol×CTR(1)" value={fmt("pct", me.sov)} cur={m.wSov[0].at(-1) ?? null} prev={m.wSov[0][0] ?? null} />
             </Kpis>
             <Band title="Charts" />
             <Grid>
@@ -42,7 +42,7 @@ export default function CompetitorRankingsPage() {
               <Card title="Rankings by site" tech="positions 1-3 · 4-10 · 11-20" sub="Tracked keywords in each band" span={6}>
                 <ColChart id="cm-bands" labels={S.map((s) => s.short)} series={[{ name: "Top 3", values: S.map((s) => s.top3), color: C[2] }, { name: "4–10", values: S.map((s) => s.top10), color: C[0] }, { name: "11–20", values: S.map((s) => s.top20), color: C[3] }]} f="int" />
               </Card>
-              <Card title="Share of voice, last 12 weeks" tech="volume × CTR for each position" sub="Share of estimated clicks on the tracked keywords" span={6}>
+              <Card title="Share of voice, last 12 weeks" kind="est" tech="volume × CTR for each position" sub="Share of estimated clicks on the tracked keywords" span={6}>
                 <LineChart id="cm-sov" labels={m.weeks} series={S.map((s, i) => ({ name: s.name, values: m.wSov[i], color: s.color }))} f="pct" />
               </Card>
               <Card title="SERP features on your keywords" tech="SERP API item types" sub="What Google shows besides the 10 blue links">

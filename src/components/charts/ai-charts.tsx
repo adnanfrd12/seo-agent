@@ -4,6 +4,8 @@ import { useId, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ChartTypeToggle, type ChartKind } from "./chart-type-toggle";
 import { cn } from "@/lib/utils";
+import { SourceNote, type SourceProp } from "@/components/dashboard/source";
+import type { SourceKind } from "@/lib/source-name";
 
 /**
  * Charts for multi-entity data (brands, assistants, domains). Identity uses the categorical tokens
@@ -15,7 +17,7 @@ import { cn } from "@/lib/utils";
 const nf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 const shortDate = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-export function Panel({ title, sub, right, children, className }: { title: string; sub?: string; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
+export function Panel({ title, sub, right, children, className, source, kind }: { title: string; sub?: string; right?: React.ReactNode; children: React.ReactNode; className?: string; source?: SourceProp; kind?: SourceKind }) {
   return (
     <section className={cn("flex min-w-0 flex-col rounded-[10px] border border-border bg-surface", className)} aria-label={title}>
       <header className="flex flex-wrap items-start justify-between gap-2 border-b border-hairline px-4 py-3 sm:px-5">
@@ -25,7 +27,7 @@ export function Panel({ title, sub, right, children, className }: { title: strin
         </div>
         {right}
       </header>
-      <div className="flex flex-1 flex-col px-4 py-4 sm:px-5">{children}</div>
+      <div className="flex flex-1 flex-col px-4 py-4 sm:px-5">{children}<SourceNote src={source} kind={kind} className="mt-auto pt-3" /></div>
     </section>
   );
 }

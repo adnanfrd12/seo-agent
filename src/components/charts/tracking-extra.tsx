@@ -1,4 +1,6 @@
 import type { CruxKey, CruxMetric, CruxRecord, CruxRun } from "@/lib/dataforseo/lighthouse";
+import { SourceNote } from "@/components/dashboard/source";
+import { cruxSource } from "@/lib/source-name";
 
 /* Charts for the "tracking" pages (Site Audit real-user data). Server-renderable: no hooks, no handlers. */
 
@@ -112,6 +114,7 @@ export function CruxPanel({ run, latest, right }: { run: CruxRun | null; latest:
           </div>
         </div>
       )}
+      <SourceNote src={run?.source ? cruxSource(run.source) : false} />
     </section>
   );
 }

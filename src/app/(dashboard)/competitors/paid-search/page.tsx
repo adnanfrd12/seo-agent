@@ -15,10 +15,10 @@ export default function PaidSearchPage() {
         const advertisers = new Map<string, number>(); for (const a of m.ads) for (const d of a.who) advertisers.set(bare(d), (advertisers.get(bare(d)) ?? 0) + 1);
         return (
           <>
-            <Kpis>{S.map((s) => <Kpi key={s.domain} label={s.short} tech="domain_rank_overview · paid" value={`${fmt("int", s.paidKw)} ad keywords`} note={`~$${fmt("k", s.paidCost)}/mo (est.) · ads on ${fmt("pct", s.adShare)} of your keywords`} />)}</Kpis>
+            <Kpis>{S.map((s) => <Kpi key={s.domain} kind="est" label={s.short} tech="domain_rank_overview · paid" value={`${fmt("int", s.paidKw)} ad keywords`} note={`~$${fmt("k", s.paidCost)}/mo (est.) · ads on ${fmt("pct", s.adShare)} of your keywords`} />)}</Kpis>
             <Band title="Charts" />
             <Grid>
-              <Card title="Paid keywords and cost" tech="Labs domain_rank_overview / historical_rank_overview · metrics.paid" sub="Estimated Google Ads keywords and monthly cost (DataForSEO estimates)" span={6}>
+              <Card title="Paid keywords and cost" kind="est" tech="Labs domain_rank_overview / historical_rank_overview · metrics.paid" sub="Estimated Google Ads keywords and monthly cost (DataForSEO estimates)" span={6}>
                 <ColChart id="cm-paid" labels={S.map((s) => s.short)} f="money" series={[{ name: "Est. monthly ad cost ($)", values: S.map((s) => s.paidCost), color: C[1] }]} />
               </Card>
               <Card title="Ads seen on your keywords" tech="SERP API · paid items" sub="Share of your tracked keywords where each site had an ad in the latest check" span={6}>

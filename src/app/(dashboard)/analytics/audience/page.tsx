@@ -40,7 +40,7 @@ export default async function AudiencePage({ searchParams }: { searchParams: Pro
           <>
             <Band title="Charts" />
             <Grid>
-              <Card title="Visitors from your service area" tech="Service area" span={4} info={`Service area: ${areaSource}. Change it on Lead setup.`}>
+              <Card title="Visitors from your service area" kind="calc" tech="Service area" span={4} info={`Service area: ${areaSource}. Change it on Lead setup.`}>
                 <Donut parts={[{ label: "Inside service area", value: sum(inA, (x) => Number(x.sessions)), color: C[2] }, { label: "Outside", value: sum(outA, (x) => Number(x.sessions)), color: C[3] }]} />
                 <Note>{T.leads ? `${Math.round((leadsIn / T.leads) * 1000) / 10}%` : "000"} of leads come from inside the service area. ({areaSource}{g.serviceArea.length ? `, ${g.serviceArea.length} cities` : ""}.)</Note>
               </Card>

@@ -126,8 +126,8 @@ export default async function GbpPostPage({ params }: { params: Promise<{ id: st
 
       {daily.size > 0 && d0 && (
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
-          <TrendChart title="Profile views around the post" source="GBP" seriesLabel="Profile views" data={series("impressions")} marker={{ from: d0, label: "After the post" }} />
-          <TrendChart title="Website clicks, calls and directions" source="GBP" seriesLabel="Actions" marker={{ from: d0, label: "After the post" }}
+          <TrendChart title="Profile views around the post" seriesLabel="Profile views" data={series("impressions")} marker={{ from: d0, label: "After the post" }} />
+          <TrendChart title="Website clicks, calls and directions" seriesLabel="Actions" marker={{ from: d0, label: "After the post" }}
             data={dates.map((d) => ({ date: d, value: Number(val(daily.get(d), "website_clicks")) + Number(val(daily.get(d), "call_clicks")) + Number(val(daily.get(d), "direction_requests")), previous: null }))} />
         </div>
       )}
@@ -161,7 +161,7 @@ export default async function GbpPostPage({ params }: { params: Promise<{ id: st
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <Panel title="Area targeted" sub="Places from your blog posts found in the text, and the area of the linked post">
+        <Panel title="Area targeted" source={["gbp", "crawl"]} kind="calc" sub="Places from your blog posts found in the text, and the area of the linked post">
           {![...area.neighbourhoods, ...area.cities, ...area.zips, ...area.landmarks, ...area.crossings].length ? <p className="text-sm text-muted">No neighbourhood, landmark or ZIP named in this post.</p> : (
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px]">
               {([["Neighbourhood", area.neighbourhoods], ["City", area.cities], ["ZIP", area.zips], ["Landmarks", area.landmarks], ["Road crossings", area.crossings]] as const).map(([l, xs]) => (
@@ -170,7 +170,7 @@ export default async function GbpPostPage({ params }: { params: Promise<{ id: st
             </dl>
           )}
         </Panel>
-        <Panel title="Where the button leads" sub={landing ? `GA4 for ${landing}, ${WINDOW} days before and after` : undefined}>
+        <Panel title="Where the button leads" source="ga4" sub={landing ? `GA4 for ${landing}, ${WINDOW} days before and after` : undefined}>
           <div className="space-y-3 text-[13px]">
             {!area.link ? <p className="text-muted">This post has no button link.</p> : (
               <p><span className="text-muted">Linking to: </span>{area.link.href ? <a href={area.link.href} target={area.link.kind === "blog" ? undefined : "_blank"} rel="noopener noreferrer" className="font-medium underline decoration-border-strong underline-offset-2 hover:decoration-foreground">{area.link.label}</a> : area.link.label}</p>

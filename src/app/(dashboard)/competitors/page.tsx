@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SourceScope } from "@/components/dashboard/source";
 import { AlertTriangle, TrendingUp } from "lucide-react";
 import { KpiCard } from "@/components/dashboard/kpi-card";
 import { EmptyState } from "@/components/dashboard/page-header";
@@ -251,9 +252,9 @@ export default async function CompetitorsPage() {
 
       <section aria-label="Headline comparison" className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-4">
         <KpiCard label="Your ranking keywords" source="DFS" format={fmtInt} value={me?.keywords ?? null} previous={me && me.change !== null && me.keywords !== null ? me.keywords - me.change : null} hint="Keywords you rank for in Google's top 100; change is since the first stored snapshot." />
-        <KpiCard label="Your est. traffic / month" source="DFS" format={fmtInt} value={me?.traffic ?? null} previous={null} hint="Modelled from search volume and position." />
+        <KpiCard label="Your est. traffic / month" kind="est" source="DFS" format={fmtInt} value={me?.traffic ?? null} previous={null} hint="Modelled from search volume and position." />
         <KpiCard label="Competitors tracked" source="DFS" format={fmtInt} value={rivals.length} previous={null} />
-        <KpiCard label="Keyword opportunities" source="DFS" format={fmtInt} value={mergedGaps.length} previous={null} hint="Keywords competitors rank top-20 for (50+ searches/month) that you don't rank for." />
+        <KpiCard label="Keyword opportunities" kind="calc" source="DFS" format={fmtInt} value={mergedGaps.length} previous={null} hint="Keywords competitors rank top-20 for (50+ searches/month) that you don't rank for." />
       </section>
 
       {(comp.threats.length > 0 || beatenBy > 0 || winnable > 0) && (
@@ -283,8 +284,8 @@ export default async function CompetitorsPage() {
       <div className="mt-6"><CompareTrend snapshots={comp.snapshots} /></div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
-        <Donut title="Estimated traffic share" sub="You and your tracked competitors" items={shareItems}
-          center={myShare == null ? "—" : `${myShare}%`} centerLabel="your share" />
+        <SourceScope src="dfs" kind="est"><Donut title="Estimated traffic share" sub="You and your tracked competitors" items={shareItems}
+          center={myShare == null ? "—" : `${myShare}%`} centerLabel="your share" /></SourceScope>
         <StackedBars title="Keyword footprint" sub="Ranking keywords per site" valueLabel="Keywords"
           keys={[{ key: "top10", label: "Top 10", color: "var(--series)" }, { key: "rest", label: "Positions 11–100", color: "color-mix(in oklab, var(--series) 35%, var(--surface))" }]} rows={footprint} />
       </div>
@@ -425,7 +426,7 @@ export default async function CompetitorsPage() {
               </div>
             ) : <p className="rounded-[10px] border border-dashed border-border p-4 text-sm text-muted">Appears after the next Rank Tracking check.</p> },
             { key: "ai", label: "AI answers", badge: aiRows.length, content: aiRows.length ? (
-              <ResearchTable title="Who the AI assistants name" rows={aiRows} initialSort={{ key: "mentions", dir: "desc" }} csvName={`ai-share-of-voice-${target.domain}`}
+              <ResearchTable title="Who the AI assistants name" source="dfs+claude" sourceKind="calc" rows={aiRows} initialSort={{ key: "mentions", dir: "desc" }} csvName={`ai-share-of-voice-${target.domain}`}
                 columns={[{ key: "brand", label: "Brand" }, ...usedEngines.map((e) => ({ key: e, label: ENGINES[e].label, type: "int" as const })), { key: "mentions", label: "Mentions", type: "int" }, { key: "detection", label: "Share of answers %", type: "int" }, { key: "position", label: "Avg position", type: "dec" }, { key: "sentiment", label: "Sentiment", type: "int" }, { key: "citations", label: "Citations", type: "int" }]}
  />
             ) : <p className="rounded-[10px] border border-dashed border-border p-4 text-sm text-muted">Add questions on the AI Visibility tab to see who the assistants recommend.</p> },

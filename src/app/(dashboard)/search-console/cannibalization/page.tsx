@@ -34,7 +34,7 @@ export default async function CannibalPage({ searchParams }: { searchParams: Pro
         return (
           <>
             <Grid>
-              <Card title="How to fix it" tech="Suggested fixes">
+              <Card title="How to fix it" kind="calc" tech="Suggested fixes">
                 {fixes.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{fixes.map((f) => <Insight key={f.title} {...f} />)}</div>
                   : <p className="text-sm text-muted">No search is split between two of your pages (each holding 10%+ of its impressions) in this period.</p>}
               </Card>

@@ -6,6 +6,7 @@ import { delta, takeaways, type ScanView } from "@/lib/geogrid/shared";
 import { cn } from "@/lib/utils";
 import { MapGrid } from "./map-grid";
 import { scansCsv } from "./scan-csv";
+import { SourceNote } from "@/components/dashboard/source";
 
 export const dayLabel = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 const f2 = (n: number | null) => (n == null ? "—" : n.toFixed(2));
@@ -118,6 +119,7 @@ export function CompareDialog({ onClose, scans, initialView = "side" }: { onClos
                     </div>
                   </>
                 ) : <p className="rounded-lg border border-warn/30 bg-warn/5 p-3 text-sm text-warn">The first and latest scans use different grid sizes ({first.size}x{first.size} and {last.size}x{last.size}), so their points can&apos;t be matched one by one. Compare scans of the same size.</p>}
+                <SourceNote src={[...new Set(scans.map((s) => (s.source === "lbm" ? "lbm" : "dfs")))]} />
               </section>
               <Takeaways first={first} last={last} notes={notes} />
             </div>
@@ -129,6 +131,7 @@ export function CompareDialog({ onClose, scans, initialView = "side" }: { onClos
                 <h3 className="text-lg font-bold">AGR &amp; Top-3 Coverage Timeline</h3>
                 <p className="mb-4 text-sm text-muted">Tracking metric improvements across selected historical scan dates.</p>
                 <TrendSvg scans={list} />
+                <SourceNote src={[...new Set(scans.map((s) => (s.source === "lbm" ? "lbm" : "dfs")))]} />
               </section>
               <Takeaways first={first} last={last} notes={notes} />
             </div>
@@ -165,6 +168,7 @@ function Takeaways({ first, last, notes }: { first: ScanView; last: ScanView; no
         </li>
         {notes.slice(2).map((n) => <li key={n} className="flex gap-2.5 rounded-xl border border-hairline bg-surface-sunken p-3 text-secondary"><span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent" />{n}</li>)}
       </ul>
+      <SourceNote src={[...new Set([first, last].map((s) => (s.source === "lbm" ? "lbm" : "dfs")))]} kind="calc" />
     </section>
   );
 }

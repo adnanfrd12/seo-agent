@@ -1,4 +1,5 @@
 import { Donut, StackedBars } from "@/components/charts/ai-charts";
+import { SourceScope } from "@/components/dashboard/source";
 import { BarList } from "@/components/charts/bar-list";
 import { FillColumns, RatingCompare } from "@/components/charts/research-charts";
 import { MetricTrend } from "@/components/charts/metric-trend";
@@ -138,7 +139,7 @@ export default async function LocalSeoPage() {
             <StatCard label="Total reviews" value={fmtInt(p?.votes ?? local.reviews?.total ?? null)} />
             <StatCard label="Replied" value={st.loaded ? fmtInt(st.replied) : "—"} tone="good" />
             <StatCard label="Not replied" value={st.loaded ? fmtInt(st.notReplied) : "—"} tone={st.notReplied ? "bad" : undefined} />
-            <StatCard label="Reply rate" value={fmtPercent(st.replyRate, 0)} tone={st.replyRate == null ? undefined : st.replyRate >= 0.8 ? "good" : "warn"} />
+            <StatCard label="Reply rate" kind="calc" value={fmtPercent(st.replyRate, 0)} tone={st.replyRate == null ? undefined : st.replyRate >= 0.8 ? "good" : "warn"} />
             <StatCard label="New · 90 days" value={st.loaded ? fmtInt(st.last90) : "—"} />
           </section>
 
@@ -147,8 +148,8 @@ export default async function LocalSeoPage() {
           <div className="mt-6 grid gap-4 lg:grid-cols-3">
             <FillColumns title="Ratings" sub={distTotal ? `${fmtInt(distTotal)} rated reviews by stars` : "Reviews by stars"} valueLabel="Reviews" empty="No ratings yet."
               bins={dist.map((d) => ({ label: `${d.stars}★`, value: d.count, detail: stars(d.stars), color: d.stars >= 4 ? "var(--positive)" : d.stars === 3 ? "var(--series-prev)" : "var(--negative)" }))} />
-            <Donut title="Sentiment" center={sentimentTotal ? `${Math.round((st.positive / sentimentTotal) * 100)}%` : "—"} centerLabel="positive"
-              items={[{ label: `Positive · ${fmtInt(st.positive)}`, value: st.positive, color: "var(--positive)" }, { label: `Neutral · ${fmtInt(st.neutral)}`, value: st.neutral, color: "var(--series-prev)" }, { label: `Negative · ${fmtInt(st.negative)}`, value: st.negative, color: "var(--negative)" }]} />
+            <SourceScope src="dfs" kind="calc"><Donut title="Sentiment" center={sentimentTotal ? `${Math.round((st.positive / sentimentTotal) * 100)}%` : "—"} centerLabel="positive"
+              items={[{ label: `Positive · ${fmtInt(st.positive)}`, value: st.positive, color: "var(--positive)" }, { label: `Neutral · ${fmtInt(st.neutral)}`, value: st.neutral, color: "var(--series-prev)" }, { label: `Negative · ${fmtInt(st.negative)}`, value: st.negative, color: "var(--negative)" }]} /></SourceScope>
             <Donut title="Owner replies" sub={`${fmtInt(st.unansweredNegative)} unhappy review${st.unansweredNegative === 1 ? "" : "s"} (3★ or fewer) without a reply`} center={fmtPercent(st.replyRate, 0)} centerLabel="reply rate"
               items={[{ label: `Replied · ${fmtInt(st.replied)}`, value: st.replied, color: "var(--positive)" }, { label: `Other, no reply · ${fmtInt(st.notReplied - st.unansweredNegative)}`, value: Math.max(0, st.notReplied - st.unansweredNegative), color: "var(--series-prev)" }, { label: `Unhappy, no reply · ${fmtInt(st.unansweredNegative)}`, value: st.unansweredNegative, color: "var(--negative)" }]} />
           </div>
@@ -162,7 +163,7 @@ export default async function LocalSeoPage() {
               {
                 key: "reviews", label: "Reviews", badge: reviewRows.length, content: (
                   <div className="space-y-4">
-                    {velocity.length > 0 && velocity[0].data.length >= 2 && <MetricTrend title="New reviews per month" source="Google" options={velocity.slice(0, 1)} />}
+                    {velocity.length > 0 && velocity[0].data.length >= 2 && <MetricTrend title="New reviews per month" source="dfs" options={velocity.slice(0, 1)} />}
                     {reviewRows.length ? (
                       <ResearchTable title="Recent reviews" rows={reviewRows} searchKeys={["author", "review", "reply"]} initialSort={{ key: "date", dir: "desc" }} pageSize={10} csvName={`reviews-${client.name}`}
                         columns={[
@@ -188,7 +189,7 @@ export default async function LocalSeoPage() {
                         {!spare && mapLeaders}
                       </>
                     )}
-                    {grids.some(([, l]) => l.length > 1) && <MetricTrend title="Map visibility over time (points in the top 3)" source="Google Maps" options={grids.filter(([, l]) => l.length > 1).map(([kw, l]) => ({ key: kw, label: kw, data: [...l].reverse().map((g) => ({ date: g.checkedAt.slice(0, 10), value: g.summary.top3 })) }))} />}
+                    {grids.some(([, l]) => l.length > 1) && <MetricTrend title="Map visibility over time (points in the top 3)" source="dfs" options={grids.filter(([, l]) => l.length > 1).map(([kw, l]) => ({ key: kw, label: kw, data: [...l].reverse().map((g) => ({ date: g.checkedAt.slice(0, 10), value: g.summary.top3 })) }))} />}
                     <p className="rounded-[10px] border border-accent/20 bg-accent-soft/40 px-4 py-3 text-sm">Bigger grids (up to 13×13), scan history, side-by-side comparison, the rank change at every point and monthly re-scans: <a href="/geo-grid" className="font-medium text-accent underline-offset-2 hover:underline">open Geo-Grid Scans →</a></p>
                     {canEdit && <details className="rounded-[10px] border border-border bg-surface p-4"><summary className="cursor-pointer text-sm font-medium">Scan another keyword</summary><div className="mt-3"><GridForm canEdit={canEdit} suggestions={gridSuggestions} /></div></details>}
                   </div>
@@ -205,7 +206,7 @@ export default async function LocalSeoPage() {
                           { key: "negative", label: "Negative", type: "int" }, { key: "photos", label: "Photos", type: "int" }, { key: "category", label: "Category" },
                         ]} />
                     ) : <p className="rounded-[10px] border border-dashed border-border p-4 text-sm text-muted">Competitors are added automatically from the map scans.</p>}
-                    {velocity.length > 1 && <MetricTrend title="New reviews per month: you vs competitors" source="Google" options={velocity} />}
+                    {velocity.length > 1 && <MetricTrend title="New reviews per month: you vs competitors" source="dfs" options={velocity} />}
                     {canEdit && <details className="rounded-[10px] border border-border bg-surface p-4"><summary className="cursor-pointer text-sm font-medium">Compare other businesses</summary><div className="mt-3"><RivalForm canEdit={canEdit} suggestions={[...new Set([...(p?.alsoSearch.map((a) => a.title) ?? []), ...gridRivals(local.grids, p?.title ?? local.identity.name).map((r) => r.name)])]} /></div></details>}
                   </div>
                 ),

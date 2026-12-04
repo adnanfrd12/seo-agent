@@ -183,7 +183,7 @@ function LighthouseSection({ runs, canEdit }: { runs: LhRun[]; canEdit: boolean 
               <VitalBars title="Layout shift (CLS)" rows={mob} pick={(r) => r.cls} good={0.1} poor={0.25} unit="cls" />
             </div>
           )}
-          {runs.length >= 2 && <MetricTrend title="Average scores over time" source="Lighthouse" options={[
+          {runs.length >= 2 && <MetricTrend title="Average scores over time" source="dfs" options={[
             { key: "perf", label: "Performance (mobile)", data: series("performance", "mobile") }, { key: "perfd", label: "Performance (desktop)", data: series("performance", "desktop") },
             { key: "seo", label: "SEO", data: series("seo", "mobile") }, { key: "a11y", label: "Accessibility", data: series("accessibility", "mobile") }, { key: "bp", label: "Best practices", data: series("best_practices", "mobile") },
           ]} />}

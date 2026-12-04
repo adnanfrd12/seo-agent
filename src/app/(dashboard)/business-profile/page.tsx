@@ -23,6 +23,7 @@ import { GbpSections } from "./gbp-sections";
 import { GeoGridSummary } from "@/components/geogrid/summary-card";
 import { LbmSections } from "./lbm-sections";
 import { ViewsByWhere } from "./views-by-where";
+import { SourceScope } from "@/components/dashboard/source";
 
 const PATH = "/business-profile";
 
@@ -71,6 +72,9 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
   }
   const visible = scope.gbp.filter((r) => !eff.shadowedBy.has(r.id));
   const sectionResources = eff.effective.filter((r) => !scope.gbpPick || r.id === scope.gbpPick.id);
+  // the provider actually serving each location: the Google API, or Local Brand Manager until Google has fresh data
+  const gbpSrc = [...new Set(sectionResources.map((r) => (r.source === "lbm" ? "lbm" : "gbp")))];
+  const gbpLabel = gbpSrc.length ? gbpSrc.join("+") : "gbp";
   const lbmIds = eff.all.filter((r) => r.source === "lbm" && (!scope.gbpPick || r.id === scope.gbpPick.id || eff.shadowedBy.get(r.id) === scope.gbpPick.id)).map((r) => r.id);
   const replyBlocked = await replyStatus(client.id);
   const args = { p_client_id: client.id, p_start: range.start, p_end: range.end };
@@ -105,10 +109,10 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
 
   const more = (
     <>
-      <GbpSections supabase={supabase} clientId={client.id} resources={sectionResources} range={range} compare={compare}
-        canEdit={["owner", "admin"].includes(client.role)} replyBlocked={replyBlocked} />
+      <SourceScope src={gbpLabel}><GbpSections supabase={supabase} clientId={client.id} resources={sectionResources} range={range} compare={compare}
+        canEdit={["owner", "admin"].includes(client.role)} replyBlocked={replyBlocked} /></SourceScope>
       <GeoGridSummary supabase={supabase} clientId={client.id} />
-      <LbmSections supabase={supabase} resourceIds={lbmIds} />
+      <SourceScope src="lbm"><LbmSections supabase={supabase} resourceIds={lbmIds} /></SourceScope>
     </>
   );
 
@@ -187,7 +191,7 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
   const picked = sLocs.find((l) => l.id === scope.gbpPick?.id) ?? (sLocs.length === 1 ? sLocs[0] : null);
 
   return (
-    <>
+    <SourceScope src={gbpLabel}>
       {header}
       <RangeSelector path={PATH} sp={sp} range={range} />
       {filters}
@@ -211,10 +215,10 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
       <Highlights items={hl} />
 
       <section aria-label="Key metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard label="Actions" source="GBP" format={fmtInt} hint="Website clicks, call button clicks and direction requests from the profile, added up."
+        <KpiCard label="Actions" source={gbpLabel} format={fmtInt} hint="Website clicks, call button clicks and direction requests from the profile, added up."
           value={actions} previous={prev?.has_data ? (pick(prev, "call_clicks") ?? 0) + (pick(prev, "website_clicks") ?? 0) + (pick(prev, "direction_requests") ?? 0) : null} />
         {[...kpis, ...extras].map((m) => (
-          <KpiCard key={m.k} label={m.label} hint={m.hint} source="GBP" format={fmtInt}
+          <KpiCard key={m.k} label={m.label} hint={m.hint} source={gbpLabel} format={fmtInt}
             value={pick(cur, m.k)} previous={pick(prev, m.k)} mom={pick(mom, m.k)} yoy={pick(yoy, m.k)} />
         ))}
       </section>
@@ -224,7 +228,7 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
       </p>
 
       <div className="mt-6">
-        <TrendChart title="Actions per day" source="GBP" seriesLabel="Actions" variant="line" color="var(--foreground)" data={actionsPerDay}
+        <TrendChart title="Actions per day" source={gbpLabel} seriesLabel="Actions" variant="line" color="var(--foreground)" data={actionsPerDay}
           marker={recentFrom ? { from: recentFrom, label: "Latest days, may still change" } : undefined} />
       </div>
 
@@ -268,7 +272,7 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
 
       {more}
       <AiScreenTools screen="business-profile" />
-    </>
+    </SourceScope>
   );
 }
 

@@ -43,13 +43,13 @@ export default async function RunsPage() {
       </Kpis>
       <Band title="Charts" />
       <Grid>
-        <Card title="Claude spend by day" tech="Sum of logged run cost ($)" span={12}>
+        <Card title="Claude spend by day" source="claude" kind="calc" tech="Sum of logged run cost ($)" span={12}>
           <ColChart id="aiqw-spend" labels={days.map(([d]) => d.slice(5))} series={[{ name: "Claude $", color: "var(--cat-1)", values: days.map(([, v]) => Math.round(v * 1000) / 1000) }]} f="dec2" />
         </Card>
       </Grid>
       <Band title="Audit log" />
       <Grid>
-        <Card title="Every run">
+        <Card title="Every run" source="internal">
           <Table limit={30} rows={rows} facets={[{ k: "status", label: "Status" }, { k: "scope", label: "Scope" }]} empty="No runs yet." cols={[
             { k: "when", label: "Started" }, { k: "who", label: "By" }, { k: "scope", label: "Scope", wrap: true }, { k: "depth", label: "Depth" }, { k: "sources", label: "Sources", num: true },
             { k: "status", label: "Status", kind: "tag" }, { k: "candidates", label: "Candidates", num: true }, { k: "kept", label: "Kept", num: true }, { k: "skipped", label: "Skipped", num: true },

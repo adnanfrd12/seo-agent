@@ -84,7 +84,7 @@ export default async function LeadExplorerPage({ searchParams }: { searchParams:
                   </Link>
                 </div>
               </Card>
-              <Card title="Quick views" tech="Saved layouts">
+              <Card title="Quick views" source={false} tech="Saved layouts">
                 <div className="flex flex-wrap gap-2">
                   {LAYOUTS.map(([l, i]) => <Link key={l} href={withParams(PATH, sp, { rows: String(i) })} aria-pressed={i === di} className={cn("rounded-full border px-3 py-1 text-sm", i === di ? "border-foreground bg-foreground text-background" : "border-border hover:bg-surface-muted")}>{l}</Link>)}
                 </div>

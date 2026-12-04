@@ -22,7 +22,7 @@ export default async function BrandPage({ searchParams }: { searchParams: Promis
   return (
     <GscScreen sp={sp} path={PATH} title="Brand" description="Searches for your business name vs by topic, and reputation checks.">
       {({ g, wins, settingsSource }) => {
-        const setForm = <Card title="Brand, competitor, city and service lists" sub="Every Search Console screen uses these lists; edit them to match the business." info="Every brand, competitor, city and service number on these screens comes from these lists (case-insensitive, whole words). Edit them to match the business."><GscSettingsForm initial={g.settings} sources={settingsSource} action={saveGscSettings} disabled={!canEdit} /></Card>;
+        const setForm = <Card title="Brand, competitor, city and service lists" source={false} sub="Every Search Console screen uses these lists; edit them to match the business." info="Every brand, competitor, city and service number on these screens comes from these lists (case-insensitive, whole words). Edit them to match the business."><GscSettingsForm initial={g.settings} sources={settingsSource} action={saveGscSettings} disabled={!canEdit} /></Card>;
         if (!g.settings.brand.length) return <><Missing title="No brand terms" why="Brand numbers need the business name and its variants, and none could be found." fix="Add brand terms below (business name, misspellings, domain, owner's name)." /><div className="mt-4"><Grid>{setForm}</Grid></div></>;
         const qc = g.q(), qprev = g.q(true);
         const B = m(qc.filter((x) => g.isBrand(String(x.query)))), N2 = m(qc.filter((x) => !g.isBrand(String(x.query))));
@@ -47,7 +47,7 @@ export default async function BrandPage({ searchParams }: { searchParams: Promis
             <Kpis>
               <Kpi label="Clicks from searches for your name" tech="Brand clicks" value={fmt("int", B.clicks)} cur={B.clicks} prev={Bp.clicks} />
               <Kpi label="Clicks from topic searches" tech="Non-brand clicks" value={fmt("int", N2.clicks)} cur={N2.clicks} prev={Np.clicks} />
-              <Kpi label="Share from your name" tech="Brand share" value={fmt("pct", B.clicks + N2.clicks ? B.clicks / (B.clicks + N2.clicks) : 0)} />
+              <Kpi label="Share from your name" kind="calc" tech="Brand share" value={fmt("pct", B.clicks + N2.clicks ? B.clicks / (B.clicks + N2.clicks) : 0)} />
               <Kpi label="Searches for your name" tech="Brand queries" value={fmt("int", brandQs.length)} cur={brandQs.length} prev={brandQsP.length} />
             </Kpis>
             <Band title="Charts" />
@@ -73,7 +73,7 @@ export default async function BrandPage({ searchParams }: { searchParams: Promis
               <Card title="Questions people ask about your business" tech="Brand questions and trust checks" span={8}>
                 <QueryTable rows={trust} site={siteOf(g)} empty="0: nobody searched the business name as a question or a reputation check in this period." />
               </Card>
-              <Card title="Misspellings of your business name" tech="Possible misspellings" sub="Queries 1–2 letters away from the brand, not yet in the brand list." span={4}>
+              <Card title="Misspellings of your business name" kind="calc" tech="Possible misspellings" sub="Queries 1–2 letters away from the brand, not yet in the brand list." span={4}>
                 <Table rows={miss.map((x) => ({ q: x.q, impr: x.impr, d: x.d }))} cols={[{ k: "q", label: "Query", wrap: true }, { k: "impr", label: "Impr.", num: true }, { k: "d", label: "Edit distance", num: true }]} empty="No misspellings found: add any you know to the brand list." />
               </Card>
               <Card title="Searches for your name where you're not first" tech="Brand queries not at position 1">

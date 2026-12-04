@@ -14,6 +14,7 @@ import { first, type SearchParams } from "@/lib/analytics/url";
 import { aiUnavailable } from "@/lib/ai/claude";
 import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
+import { SourceScope } from "@/components/dashboard/source";
 
 export const maxDuration = 300;
 
@@ -64,7 +65,7 @@ export default async function StrategyPage({ searchParams }: { searchParams: Pro
   ]);
 
   return (
-    <div>
+    <SourceScope src={["claude", ...sources]} kind="ai"><div>
       <TabHeader source={null} eyebrow="AI intelligence" title="30-Day SEO Strategy" description="A week-by-week plan built from this period's data." guide={[
   { term: "Weekly plan", text: "Week 1 fixes and quick wins, week 2 keyword and content work, week 3 user experience and conversion, week 4 measurement and next steps." },
   { term: "Evidence", text: "Each task cites the data behind it. Tasks without evidence are setup or measurement steps." },
@@ -146,6 +147,6 @@ export default async function StrategyPage({ searchParams }: { searchParams: Pro
           </div>
         </>
       )}
-    </div>
+    </div></SourceScope>
   );
 }

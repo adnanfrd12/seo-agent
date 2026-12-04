@@ -45,7 +45,7 @@ export default function WebsiteBuildPage() {
         );
         return (
           <>
-            <Card title="Site build scorecard" tech="Labs relevant_pages · on_page/lighthouse · on_page/content_parsing · backlinks/summary"
+            <Card title="Site build scorecard" kind="calc" tech="Labs relevant_pages · on_page/lighthouse · on_page/content_parsing · backlinks/summary"
               sub="Best value in each row is highlighted, your column is tinted. Page counts come from each site's top 50 pages in Google (not a full crawl).">
               <Matrix sites={S} rows={rows} />
               {!m.lhFetched && <p className="mt-3 text-xs text-muted">Speed scores fill in after the monthly Lighthouse run (or Refresh now).</p>}
@@ -64,14 +64,14 @@ export default function WebsiteBuildPage() {
               <Card title="Words on money pages" tech="on_page/content_parsing · main text word count" sub="Home page, main service page and About page" span={6}>
                 {m.contentFetched ? <ColChart id="cm-words" labels={["Home", "Main service", "About"]} series={S.map((s, i) => ({ name: s.short, values: b.words.map((w) => w[i]), color: s.color }))} f="int" /> : <NotYet what="Pages not read yet" why="Each site's home, main service and About pages are read monthly (on_page/content_parsing)." />}
               </Card>
-              <Card title="E-E-A-T trust pages" tech="trust pages found among each site's known pages" sub="Experience, expertise, authority and trust pages, found by page address among the pages Google ranks and the most linked pages" span={6}>
+              <Card title="E-E-A-T trust pages" kind="calc" tech="trust pages found among each site's known pages" sub="Experience, expertise, authority and trust pages, found by page address among the pages Google ranks and the most linked pages" span={6}>
                 <Matrix sites={S} extraHead="Competitors with it" rows={[...EEAT.map(([lab], r) => ({ label: lab, vals: b.eeat[r].map((x) => yn(x)), cmp: false, extra: `${b.eeat[r].slice(1).filter(Boolean).length} of ${S.length - 1}` })), { label: "Total", vals: eeatTotal }]} />
               </Card>
               <Card title="Money page sections" tech="headings and text from content_parsing, matched against a checklist" sub="Sections found on each site's main pages. Tabs switch the page." span={6}>
                 {m.contentFetched ? <TabSet id="sec" tabs={(["home", "svc", "about"] as const).map((k) => ({ key: k, label: SECTIONS[k].label }))} panels={{ home: sectPanel("home"), svc: sectPanel("svc"), about: sectPanel("about") }} />
                   : <NotYet what="Pages not read yet" why="Comes with the monthly page read (or Refresh now)." />}
               </Card>
-              <Card title="What your money pages are missing" tech="sections at least 2 competitors have and you don't" sub="With a suggestion. Only add what's true for the business.">
+              <Card title="What your money pages are missing" kind="calc" tech="sections at least 2 competitors have and you don't" sub="With a suggestion. Only add what's true for the business.">
                 <MissList items={missing.sort((a, c) => c.c - a.c).map((x) => ({ title: x.lab, meta: `${x.page} · ${x.c} of ${S.length - 1} competitors`, lines: [<span key="w" className="text-xs text-muted">Has it: {x.who}</span>, ...(SUGG[x.lab] ? [<span key="s"><AiBadge />{SUGG[x.lab]}</span>] : [])] }))} />
               </Card>
             </Grid>

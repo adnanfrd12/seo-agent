@@ -13,6 +13,7 @@ import { resolveRange } from "@/lib/analytics/range";
 import { resourceScope } from "@/lib/analytics/resource-scope";
 import { first, type SearchParams } from "@/lib/analytics/url";
 import type { Opportunities } from "@/lib/report/data";
+import { SourceScope } from "@/components/dashboard/source";
 
 type Row = Record<string, unknown>;
 const s = (v: unknown) => (v == null ? "—" : String(v));
@@ -51,7 +52,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
   ]) : [];
 
   return (
-    <div className="space-y-8">
+    <SourceScope src="gsc"><div className="space-y-8">
       <TabHeader source={null} eyebrow="Search Console" title="SEO Opportunities" description="Search Console keywords and pages worth acting on." guide={[
   { term: "Quick wins", text: "Keywords already on page one or two that get fewer clicks than they could. Improving the title, description and content is the cheapest traffic gain. Score = impressions × (10% target CTR − current CTR), a prioritisation aid, not a forecast." },
   { term: "Losing positions", text: "Keywords whose average position got worse versus the previous period. Average position is impression-weighted, not an exact rank." },
@@ -78,7 +79,7 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
               { label: "Quick wins", value: o.quick_wins.length, color: "var(--series)" }, { label: "Moving up", value: o.improving_keywords.length, color: MUTED }, { label: "Losing positions", value: o.declining_keywords.length, color: MUTED },
               { label: "Decaying pages", value: o.decaying_pages.length, color: MUTED }, { label: "New queries", value: o.new_queries.length, color: MUTED }, { label: "Cannibalized", value: o.cannibalization.length, color: MUTED },
             ]} /></div>
-              <Fill><BarList title="Quick-win potential" valueLabel="Score · position" emptyText="No quick wins above the thresholds."
+              <Fill><BarList title="Quick-win potential" sourceKind="calc" valueLabel="Score · position" emptyText="No quick wins above the thresholds."
                 items={o.quick_wins.slice(0, 8).map((x) => ({ label: s(x.query), value: Number((n(x.score) ?? 0).toFixed(1)), detail: `#${fmtDecimal(n(x.position))}` }))} /></Fill>
               <Fill><DivergingBars title="Position changes" sub="Gained (right) or lost (left) vs the previous period" format="dec" valueLabel="Positions" rows={moves} empty="No keyword moved beyond the threshold." /></Fill>
             </div>
@@ -135,6 +136,6 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
             ]} />
         </>
       )}
-    </div>
+    </div></SourceScope>
   );
 }

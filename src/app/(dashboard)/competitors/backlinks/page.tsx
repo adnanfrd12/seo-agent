@@ -86,7 +86,7 @@ export default function CompetitorBacklinksPage() {
               </Card>
             </Grid>
             <Band title="Tables and lists" />
-            <Card title="Show details for" tech="Domain Rank and Page Rank are DataForSEO's 0-1000 scores shown ÷10" sub="Pick a site for the detailed charts and tables (like the Ahrefs overview). Moz DA/PA aren't in the API. Spam score is DataForSEO's backlinks_spam_score (0-100).">
+            <Card title="Show details for" source={false} tech="Domain Rank and Page Rank are DataForSEO's 0-1000 scores shown ÷10" sub="Pick a site for the detailed charts and tables (like the Ahrefs overview). Moz DA/PA aren't in the API. Spam score is DataForSEO's backlinks_spam_score (0-100).">
               <TabSet id="bl" tabs={S.map((s, i) => ({ key: String(i), label: s.short, color: s.color, count: L[i].rds.length || undefined }))} panels={Object.fromEntries(S.map((_, i) => [String(i), detail(i)]))} />
             </Card>
           </>

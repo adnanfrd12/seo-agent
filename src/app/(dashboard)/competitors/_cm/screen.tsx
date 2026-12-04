@@ -3,6 +3,7 @@ import { TabHeader } from "@/components/dashboard/tab-header";
 import { RefreshNow } from "@/components/competitors/refresh";
 import { Dot } from "@/components/competitors/ui";
 import { ScreenTasks } from "@/components/ga4x/ui";
+import { SourceScope } from "@/components/dashboard/source";
 import { getSession } from "@/lib/analytics/client-context";
 import { moduleEstimate } from "@/lib/competitors/fetch";
 import { loadModule, type Module } from "@/lib/competitors/model";
@@ -44,8 +45,10 @@ export async function CmScreen({ title, description, screen, children, actions }
         <span className="rounded-md border border-border bg-surface px-2 py-1 text-secondary">{marketLabel(m.target.location_code)} · {m.target.language_code}</span>
         <span className="rounded-md border border-border bg-surface px-2 py-1 text-secondary" title="DataForSEO data is collected on a schedule and stored; these screens read the stored copy. Nothing here is live.">Rankings checked {short(m.lastCheck)} · links {short(m.fetched.cm_rd)} · history {short(m.fetched.cm_hist)}</span>
       </div>
-      {await children(m, canEdit)}
-      {screen && <ScreenTasks screen={title} wins={wins} unit="visits/mo (est.)" href="/competitors/quick-wins" />}
+      <SourceScope src="dfs">
+        {await children(m, canEdit)}
+        {screen && <ScreenTasks screen={title} wins={wins} unit="visits/mo (est.)" href="/competitors/quick-wins" />}
+      </SourceScope>
     </>
   );
 }

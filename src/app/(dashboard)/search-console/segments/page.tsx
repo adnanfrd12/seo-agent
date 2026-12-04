@@ -63,7 +63,7 @@ export default async function SegmentsPage({ searchParams }: { searchParams: Pro
             </Grid>
             <Band title="Tables and lists" />
             <Grid>
-              <Card title="Pages that rank differently on phones and computers" tech="Mobile vs desktop ranking gap" sub="Flagged when the gap is over 2 positions." span={7}>
+              <Card title="Pages that rank differently on phones and computers" kind="calc" tech="Mobile vs desktop ranking gap" sub="Flagged when the gap is over 2 positions." span={7}>
                 <Table site={siteOf(g)} facets={[{ k: "flag", label: "Gap" }]} rows={gap} cols={[{ k: "page", label: "Page", kind: "page" }, { k: "mob", label: "Mobile pos", num: true, f: "dec1" }, { k: "desk", label: "Desktop pos", num: true, f: "dec1" }, { k: "gap", label: "Gap", num: true, f: "dec1" }]} />
               </Card>
               <Card title="How your results look on Google" tech="Search appearance" span={5}>

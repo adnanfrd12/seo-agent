@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import { ArrowRight, CheckCircle2, CircleDashed, CircleHelp, XCircle } from "lucide-react";
 import { ExplainIssue } from "@/components/dashboard/explain-issue";
 import { cn } from "@/lib/utils";
+import { SourceNote, type SourceProp } from "@/components/dashboard/source";
+import type { SourceKind } from "@/lib/source-name";
 
 /**
  * Building blocks in the SEOSignalX dashboard style: soft tinted cards, a colored score ring per check,
@@ -68,7 +70,7 @@ export function ScoreCard({ href, icon, title, summary, score, status }: { href?
   return href ? <Link href={href} className="block h-full rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-accent">{body}</Link> : body;
 }
 
-export function Card({ title, sub, right, children, className }: { title?: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
+export function Card({ title, sub, right, children, className, source, kind }: { title?: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; source?: SourceProp; kind?: SourceKind }) {
   return (
     <section className={cn("overflow-hidden rounded-xl border border-border bg-surface", className)}>
       {(title || right) && (
@@ -78,6 +80,7 @@ export function Card({ title, sub, right, children, className }: { title?: React
         </header>
       )}
       {children}
+      <SourceNote src={source} kind={kind} className="mt-0 px-4 pb-3 pt-2" />
     </section>
   );
 }
@@ -187,12 +190,13 @@ export function NoAudit({ label, reason }: { label: string; reason?: string | nu
   return <Empty title={`No ${label} audit from SEOSignalX`} body={reason ?? `Run the ${label} audit in SEOSignalX; the result appears here within a few hours (or press Sync on the SEOSignalX dashboard).`} />;
 }
 
-export function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
+export function Stat({ label, value, sub, source, kind }: { label: string; value: ReactNode; sub?: ReactNode; source?: SourceProp; kind?: SourceKind }) {
   return (
     <div className="rounded-xl border border-border bg-surface p-4">
       <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">{label}</p>
       <p className="mt-1.5 text-2xl font-semibold tabular-nums">{value}</p>
       {sub && <p className="text-xs text-muted">{sub}</p>}
+      <SourceNote src={source} kind={kind} className="mt-2" />
     </div>
   );
 }

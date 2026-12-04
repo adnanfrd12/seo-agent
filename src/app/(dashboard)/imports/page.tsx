@@ -8,6 +8,7 @@ import { fmtDecimal, fmtInt, fmtPercent, toNum } from "@/lib/analytics/format";
 import { first, type SearchParams } from "@/lib/analytics/url";
 import { createClient } from "@/lib/supabase/server";
 import { ReviewTable, UploadForm } from "./import-forms";
+import { SourceScope } from "@/components/dashboard/source";
 
 export const maxDuration = 300; // AI extraction runs inside the server action
 
@@ -52,7 +53,7 @@ export default async function ImportsPage({ searchParams }: { searchParams: Prom
   const comparable = ((metrics ?? []) as Metric[]).filter((m) => m.review_status === "accepted" && m.normalized_metric && COMPARABLE[m.normalized_metric]);
 
   return (
-    <div className="space-y-8">
+    <SourceScope src="import+claude" kind="ai"><div className="space-y-8">
       <TabHeader source={null} eyebrow="Reporting" title="Import PDF Reports" description="Upload an SEO report and review the figures it contains." />
       {error ? <Unavailable title="Database update needed" body="Apply migration 20261021000011 in Supabase to enable report imports." />
         : aiOff ? <Unavailable title="AI isn't configured" body={aiOff} />
@@ -135,6 +136,6 @@ export default async function ImportsPage({ searchParams }: { searchParams: Prom
           )}
         </section>
       )}
-    </div>
+    </div></SourceScope>
   );
 }

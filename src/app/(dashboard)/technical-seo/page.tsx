@@ -105,7 +105,7 @@ export default async function TechnicalSeoPage() {
           </section>
 
           <div className="mt-6">
-            <ResearchTable title="Recommended changes" rows={recRows as unknown as Record<string, unknown>[]} searchKeys={["problem", "change", "pagesText"]} csvName={`technical-seo-${cache.target.domain}`}
+            <ResearchTable title="Recommended changes" sourceKind="calc" rows={recRows as unknown as Record<string, unknown>[]} searchKeys={["problem", "change", "pagesText"]} csvName={`technical-seo-${cache.target.domain}`}
               columns={[
                 { key: "priority", label: "Priority", type: "badge" }, { key: "category", label: "Category" }, { key: "problem", label: "Problem" }, { key: "change", label: "Exact change" },
                 { key: "pagesText", label: "Affected pages" }, { key: "pageCount", label: "Pages", type: "int" }, { key: "impact", label: "Impact", type: "badge" }, { key: "effort", label: "Effort", type: "badge" },

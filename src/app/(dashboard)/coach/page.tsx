@@ -9,6 +9,7 @@ import { getSession } from "@/lib/analytics/client-context";
 import { aiUnavailable } from "@/lib/ai/claude";
 import { COACH_MODEL, loadCoach, type CoachMode, type CoachOutput, type CoachResult } from "@/lib/ai/coach";
 import { createClient } from "@/lib/supabase/server";
+import { SourceScope } from "@/components/dashboard/source";
 
 const Refs = ({ ids }: { ids: string[] }) => (ids.length ? <p className="text-[11px] text-muted">Based on: {ids.join(", ")}</p> : null);
 const Steps = ({ items }: { items: string[] }) => (items.length ? <ol className="ml-5 list-decimal space-y-0.5 text-sm">{items.map((s, i) => <li key={i}>{s}</li>)}</ol> : null);
@@ -120,7 +121,7 @@ export default async function CoachPage() {
     return <CompetitorsView r={r as CoachResult<"competitors">} />;
   };
   return (
-    <>
+    <SourceScope src="claude+dfs" kind="ai"><>
       {header}
       <p className="mb-4 text-xs text-muted" title="Uses your Anthropic key. Each analysis is stored, and opening this page never spends anything.">About 15 cents per analysis ({COACH_MODEL.replace("claude-", "Claude ").replace("sonnet-5-5", "Sonnet 5.5")}). Viewing is free.</p>
       <Tabs label="Coach analyses" items={MODES.map((m) => ({
@@ -133,6 +134,6 @@ export default async function CoachPage() {
           </div>
         ),
       }))} />
-    </>
+    </></SourceScope>
   );
 }

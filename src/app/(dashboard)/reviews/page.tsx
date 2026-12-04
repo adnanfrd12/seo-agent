@@ -119,10 +119,10 @@ export default async function ReviewsPage() {
       </section>
 
       <section aria-label="Headline" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard label="Combined rating" source="Reviews" format={(n) => fmtRating(n ?? null)} value={combined} previous={null} hint="Weighted by each platform's review count (star-rated platforms only)." />
-        <KpiCard label="Total reviews" source="Reviews" format={fmtInt} value={totalCount} previous={null} hint={`Sum of the review counts each platform shows.${faves ? ` Plus ${fmtInt(faves)} Nextdoor faves (recommendations).` : ""}`} />
-        <KpiCard label="New reviews (90 days)" source="Reviews" format={fmtInt} value={last90} previous={null} hint="From the collected (newest) reviews and recommendations." />
-        <KpiCard label="Response rate" source="Reviews" format={(n) => pct(n ?? null)} value={responseRate} previous={null} hint="Collected star reviews with an owner reply." />
+        <KpiCard label="Combined rating" source="dfs" kind="calc" format={(n) => fmtRating(n ?? null)} value={combined} previous={null} hint="Weighted by each platform's review count (star-rated platforms only)." />
+        <KpiCard label="Total reviews" source="dfs" format={fmtInt} value={totalCount} previous={null} hint={`Sum of the review counts each platform shows.${faves ? ` Plus ${fmtInt(faves)} Nextdoor faves (recommendations).` : ""}`} />
+        <KpiCard label="New reviews (90 days)" source="dfs" format={fmtInt} value={last90} previous={null} hint="From the collected (newest) reviews and recommendations." />
+        <KpiCard label="Response rate" source="dfs" kind="calc" format={(n) => pct(n ?? null)} value={responseRate} previous={null} hint="Collected star reviews with an owner reply." />
       </section>
 
       <section aria-label="Platforms" className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

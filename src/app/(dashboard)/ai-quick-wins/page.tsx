@@ -11,6 +11,7 @@ import { sourceStatus } from "@/lib/aiqw/platforms";
 import { clientSettings } from "@/lib/aiqw/run";
 import { activeRun, claudeMonthSpend, listRuns, loadItems } from "@/lib/aiqw/store";
 import type { StoredWin } from "@/lib/aiqw/types";
+import { SourceScope } from "@/components/dashboard/source";
 
 // a run started from this page continues after the response (Claude calls in the background)
 export const maxDuration = 300;
@@ -24,6 +25,8 @@ export default async function AiQuickWinsPage() {
     admin.from("dfs_cache").select("params_hash, data").eq("client_id", client.id).eq("endpoint", "gscx").like("params_hash", "%:inventory").limit(1).maybeSingle(),
   ]);
   const canEdit = ["owner", "admin"].includes(client.role);
+  // the sources the stored quick wins were written from (each win also lists its own)
+  const qwSrc = [...new Set([...items.flatMap((w) => w.sources), "claude"])];
   // pages as quick wins name them: a path, or host + path for http:// and www. variants (pathOf keeps those apart),
   // so a one-page run can be pointed at any page a quick win can be about
   const isPage = (p: string) => (p.startsWith("/") || /^(https?:\/\/)?[a-z0-9.-]+\.[a-z]{2,}\//i.test(p)) && !p.includes("#");
@@ -39,7 +42,7 @@ export default async function AiQuickWinsPage() {
   const gainSum = (u: StoredWin["gain_unit"]) => Math.round(open.filter((w) => w.gain_unit === u).reduce((a, w) => a + w.computed_gain, 0) * 10) / 10;
 
   return (
-    <>
+    <SourceScope src={qwSrc} kind="ai">
       <PageHeader title="AI quick wins" description="A ranked to-do list from your data, with ready-to-paste text." />
       <Kpis>
         <Kpi label="Open quick wins" value={String(open.length)} note={`${items.filter((w) => w.status === "done").length} done · ${items.filter((w) => w.status === "dismissed").length} dismissed`} />
@@ -66,6 +69,6 @@ export default async function AiQuickWinsPage() {
       )}
       <Band title="Quick wins" sub="Ranked by estimated gain × confidence ÷ effort." />
       <WinList wins={items} canEdit={canEdit} />
-    </>
+    </SourceScope>
   );
 }

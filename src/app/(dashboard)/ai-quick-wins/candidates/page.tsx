@@ -28,13 +28,13 @@ export default async function CandidatesPage() {
       </Kpis>
       <Band title="Counts per rule" />
       <Grid>
-        <Card title="Candidates per rule" span={12}>
+        <Card title="Candidates per rule" source="internal" kind="calc" span={12}>
           <BarList rows={Object.entries(last?.perRule ?? {}).sort((a, b) => b[1] - a[1]).map(([r, n], i) => ({ label: ruleLabel(r), value: n, color: C[i % C.length] }))} empty="0: no run yet." />
         </Card>
       </Grid>
       <Band title="Candidates" />
       <Grid>
-        <Card title="Every candidate with its facts">
+        <Card title="Every candidate with its facts" source="internal" kind="calc">
           <Table limit={40} rows={rows} facets={[{ k: "rule", label: "Rule" }, { k: "sent", label: "Sent" }]} empty="0 candidates: run Generate quick wins first." cols={[
             { k: "rule", label: "Rule" }, { k: "page", label: "Page", wrap: true }, { k: "gain", label: "Gain", num: true, f: "dec1" }, { k: "unit", label: "Unit" }, { k: "effort", label: "Effort" },
             { k: "sent", label: "Sent" }, { k: "sources", label: "Sources" }, { k: "queries", label: "Queries", wrap: true }, { k: "facts", label: "Facts", wrap: true },

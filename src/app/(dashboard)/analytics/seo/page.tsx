@@ -73,7 +73,7 @@ export default async function SeoJoinPage({ searchParams }: { searchParams: Prom
               <Card title="Google search visits and leads each day" tech="Organic sessions and leads, daily" span={6}>
                 <LineChart id="seo-day" labels={lab} series={[{ name: "Organic sessions", values: g.daily(sCur, (x) => Number(x.sessions)), color: C[0], area: true }, { name: "Organic leads", values: g.daily(lCur, (x) => Number(x.eventCount)), color: C[2] }]} />
               </Card>
-              <Card title="Google clicks vs leads per page" tech="Search Console clicks vs GA4 leads" sub="Pages low on the chart get clicks but few leads." span={7}>
+              <Card title="Google clicks vs leads per page" source="gsc+ga4" tech="Search Console clicks vs GA4 leads" sub="Pages low on the chart get clicks but few leads." span={7}>
                 {noGsc ? <Missing why="Search Console isn't connected for this client in the portal." fix="Connect Google Search Console on the Integrations page and pick the site." />
                   : <Scatter points={rows.filter((r) => r.gc > 0).slice(0, 40).map((r) => ({ x: r.gc, y: r.leads, s: Math.max(1, r.sessions), label: r.key, show: r.leads > 0 || r.gc >= (rows[0]?.gc ?? 0) * 0.5, c: r.leads ? C[2] : C[1] }))} xLabel="Search Console clicks (log scale)" yLabel="Organic leads" yf="int" logX />}
               </Card>
@@ -83,13 +83,13 @@ export default async function SeoJoinPage({ searchParams }: { searchParams: Prom
             </Grid>
             <Band title="Tables and lists" />
             <Grid>
-              <Card title="Google search traffic and leads per page" tech="Organic landing pages: Search Console and GA4 together" sub="Matched by cleaned URL."
+              <Card title="Google search traffic and leads per page" source="gsc+ga4" tech="Organic landing pages: Search Console and GA4 together" sub="Matched by cleaned URL."
                 info={`Search Console clicks, impressions and position next to GA4 organic sessions and leads, matched by cleaned URL.${g.meta.config.searchConsole ? "" : " (Joined here from the portal's own Search Console data; the GA4 property itself has no Search Console link.)"}`}>
                 {noGsc ? <Missing why="Search Console isn't connected for this client in the portal, so there are no clicks, impressions or positions to put next to GA4." fix="Connect Google Search Console on the Integrations page and pick the site." /> :
                   <Table site={g.meta.streamUrl} limit={15} rows={rows} cols={[{ k: "key", label: "Landing page", kind: "page" }, { k: "gc", label: "GSC clicks", num: true, bar: C[0] }, { k: "gi", label: "GSC impressions", num: true }, { k: "gp", label: "Position", num: true, f: "dec1" }, { k: "sessions", label: "GA4 organic sessions", num: true }, { k: "leads", label: "Leads", num: true, bar: C[2] }, { k: "lr", label: "Lead rate", num: true, f: "pct" }]} />}
                 <Note>Search Console data is 2–3 days behind.</Note>
               </Card>
-              <Card title="Leads per Google search (estimate)" tech="Estimated leads by query" sub="A page's organic leads split across its queries by click share." span={6}>
+              <Card title="Leads per Google search (estimate)" source="gsc+ga4" kind="est" tech="Estimated leads by query" sub="A page's organic leads split across its queries by click share." span={6}>
                 {noGsc ? <Missing why="Search Console isn't connected." fix="Connect Google Search Console on the Integrations page." />
                   : <Table limit={15} rows={estRows} cols={[{ k: "q", label: "Query" }, { k: "v", label: "Est. leads", num: true, f: "dec1" }]} empty="No organic lead in this period came from a page with Search Console query data." />}
               </Card>

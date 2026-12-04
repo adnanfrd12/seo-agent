@@ -27,6 +27,7 @@ import type { Highlight } from "@/lib/overview/highlights";
 import { memo } from "@/lib/memo";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { SourceScope } from "@/components/dashboard/source";
 
 export const maxDuration = 300; // a manual check asks several assistants per question
 
@@ -146,6 +147,8 @@ export default async function AiVisibilityPage() {
   const engineColor = (e: EngineKey) => cat(ENGINE_KEYS.indexOf(e));
   const usedEngines = ENGINE_KEYS.filter((e) => L.some((c) => c.engine === e));
   const engineKeys = usedEngines.map((e) => ({ key: e, label: ENGINES[e].label, color: engineColor(e) }));
+  // where the answers came from (each assistant is asked through Anthropic or DataForSEO), and Claude reads every answer
+  const aiSrc = [...new Set([...usedEngines.map((e) => (ENGINES[e].via === "anthropic" ? "claude" : "dfs")), "claude"])];
   const hasBrand = (c: AiCheck, b: { name: string; own: boolean }) => (b.own ? c.mentioned || c.brands.some((x) => x.own) : c.brands.some((x) => !x.own && brandKey(x) === brandKey(b)));
   const brandIn = (c: AiCheck, b: { name: string; own: boolean }) => c.brands.find((x) => (b.own ? x.own : !x.own && brandKey(x) === brandKey(b)));
 
@@ -248,7 +251,7 @@ export default async function AiVisibilityPage() {
   const brandRows: Row[] = brands.map((b) => ({ ...b, name: b.own ? `${b.name} (you)` : b.name, engines: undefined }));
 
   return (
-    <>
+    <SourceScope src={aiSrc} kind="calc">
       {header}
       <p className="mb-5 text-sm"><span className="font-semibold">{site}</span><span className="text-muted"> · {ai.rows.length} questions × {engines.length} assistants{ai.lastChecked ? ` · checked ${ai.lastChecked}` : ""} · refreshes weekly</span></p>
 
@@ -276,7 +279,7 @@ export default async function AiVisibilityPage() {
                 key: "overview", label: "Overview", content: (
                   <div className="space-y-6">
                     <div className="grid gap-4 lg:grid-cols-3">
-                      <Panel title="Sentiment score" sub="How favourably assistants describe you, 0-100">
+                      <Panel kind="ai" title="Sentiment score" sub="How favourably assistants describe you, 0-100">
                         <Gauge value={avg(sentiments)} label="All assistants" sub={`${sentiments.length} answer${sentiments.length === 1 ? "" : "s"} naming you`} />
                         <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-hairline pt-3 text-[13px]">
                           {ownSentiment.map((o) => <div key={o.e} className="flex items-center justify-between gap-2"><span className="inline-flex min-w-0 items-center gap-1.5 truncate text-secondary"><span className="size-2 shrink-0 rounded-[2px]" style={{ background: engineColor(o.e) }} />{ENGINES[o.e].label}</span><span className="tabular-nums">{o.v == null ? "—" : Math.round(o.v)}</span></div>)}
@@ -286,7 +289,7 @@ export default async function AiVisibilityPage() {
                       <Columns title="Where you are named" sub={`Your position when named · not named in ${L.length - named.length} of ${L.length} answers`} bins={posBins} valueLabel="Answers" />
                     </div>
                     <MultiLine title="Performance over time" sub="Each check, you and the most-named competitors" metrics={perfMetrics} initialHidden={shown.slice(5).map((_, i) => `b${i + 5}`)} />
-                    {visTrend.some((o) => o.data.length >= 2) && <MetricTrend title="Visibility over time by brand (% of answers)" source="AI" options={visTrend.filter((o) => o.data.length)} />}
+                    {visTrend.some((o) => o.data.length >= 2) && <MetricTrend title="Visibility over time by brand (% of answers)" options={visTrend.filter((o) => o.data.length)} />}
                     <Heatmap title="Visibility by assistant" sub="Share of each assistant's answers that name the brand, %" rows={heatBrands.map(brandLabel)} cols={usedEngines.map((e) => ENGINES[e].label)} cells={detectCells} max={100} unit="%" />
                     <ResearchTable title="By assistant (latest answers)" rows={byEngine} pageSize={6} columns={[
                       { key: "engine", label: "Assistant" }, { key: "answers", label: "Answers", type: "int" }, { key: "named", label: "Named you", type: "int" },
@@ -405,7 +408,7 @@ export default async function AiVisibilityPage() {
               },
               {
                 key: "sentiment", label: "Sentiment", content: (
-                  <div className="space-y-6">
+                  <SourceScope src={aiSrc} kind="ai"><div className="space-y-6">
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
                       <div className="col-span-2 rounded-[10px] border border-border bg-surface p-4 sm:col-span-1"><Gauge value={avg(sentiments)} label="You, all assistants" /></div>
                       {ownSentiment.map((o) => <div key={o.e} className="rounded-[10px] border border-border bg-surface p-4"><Gauge value={o.v} label={ENGINES[o.e].label} empty="Not named" sub={`${o.n} answer${o.n === 1 ? "" : "s"} naming you`} /></div>)}
@@ -430,7 +433,7 @@ export default async function AiVisibilityPage() {
                       <ResearchTable title="What assistants say about competitors" rows={rivalThemes} searchKeys={["brand"]} pageSize={8}
                         columns={[{ key: "brand", label: "Brand" }, { key: "sentiment", label: "Avg sentiment", type: "int" }, { key: "described", label: "Described as" }, { key: "praised", label: "Praised for" }, { key: "criticised", label: "Criticised for" }]} />
                     )}
-                    {sentTrend.some((o) => o.data.length >= 2) && <MetricTrend title="Sentiment over time, one brand at a time (0-100)" source="AI" options={sentTrend} />}
+                    {sentTrend.some((o) => o.data.length >= 2) && <MetricTrend title="Sentiment over time, one brand at a time (0-100)" options={sentTrend} />}
                     <ResearchTable title="Sentiment by brand and assistant (table)" csvName={`ai-sentiment-${site}`} searchKeys={["brand"]} facets={[{ key: "engine", label: "Assistant" }]} initialSort={{ key: "mentions", dir: "desc" }}
                       rows={brands.flatMap((b) => (Object.entries(b.engines) as [EngineKey, { mentions: number; sentiment: number | null }][]).map(([e, v]) => ({
                         brand: b.own ? `${b.name} (you)` : b.name, engine: ENGINES[e].label, sentiment: v.sentiment, mentions: v.mentions,
@@ -439,7 +442,7 @@ export default async function AiVisibilityPage() {
                       columns={[{ key: "brand", label: "Brand" }, { key: "engine", label: "Assistant", type: "badge" }, { key: "sentiment", label: "Sentiment", type: "int" }, { key: "tone", label: "Tone", type: "badge" }, { key: "mentions", label: "Mentions", type: "int" }]} />
                     <ResearchTable title="Positive, neutral and negative mentions" rows={brandRows} initialSort={{ key: "mentions", dir: "desc" }}
                       columns={[{ key: "name", label: "Brand" }, { key: "avgSentiment", label: "Avg sentiment", type: "int" }, { key: "positive", label: "Positive", type: "int" }, { key: "neutral", label: "Neutral", type: "int" }, { key: "negative", label: "Negative", type: "int" }, { key: "mentions", label: "Mentions", type: "int" }]} />
-                  </div>
+                  </div></SourceScope>
                 ),
               },
               {
@@ -480,6 +483,6 @@ export default async function AiVisibilityPage() {
           <div className="mt-3"><AiControls canEdit={canEdit} count={ai.rows.length} due={due} search={search} suggestions={suggestions} estimate={est} engines={engines} /></div>
         </details>
       )}
-    </>
+    </SourceScope>
   );
 }

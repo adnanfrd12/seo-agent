@@ -9,6 +9,7 @@ import { pathOf } from "@/lib/gscx/model";
 import { gscWinsFor } from "@/lib/gscx/load";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadKw, loadSerp } from "@/lib/aiqw/dfs";
+import { SourceScope } from "@/components/dashboard/source";
 
 export const maxDuration = 120;
 
@@ -44,7 +45,7 @@ export default async function KeywordsPage() {
   for (const r of rows) for (const f of r.serp.split(", ").filter((x) => x && x !== "–")) feat.set(f, (feat.get(f) ?? 0) + 1);
   for (const r of withVol) if (r.intent && r.intent !== "–") intents.set(r.intent, (intents.get(r.intent) ?? 0) + 1);
   return (
-    <>
+    <SourceScope src="gsc+dfs">
       {header}
       <Kpis>
         <Kpi label="Queries (28 days)" value={rows.length.toLocaleString()} />
@@ -58,10 +59,10 @@ export default async function KeywordsPage() {
       {!withVol.length && <p className="mt-2 text-sm text-muted">0 queries have DataForSEO data yet. Press Fetch DataForSEO data, or run a Deep or nightly quick-wins run.</p>}
       <Band title="Charts" />
       <Grid>
-        <Card title="SERP features on your queries" tech="serp_info.serp_item_types" sub="How many of your queries show each Google feature." span={6}>
+        <Card title="SERP features on your queries" source="dfs" tech="serp_info.serp_item_types" sub="How many of your queries show each Google feature." span={6}>
           {feat.size ? <BarList rows={[...feat].sort((a, b) => b[1] - a[1]).map(([label, value], i) => ({ label, value, color: C[i % C.length] }))} /> : <p className="text-sm text-muted">0: fetch DataForSEO data first.</p>}
         </Card>
-        <Card title="Search intent" tech="search_intent_info.main_intent" span={6}>
+        <Card title="Search intent" source="dfs" tech="search_intent_info.main_intent" span={6}>
           {intents.size ? <BarList rows={[...intents].sort((a, b) => b[1] - a[1]).map(([label, value], i) => ({ label, value, color: C[i % C.length] }))} /> : <p className="text-sm text-muted">0: fetch DataForSEO data first.</p>}
         </Card>
       </Grid>
@@ -75,6 +76,6 @@ export default async function KeywordsPage() {
           ]} />
         </Card>
       </Grid>
-    </>
+    </SourceScope>
   );
 }

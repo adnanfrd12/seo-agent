@@ -8,6 +8,7 @@ import type { Growth, HealthCheck } from "@/lib/overview/score";
 import type { SourceStatus } from "@/lib/overview/status";
 import { monthlyWins, notableDeclines, type Compared, type ReportData, type Win } from "@/lib/report/data";
 import { cn } from "@/lib/utils";
+import { SourceNote } from "@/components/dashboard/source";
 
 type Row = Record<string, unknown>;
 const panel = "overflow-hidden rounded-[10px] border border-border bg-surface";
@@ -151,17 +152,17 @@ export function KpiBand({ d }: { d: ReportData }) {
   type Tile = { label: string; source: string; c: Compared | undefined | null; k: string; format: (n: Num) => string; lower?: boolean; hint?: string };
   const tiles: Tile[] = [];
   if (d.connected.gsc) tiles.push(
-    { label: "Search clicks", source: "Search Console", c: d.gsc, k: "clicks", format: fmtInt },
-    { label: "Search impressions", source: "Search Console", c: d.gsc, k: "impressions", format: fmtInt },
-    { label: "Average position", source: "Search Console", c: d.gsc, k: "position", format: fmtDecimal, lower: true, hint: "Impression-weighted. Lower is better." },
+    { label: "Search clicks", source: "gsc", c: d.gsc, k: "clicks", format: fmtInt },
+    { label: "Search impressions", source: "gsc", c: d.gsc, k: "impressions", format: fmtInt },
+    { label: "Average position", source: "gsc", c: d.gsc, k: "position", format: fmtDecimal, lower: true, hint: "Impression-weighted. Lower is better." },
   );
   if (d.connected.ga4) tiles.push(
-    { label: "Website sessions", source: "Google Analytics 4", c: d.ga4, k: "sessions", format: fmtInt },
-    { label: "Key events", source: "Google Analytics 4", c: d.ga4, k: "key_events", format: fmtInt, hint: "GA4 key events (formerly conversions)." },
-    { label: "Engagement rate", source: "Google Analytics 4", c: d.ga4, k: "engagement_rate", format: (n) => fmtPercent(n, 1) },
+    { label: "Website sessions", source: "ga4", c: d.ga4, k: "sessions", format: fmtInt },
+    { label: "Key events", source: "ga4", c: d.ga4, k: "key_events", format: fmtInt, hint: "GA4 key events (formerly conversions)." },
+    { label: "Engagement rate", source: "ga4", c: d.ga4, k: "engagement_rate", format: (n) => fmtPercent(n, 1) },
   );
-  if (d.connected.gbp) tiles.push({ label: "Business Profile views", source: "Google Business Profile", c: d.gbp, k: "impressions", format: fmtInt });
-  if (d.bing?.totals.current?.has_data) tiles.push({ label: "Bing clicks", source: "Bing Webmaster", c: d.bing.totals, k: "clicks", format: fmtInt });
+  if (d.connected.gbp) tiles.push({ label: "Business Profile views", source: "gbp", c: d.gbp, k: "impressions", format: fmtInt });
+  if (d.bing?.totals.current?.has_data) tiles.push({ label: "Bing clicks", source: "bing", c: d.bing.totals, k: "clicks", format: fmtInt });
   if (tiles.length === 0) return null;
   return (
     <section aria-label="Key metrics" className={cn("grid gap-3", tiles.length === 1 ? "grid-cols-1" : "grid-cols-2", KPI_COLS[tiles.length])}>
@@ -198,6 +199,7 @@ export function ChangesPanel({ d }: { d: ReportData }) {
         <div><p className="px-4 pb-1 pt-3 text-xs font-medium text-positive sm:px-5">Improved</p><ul><WinRows items={monthlyWins(d)} good /></ul></div>
         <div className="border-t border-hairline"><p className="px-4 pb-1 pt-3 text-xs font-medium text-negative sm:px-5">Declined</p><ul><WinRows items={notableDeclines(d)} good={false} /></ul></div>
       </div>
+      <SourceNote kind="calc" className="mt-0 border-t border-hairline px-4 py-2 sm:px-5" />
     </section>
   );
 }
@@ -227,6 +229,7 @@ export function NextActions({ items }: { items: NextAction[] }) {
           ))}
         </ol>
       )}
+      <SourceNote src={items.some((a) => a.source === "AI") ? "claude" : undefined} kind={items.some((a) => a.source === "AI") ? "ai" : "calc"} className="mt-0 border-t border-hairline px-4 py-2 sm:px-5" />
     </section>
   );
 }
@@ -251,6 +254,7 @@ export function HealthPanel({ checks }: { checks: HealthCheck[] }) {
           );
         })}
       </ul>
+      <SourceNote kind="calc" className="mt-0 border-t border-hairline px-4 py-2 sm:px-5" />
     </section>
   );
 }
@@ -282,6 +286,7 @@ export function CompetitorSnapshot({ comp }: { comp: CompetitorData | null }) {
           <p className="mt-3 text-xs text-muted">Latest analysis {comp?.latestAt}. DataForSEO estimates.</p>
         </div>
       )}
+      <SourceNote src={rows.length ? "dfs" : false} className="mt-0 border-t border-hairline px-4 py-2 sm:px-5" />
     </section>
   );
 }
@@ -322,6 +327,7 @@ export function TopAndOpportunities({ d }: { d: ReportData }) {
     <section className={panel} aria-label="Top of search">
       <PanelHead title="Top of search"><Link href="/search-console" className={headLink}>Search Console</Link></PanelHead>
       <div className="px-4 pb-1 pt-3.5 sm:px-5"><Tabs label="Top performers and opportunities" items={items} /></div>
+      <SourceNote src="gsc" className="mt-0 border-t border-hairline px-4 py-2 sm:px-5" />
     </section>
   );
 }

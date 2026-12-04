@@ -52,7 +52,7 @@ export default function CompetitorOverviewPage() {
             <Section title="Search visibility" />
             <div className="grid gap-4 lg:grid-cols-12">
               <div className="min-w-0 lg:col-span-8">
-                <TrendPanel scope={sc} title="Estimated organic traffic" sub="Monthly estimates from DataForSEO (historical_rank_overview), not measured visits" yLabel="Est. visits / month"
+                <TrendPanel scope={sc} title="Estimated organic traffic" sourceKind="est" sub="Monthly estimates from DataForSEO (historical_rank_overview), not measured visits" yLabel="Est. visits / month"
                   labels={m.months} series={S.map((s) => ({ name: s.name, color: s.color, values: s.hEtv, own: s.own }))} />
               </div>
               <div className="min-w-0 lg:col-span-4">
@@ -78,7 +78,7 @@ export default function CompetitorOverviewPage() {
             </OvShow>
             <OvShow scope={sc} id="landscape">
             <div className="mt-4 grid gap-4 lg:grid-cols-2">
-              <Panel title="Competitive landscape" sub="Position and reach of each site. Bubble size: referring domains." info="x: organic keywords (log scale) · y: estimated organic traffic · size: referring domains.">
+              <Panel title="Competitive landscape" kind="est" sub="Position and reach of each site. Bubble size: referring domains." info="x: organic keywords (log scale) · y: estimated organic traffic · size: referring domains.">
                 <Scatter points={S.map((s) => ({ x: s.kw ?? 0, y: s.etv ?? 0, s: s.rd ?? 1, label: s.short, show: true, c: s.color }))} xLabel="Organic keywords" yLabel="Est. monthly visits" xf="k" yf="k" logX />
               </Panel>
               <AuthorityPanel rows={S.map((s) => ({ name: s.name, color: s.color, rd: s.rd, dr: dr(s.rank), bl: s.bl }))} />

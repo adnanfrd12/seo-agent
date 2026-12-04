@@ -1,10 +1,13 @@
 import { sourceName } from "@/lib/source-name";
 import { isFavorable, pctChange, type Num } from "@/lib/analytics/format";
 import { cn } from "@/lib/utils";
+import { SourceNote, type SourceProp } from "@/components/dashboard/source";
+import type { SourceKind } from "@/lib/source-name";
 
 export interface KpiProps {
   label: string;
-  source: string;
+  /** where the number comes from; defaults to the page's SourceScope */
+  source?: string;
   hint?: string;
   value: Num;
   previous?: Num;
@@ -13,6 +16,7 @@ export interface KpiProps {
   format: (n: Num) => string;
   /** false for metrics where lower is better (e.g. average search position) */
   higherIsBetter?: boolean;
+  kind?: SourceKind;
 }
 
 const pct = (c: number) => `${c > 0 ? "+" : ""}${c.toFixed(1)}%`;
@@ -33,7 +37,7 @@ function Change({ current, base, higherIsBetter }: { current: Num; base: Num; hi
  * A metric: label, value and one change line ("▲ 14.2% vs 937"). Month-on-month and year-on-year, the
  * source and the explanation sit in a detail that opens on hover or keyboard focus, so nothing is lost.
  */
-export function KpiCard({ label, source, hint, value, previous, mom, yoy, format, higherIsBetter = true }: KpiProps) {
+export function KpiCard({ label, source, hint, value, previous, mom, yoy, format, higherIsBetter = true, kind }: KpiProps) {
   const compared = [previous, mom, yoy].some((v) => v !== null && v !== undefined);
   const extra = [
     mom !== undefined && { k: "Month on month", v: mom, c: pctChange(value, mom) },
@@ -57,6 +61,7 @@ export function KpiCard({ label, source, hint, value, previous, mom, yoy, format
           )}
         </p>
       )}
+      <SourceNote src={source || undefined} kind={kind} className={compared ? "mt-1.5" : "mt-auto pt-1.5"} />
       {hasDetail && (
         <div role="tooltip"
           className="pointer-events-none invisible absolute left-3 right-3 top-full z-30 mt-1.5 rounded-lg border border-border bg-surface p-3 text-xs opacity-0 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.3)] transition-opacity duration-100 group-hover:visible group-hover:opacity-100 group-focus-visible:visible group-focus-visible:opacity-100">
@@ -75,12 +80,13 @@ export function KpiCard({ label, source, hint, value, previous, mom, yoy, format
 }
 
 /** A plain number tile: label, value, one short line. */
-export function StatCard({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "good" | "bad" | "warn" }) {
+export function StatCard({ label, value, sub, tone, source, kind }: { label: string; value: string; sub?: string; tone?: "good" | "bad" | "warn"; source?: SourceProp; kind?: SourceKind }) {
   return (
     <div className="flex min-h-[104px] flex-col rounded-[10px] border border-border bg-surface px-4 py-3.5">
       <p className="text-xs font-medium text-muted">{label}</p>
       <p className={cn("mt-1.5 text-[26px] font-semibold leading-tight tracking-[-0.02em] tabular-nums", tone === "good" && "text-positive", tone === "bad" && "text-negative", tone === "warn" && "text-warn")}>{value}</p>
       {sub && <p className="mt-auto pt-1.5 text-xs text-muted">{sub}</p>}
+      <SourceNote src={source} kind={kind} className={sub ? "mt-1.5" : "mt-auto pt-1.5"} />
     </div>
   );
 }

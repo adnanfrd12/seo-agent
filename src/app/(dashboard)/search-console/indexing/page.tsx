@@ -69,11 +69,11 @@ export default async function IndexingPage({ searchParams }: { searchParams: Pro
         return (
           <>
             <Kpis>
-              <Kpi label="Pages we know about" tech="URLs in inventory" value={fmt("int", n)} note="Sitemap + Search Console + crawl" />
+              <Kpi label="Pages we know about" source="gsc+crawl" kind="calc" tech="URLs in inventory" value={fmt("int", n)} note="Sitemap + Search Console + crawl" />
               <Kpi label="On Google" tech="Indexed" value={fmt("int", indexed.length)} note={inspected.length < n ? `of ${inspected.length} inspected so far` : undefined} />
               <Kpi label="Not on Google" tech="Not indexed" value={fmt("int", notIdx.length)} />
               <Kpi label="Checked in the last 30 days" tech="Inspected in 30 days" value={fmt("pct", n ? in30.length / n : 0)} note={`${in30.length} of ${n}${daysToCover ? ` · about ${daysToCover} day(s) to cover the rest` : ""}`} />
-              <Kpi label="Page checks used today" tech="Inspection quota today" value={fmt("int", quota)} note="of about 2,000 a day" />
+              <Kpi label="Page checks used today" kind="calc" tech="Inspection quota today" value={fmt("int", quota)} note="of about 2,000 a day" />
             </Kpis>
             <Band title="Charts" />
             <Grid>
@@ -90,7 +90,7 @@ export default async function IndexingPage({ searchParams }: { searchParams: Pro
               <Card title="Could Google load each page?" tech="Page fetch state" span={6}>
                 <BarList rows={fetchSt.map(([k, v]) => ({ label: k, value: v.clicks, color: k === "SUCCESSFUL" ? C[2] : C[7] }))} />
               </Card>
-              <Card title="Index health" info="Indexed = PASS ÷ inspected. In a sitemap = URLs in a submitted sitemap ÷ inventory. Crawled in 30 days = lastCrawlTime within 30 days ÷ inspected. Canonical agreed = Google's canonical = yours ÷ URLs with both. Crawled as mobile = MOBILE ÷ crawled.">
+              <Card title="Index health" kind="calc" info="Indexed = PASS ÷ inspected. In a sitemap = URLs in a submitted sitemap ÷ inventory. Crawled in 30 days = lastCrawlTime within 30 days ÷ inspected. Canonical agreed = Google's canonical = yours ÷ URLs with both. Crawled as mobile = MOBILE ÷ crawled.">
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
                   <Gauge v={inspected.length ? indexed.length / inspected.length : null} label="Indexed" color={C[2]} />
                   <Gauge v={n ? lat.filter(inSm).length / n : null} label="In a sitemap" color={C[0]} />
@@ -114,7 +114,7 @@ export default async function IndexingPage({ searchParams }: { searchParams: Pro
             </Grid>
             <Band title="Tables and lists" />
             <Grid>
-              <Card title="Every page and whether it's on Google" tech="Every URL and its index status · AI diagnosis"
+              <Card title="Every page and whether it's on Google" source="gsc+crawl+dfs+claude" tech="Every URL and its index status · AI diagnosis"
                 sub="Pick a Not indexed status to see each page's possible issue and recommended solution. Request indexing and Validate fix are done in Search Console itself."
                 info="Index verdict, coverage state, last crawl, crawler, sitemap membership and internal links per URL. For pages that aren't indexed, Claude (Sonnet) reads the live page (title, description, headings, words, canonical, robots, links), our crawl of every page (who links to it, similar pages and how much text they share), blog post links, the DataForSEO audit and the page's Search Console data. Internal links are only suggested from indexed pages of this site that are on the same topic. Google never states its exact reason, so these are likely reasons. Results are stored and shown again without paying twice. 'Request indexing' and 'Validate fix' are buttons in Search Console only (no API).">
                 <IndexTable site={siteOf(g)} canRun={canRun} est={estimateCost(stored)} rows={rows}

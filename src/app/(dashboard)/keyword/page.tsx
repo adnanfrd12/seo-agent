@@ -105,10 +105,10 @@ export default async function KeywordPage({ searchParams }: { searchParams: Prom
       {back}
       {header}
       <section aria-label="Keyword summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Clicks (Search Console)" value={fmtInt(tot.clicks)} sub={`${range.start} to ${range.end}`} />
-        <StatCard label="Impressions" value={fmtInt(tot.impressions)} sub={tot.impressions ? `CTR ${fmtPercent(tot.clicks / tot.impressions, 1)}` : "No impressions"} />
-        <StatCard label="Avg position (Search Console)" value={tot.impressions ? fmtDecimal(tot.pxi / tot.impressions) : "—"} sub={`${fmtInt(byPage.size)} page${byPage.size === 1 ? "" : "s"} shown`} />
-        <StatCard label="Google rank (DataForSEO)" value={dfs?.position != null ? `#${dfs.position}` : "—"}
+        <StatCard label="Clicks (Search Console)" source="gsc" value={fmtInt(tot.clicks)} sub={`${range.start} to ${range.end}`} />
+        <StatCard label="Impressions" source="gsc" value={fmtInt(tot.impressions)} sub={tot.impressions ? `CTR ${fmtPercent(tot.clicks / tot.impressions, 1)}` : "No impressions"} />
+        <StatCard label="Avg position (Search Console)" source="gsc" value={tot.impressions ? fmtDecimal(tot.pxi / tot.impressions) : "—"} sub={`${fmtInt(byPage.size)} page${byPage.size === 1 ? "" : "s"} shown`} />
+        <StatCard label="Google rank (DataForSEO)" source="dfs" value={dfs?.position != null ? `#${dfs.position}` : "—"}
           sub={dfs ? `${fmtInt(num(dfs.volume))} searches / mo · difficulty ${dfs.difficulty ?? "—"}` : "Not in the stored ranking list"} />
       </section>
 
@@ -130,7 +130,7 @@ export default async function KeywordPage({ searchParams }: { searchParams: Prom
 
       <div className="mt-6 space-y-6">
         {gsc.length > 0 && (
-          <ResearchTable title="Pages Google shows for this search (Search Console)" rows={gscPages} searchKeys={["page"]} initialSort={{ key: "clicks", dir: "desc" }}
+          <ResearchTable title="Pages Google shows for this search (Search Console)" source="gsc" rows={gscPages} searchKeys={["page"]} initialSort={{ key: "clicks", dir: "desc" }}
             csvName={`keyword-pages-${key.replace(/\W+/g, "-")}`}
             columns={[
               { key: "page", label: "Page", type: "url" }, { key: "clicks", label: "Clicks", type: "int" }, { key: "impressions", label: "Impressions", type: "int" },
@@ -140,7 +140,7 @@ export default async function KeywordPage({ searchParams }: { searchParams: Prom
         )}
 
         {ranked.length > 0 && (
-          <ResearchTable title="Google ranking (DataForSEO)" rows={ranked} initialSort={{ key: "position", dir: "asc" }}
+          <ResearchTable title="Google ranking (DataForSEO)" source="dfs" rows={ranked} initialSort={{ key: "position", dir: "asc" }}
             columns={[
               { key: "url", label: "Ranking page", type: "url" }, { key: "position", label: "Position", type: "int" }, { key: "previous", label: "Change", type: "change" },
               { key: "volume", label: "Volume / mo", type: "int" }, { key: "difficulty", label: "Difficulty", type: "int" }, { key: "cpc", label: "CPC", type: "usd" },
@@ -152,7 +152,7 @@ export default async function KeywordPage({ searchParams }: { searchParams: Prom
         {kws.length > 0 && (
           <>
             {rankOptions.some((o) => o.data.length > 0) && <MetricTrend title="Rank tracking history" source="DFS" options={rankOptions} />}
-            <ResearchTable title="Rank tracking checks" rows={rankRows} initialSort={{ key: "checked", dir: "desc" }}
+            <ResearchTable title="Rank tracking checks" source="dfs" rows={rankRows} initialSort={{ key: "checked", dir: "desc" }}
               columns={[
                 { key: "checked", label: "Checked", type: "date" }, { key: "device", label: "Device", type: "badge" },
                 { key: "position", label: "Position", type: "int" }, { key: "url", label: "Ranking page", type: "url" },
@@ -162,7 +162,7 @@ export default async function KeywordPage({ searchParams }: { searchParams: Prom
         )}
 
         {blog.length > 0 && (
-          <ResearchTable title="Blog posts targeting this keyword" rows={blog} initialSort={{ key: "position", dir: "asc" }}
+          <ResearchTable title="Blog posts targeting this keyword" source="crawl" rows={blog} initialSort={{ key: "position", dir: "asc" }}
             columns={[
               { key: "title", label: "Post", type: "link" }, { key: "how", label: "Why", type: "badge" },
               { key: "position", label: "Rank", type: "int" }, { key: "url", label: "Open", type: "open" },

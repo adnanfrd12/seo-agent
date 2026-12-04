@@ -2,6 +2,7 @@
 
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { SourceNote } from "@/components/dashboard/source";
 
 import { markAlertsSeen } from "@/app/(dashboard)/research-actions";
 import type { AlertRow } from "@/lib/alerts";
@@ -49,6 +50,7 @@ export function AlertsPanel({ alerts }: { alerts: AlertRow[] }) {
           })}
         </ul>
       )}
+      <SourceNote kind="calc" className="mt-0 border-t border-hairline px-4 py-2 sm:px-5" />
     </section>
   );
 }

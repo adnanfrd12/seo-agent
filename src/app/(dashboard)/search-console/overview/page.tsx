@@ -65,7 +65,7 @@ export default async function GscOverviewPage({ searchParams }: { searchParams: 
               <Kpi label="Click rate" tech="CTR" value={fmt("pct", cur.ctr)} cur={cur.ctr} prev={prev.ctr} spark={series(dc, g.p.start, (v) => v.ctr)} color={C[2]} />
               <Kpi label="Average Google ranking" tech="Average position" value={cur.pos == null ? "0" : cur.pos.toFixed(1)} cur={cur.pos} prev={prev.pos} invert spark={series(dc, g.p.start, (v) => -(v.pos ?? 0))} color={C[3]} />
               <Kpi label="Clicks from private searches" tech="Hidden (anonymized) clicks" value={fmt("pct", hidden)} cur={hidden} prev={hiddenP} invert note="Totals minus visible query rows" />
-              <Kpi label="Clicks from people searching your name" tech="Brand share of clicks" value={g.settings.brand.length ? fmt("pct", brandShare) : "0"} cur={brandShare} prev={brandShareP} missing={g.settings.brand.length ? undefined : "0: no brand terms are set. Add them on the Brand screen."} />
+              <Kpi label="Clicks from people searching your name" kind="calc" tech="Brand share of clicks" value={g.settings.brand.length ? fmt("pct", brandShare) : "0"} cur={brandShare} prev={brandShareP} missing={g.settings.brand.length ? undefined : "0: no brand terms are set. Add them on the Brand screen."} />
             </Kpis>
             <Band title="Charts" />
             <Grid>
@@ -79,7 +79,7 @@ export default async function GscOverviewPage({ searchParams }: { searchParams: 
               <Card title="How high your keywords rank" tech="Position distribution" sub="Queries per position bucket, weekly." span={6}>
                 <ColChart id="gsc-ov-posdist" labels={weeks.map(sd)} series={posDist} />
               </Card>
-              <Card title="Key shares" info="Pages indexed = URLs whose latest inspection is PASS ÷ URLs in the inventory. Clicks from brand searches = brand query clicks ÷ query clicks. Clicks on mobile = mobile clicks ÷ clicks. Impressions on page one = impressions of queries at position ≤ 10 ÷ query impressions. Clicks with a rich result = clicks with a search appearance ÷ clicks.">
+              <Card title="Key shares" kind="calc" info="Pages indexed = URLs whose latest inspection is PASS ÷ URLs in the inventory. Clicks from brand searches = brand query clicks ÷ query clicks. Clicks on mobile = mobile clicks ÷ clicks. Impressions on page one = impressions of queries at position ≤ 10 ÷ query impressions. Clicks with a rich result = clicks with a search appearance ÷ clicks.">
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
                   <Gauge v={urls ? indexed / urls : null} label="Pages indexed" sub={urls ? `${indexed} of ${urls} URLs` : "Inspections still running"} color={C[2]} />
                   <Gauge v={g.settings.brand.length ? brandShare : null} label="Clicks from brand searches" color={C[4]} />

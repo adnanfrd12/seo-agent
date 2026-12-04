@@ -17,6 +17,7 @@ import { aiUnavailable } from "@/lib/ai/claude";
 import type { EvidenceItem } from "@/lib/ai/evidence";
 import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
+import { SourceScope } from "@/components/dashboard/source";
 
 export const maxDuration = 300; // AI generation runs inside the server action
 
@@ -85,7 +86,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
   ]);
 
   return (
-    <div>
+    <SourceScope src={["claude", ...sources]} kind="ai"><div>
       <TabHeader source={null} eyebrow="AI intelligence" title="AI SEO Insights" description="AI recommendations backed by your connected data." guide={[
   { term: "Evidence", text: "Every recommendation cites numbers the app calculated from your connected data (GA4, Search Console, Bing, Business Profile, Clarity and imports). The AI interprets them; it never invents metrics." },
   { term: "Priority, confidence, effort", text: "Priority = expected importance, confidence = how strong the evidence is, effort = how much work it takes. Start with high priority and small effort." },
@@ -231,6 +232,6 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
           </div>
         </section>
       )}
-    </div>
+    </div></SourceScope>
   );
 }

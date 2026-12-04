@@ -1,6 +1,7 @@
 "use client";
 
-import { sourceName } from "@/lib/source-name";
+import { SourceNote, type SourceProp } from "@/components/dashboard/source";
+import type { SourceKind } from "@/lib/source-name";
 import { useId, useState } from "react";
 import {
   Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -32,7 +33,7 @@ const shortDate = (iso: string) =>
  * Chart, table and empty states share one fixed height, so toggling never shifts the layout.
  */
 export function TrendChart({
-  title, data, format = "int", seriesLabel, previousLabel = "Previous period", reverseY = false, toolbar, source,
+  title, data, format = "int", seriesLabel, previousLabel = "Previous period", reverseY = false, toolbar, source, sourceKind,
   variant, color = "var(--series)", compact = false, marker,
 }: {
   title: string;
@@ -43,8 +44,9 @@ export function TrendChart({
   reverseY?: boolean;
   /** extra controls rendered in the header, e.g. a metric switcher */
   toolbar?: React.ReactNode;
-  /** small source badge, e.g. "GA4" */
-  source?: string;
+  /** where the data comes from, e.g. "ga4" (defaults to the page's SourceScope) */
+  source?: SourceProp;
+  sourceKind?: SourceKind;
   /** chart style; defaults to bars for counts and a line for ratios */
   variant?: TrendVariant;
   /** series colour (any CSS colour) */
@@ -67,7 +69,6 @@ export function TrendChart({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <div className="flex min-w-0 items-baseline gap-2">
           <figcaption id={`${id}-t`} className="truncate text-[15px] font-semibold">{title}</figcaption>
-          {source && <span className="shrink-0 rounded-md bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-secondary">{sourceName(source)}</span>}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
           {toolbar}
@@ -184,6 +185,7 @@ export function TrendChart({
           </ResponsiveContainer>
         </div>
       )}
+      <SourceNote src={source} kind={sourceKind} className="mt-2" />
     </figure>
   );
 }

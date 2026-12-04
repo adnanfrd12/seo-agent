@@ -56,14 +56,14 @@ export default async function Ga4HomePage({ searchParams }: { searchParams: Prom
             </Kpis>
             <div className="mt-3"><Kpis>
               {types.map((t) => <Kpi key={t} label={TYPE_PLAIN[t]} value={g.eventsOfType(t).length ? fmt("int", T.types[t] ?? 0) : "000"} cur={T.types[t] ?? 0} prev={Tp.types[t] ?? 0} missing={typeMissing(g, t)} />)}
-              <Kpi label="Visits that became leads" tech="Lead rate" value={fmt("pct", T.lr)} cur={T.lr} prev={Tp.lr} />
-              <Kpi label="Started a form but didn't send it" tech="Form abandonment" value={fs && fl <= fs ? fmt("pct", 1 - fl / fs) : fs ? "n/a" : "000"} cur={fs && fl <= fs ? 1 - fl / fs : null} prev={g.formStarts(true) && g.formLeads(true) <= g.formStarts(true) ? 1 - g.formLeads(true) / g.formStarts(true) : null} invert
+              <Kpi label="Visits that became leads" kind="calc" tech="Lead rate" value={fmt("pct", T.lr)} cur={T.lr} prev={Tp.lr} />
+              <Kpi label="Started a form but didn't send it" kind="calc" tech="Form abandonment" value={fs && fl <= fs ? fmt("pct", 1 - fl / fs) : fs ? "n/a" : "000"} cur={fs && fl <= fs ? 1 - fl / fs : null} prev={g.formStarts(true) && g.formLeads(true) <= g.formStarts(true) ? 1 - g.formLeads(true) / g.formStarts(true) : null} invert
                 missing={!fs ? "000: GA4 has no form_start event in this period, so abandonment can't be worked out. Turn on Enhanced measurement → Form interactions in GA4 (Admin → Data streams)." : fl > fs ? `There are more form submissions (${fl}) than form starts (${fs}): ${g.eventsOfType("Forms").join(" and ")} probably count the same form, so abandonment can't be worked out. Mark one of them as "Not a lead" on Lead setup (see Insights and data quality → Data checks).` : undefined} />
             </Kpis></div>
 
             <Band title="Charts" />
             <Grid>
-              <Card title="What changed recently" tech="Notable changes" info="Generated daily by comparing each slice with its expected value.">
+              <Card title="What changed recently" kind="calc" tech="Notable changes" info="Generated daily by comparing each slice with its expected value.">
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">{insights.map((c) => <Insight key={c.title} {...c} />)}</div>
                 {!insights.length && <p className="text-sm text-muted">Nothing unusual in this period.</p>}
               </Card>
@@ -84,7 +84,7 @@ export default async function Ga4HomePage({ searchParams }: { searchParams: Prom
               <Card title="Where visitors are" tech="Top cities" sub="Sessions and leads." span={4}>
                 <BarList rows={cities.map((r) => ({ label: r.key, value: r.sessions, color: C[1], right: `${fmt("int", r.sessions)} · ${fmt("int", r.leads)} leads` }))} />
               </Card>
-              <Card title="Key rates" info="Engagement rate = engaged sessions ÷ sessions. Leads from service area = leads in your service-area cities ÷ leads. Sessions on mobile = mobile sessions ÷ sessions. New visitors = sessions of new users ÷ sessions. Form completion = form leads ÷ form_start.">
+              <Card title="Key rates" kind="calc" info="Engagement rate = engaged sessions ÷ sessions. Leads from service area = leads in your service-area cities ÷ leads. Sessions on mobile = mobile sessions ÷ sessions. New visitors = sessions of new users ÷ sessions. Form completion = form leads ÷ form_start.">
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
                   <Gauge v={T.er} label="Engagement rate" color={C[2]} />
                   <Gauge v={T.leads ? inArea / T.leads : null} label="Leads from service area" color={C[0]} sub={T.leads ? undefined : "No leads yet"} />

@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { ArrowRight, Grid3x3 } from "lucide-react";
 import { loadScans } from "@/lib/geogrid/run";
 import { MapGrid } from "./map-grid";
+import { SourceNote } from "@/components/dashboard/source";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
@@ -33,6 +34,8 @@ export async function GeoGridSummary({ supabase, clientId }: { supabase: Supabas
           ))}
         </div>
       )}
+      {/* each scan names the provider that ran it: this dashboard's own scans use DataForSEO, the others come from Local Brand Manager */}
+      <SourceNote src={list.length ? [...new Set(list.map((s) => (s.source === "lbm" ? "lbm" : "dfs")))] : false} />
     </section>
   );
 }

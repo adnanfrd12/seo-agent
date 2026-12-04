@@ -18,6 +18,7 @@ import { loadCompetitors } from "@/lib/dataforseo/competitors";
 import { computeGrowth, computeHealth } from "@/lib/overview/score";
 import { loadDataStatus } from "@/lib/overview/status";
 import { loadReportData, type ReportData } from "@/lib/report/data";
+import { SourceScope } from "@/components/dashboard/source";
 
 const PATH = "/overview";
 
@@ -100,8 +101,10 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
     ] : []),
   ];
 
+  // every provider this overview reads, for the source line under each panel
+  const ovSrc = [data.connected.ga4 && "ga4", data.connected.gsc && "gsc", data.connected.gbp && "gbp", data.connected.clarity && "clarity", data.bing?.totals.current?.has_data && "bing", data.research && "dfs"].filter((s): s is string => !!s);
   return (
-    <div className="space-y-6">
+    <SourceScope src={ovSrc}><div className="space-y-6">
       <Hero clientName={client.name} rangeLabel={`${fmtDay(range.start)} – ${fmtDay(range.end)}`} growth={growth} status={status} comp={comp} unseenAlerts={alerts.filter((a) => !a.seen_at).length}
         actions={<ExportMenu fullPdf={pdfHref("full")} execPdf={pdfHref("executive")} fullPrint={reportHref("full", true)} execPrint={reportHref("executive", true)} reportPage={`/overview/report?${onScreen.toString()}`} fileBase={fileBase} />} />
 
@@ -113,14 +116,14 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       )}
       <Onboarding status={status} />
       <KpiBand d={data} />
-      {trend.length > 0 && <MetricTrend title="Traffic and search" source={compare ? "vs previous period" : undefined} options={trend} />}
+      {trend.length > 0 && <MetricTrend title="Traffic and search" source={[data.connected.ga4 && "ga4", data.connected.gsc && "gsc"].filter(Boolean).join("+")} options={trend} />}
       {/* the action list is the taller column: the channel chart under "What changed" grows to its height */}
       <div className="grid gap-6 lg:grid-cols-5">
         <div className="flex min-w-0 flex-col gap-6 lg:col-span-3">
           <ChangesPanel d={data} />
           {data.channels.length > 0 && (
-            <CompareBars fill title="Sessions by channel" sub="Top 4 GA4 channels · vs the previous period" valueLabel="Sessions"
-              rows={data.channels.slice(0, 4).map((c) => ({ label: c.channel, current: Number(c.sessions), previous: c.prevSessions == null ? null : Number(c.prevSessions) }))} />
+            <SourceScope src="ga4"><CompareBars fill title="Sessions by channel" sub="Top 4 GA4 channels · vs the previous period" valueLabel="Sessions"
+              rows={data.channels.slice(0, 4).map((c) => ({ label: c.channel, current: Number(c.sessions), previous: c.prevSessions == null ? null : Number(c.prevSessions) }))} /></SourceScope>
           )}
         </div>
         <div className="lg:col-span-2"><NextActions items={nextActions} /></div>
@@ -128,7 +131,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-6">
           <CompetitorSnapshot comp={comp} />
-          {data.devices.length > 0 && <ShareDonut title="Sessions by device" sub="Google Analytics 4 · this period" centerLabel="sessions" items={data.devices.map((x) => ({ label: x.value, value: Number(x.sessions) }))} />}
+          {data.devices.length > 0 && <SourceScope src="ga4"><ShareDonut title="Sessions by device" sub="Google Analytics 4 · this period" centerLabel="sessions" items={data.devices.map((x) => ({ label: x.value, value: Number(x.sessions) }))} /></SourceScope>}
         </div>
         <HealthPanel checks={health} />
         <div id="alerts" className="scroll-mt-6"><AlertsPanel alerts={alerts} /></div>
@@ -143,6 +146,6 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         </span>
         <ArrowRight className="size-4 shrink-0 text-faint transition-colors group-hover:text-foreground" aria-hidden />
       </Link>
-    </div>
+    </div></SourceScope>
   );
 }

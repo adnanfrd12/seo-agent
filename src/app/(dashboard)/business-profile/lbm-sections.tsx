@@ -1,6 +1,7 @@
 import { GeoCards, type GeoCard } from "./geo-cards";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fmtInt } from "@/lib/analytics/format";
+import { SourceNote } from "@/components/dashboard/source";
 
 type Geogrid = {
   id: string; search_term: string; scanned_at: string | null; state: string | null; agr: number | null; atgr: number | null; solv: number | null;
@@ -107,6 +108,7 @@ export async function LbmSections({ supabase, resourceIds }: {
             </details>
           </>
         )}
+        <SourceNote />
       </section>
 
       {/* Rank-tracking setup, legacy insights, reports (business information is in its own card) */}
@@ -145,6 +147,7 @@ export async function LbmSections({ supabase, resourceIds }: {
                 ))}
               </div>
             )}
+            <SourceNote />
           </section>
         );
       })}

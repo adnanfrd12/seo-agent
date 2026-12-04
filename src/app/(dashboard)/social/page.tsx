@@ -6,6 +6,7 @@ import { MultiLine } from "@/components/charts/ai-charts";
 import { BarList } from "@/components/charts/bar-list";
 import { MetricTrend, type MetricOption } from "@/components/charts/metric-trend";
 import { KpiCard, StatCard } from "@/components/dashboard/kpi-card";
+import { SourceScope } from "@/components/dashboard/source";
 import { TabHeader } from "@/components/dashboard/tab-header";
 import { ResearchTable } from "@/components/research/research-table";
 import { AccountAvatar, ConnectedMark, ConnectOne, DisconnectOne, SocialConnect, SocialRefresh, SocialSettings } from "@/components/research/social-controls";
@@ -35,6 +36,13 @@ const SECTION_ORDER: Platform[] = ["threads", ...PLATFORMS.filter((p) => p !== "
 
 type Sp = { connected?: string; connect_error?: string; range?: string; start?: string; end?: string };
 
+
+/** The API a platform's numbers actually came from ("Facebook Graph API", "Public profile (treg.to)", or the platform's API through Composio). */
+function socialApi(src: string | null | undefined, label: string): string | null {
+  const s = src?.split(";")[0].trim();
+  if (!s) return null;
+  return s.startsWith("Composio") ? `${label} API (via Composio)` : s;
+}
 export default async function SocialPage({ searchParams }: { searchParams: Promise<Sp> }) {
   const sp = await searchParams;
   const page = await researchPage();
@@ -67,6 +75,8 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
   const dailyGains = await loadGrowth(supabase, client.id, growthRange).catch(() => ({}) as Awaited<ReturnType<typeof loadGrowth>>);
   const all = PLATFORMS.filter((p) => rows[p]).map((p) => figures(rows[p]!, active.has(p), cur, prev));
   const withData = all.filter((f) => f.row.status === "ok" || f.row.history.length > 0);
+  // the APIs the numbers actually came from (a platform read publicly or through a fallback says so)
+  const combinedSources = [...new Set(withData.map((f) => socialApi(f.row.source, PLATFORM_INFO[f.row.platform].label)).filter((s): s is string => !!s))];
 
   const connectRows = PLATFORMS.map((p) => {
     const c = conns.find((x) => x.platform === p);
@@ -113,6 +123,7 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
       <div className="mb-6"><SocialConnect canEdit={canEdit} rows={connectRows} /></div>
 
       {/* ---------------------------------------------------------------- combined overview */}
+      <SourceScope src={combinedSources.length ? combinedSources : "composio"}>
       <section aria-labelledby="all-platforms" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
@@ -128,12 +139,12 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
         ) : (
           <>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
-              <KpiCard label="Total followers" source="Platforms" hint={`Followers added up across platforms at the end of the period (a person who follows on two platforms counts twice). ${inc(followers)}`} value={followers.value} previous={followers.previous} format={(v) => nf(v)} />
-              <KpiCard label="Follower growth" source="Platforms" hint={`Net followers gained in the period. ${inc(growth)}`} value={growth.value} previous={growth.previous} format={signed} />
-              <KpiCard label="Views & impressions" source="Platforms" hint={`Each platform's own content-views measure, added up: Facebook and Threads views, LinkedIn and Pinterest impressions, YouTube video views. ${inc(views)}`} value={views.value} previous={views.previous} format={(v) => nf(v)} />
-              <KpiCard label="Engagement" source="Platforms" hint={`Interactions in the period. ${inc(eng)}`} value={eng.value} previous={eng.previous} format={(v) => nf(v)} />
-              <KpiCard label="Posts published" source="Platforms" hint={`Posts, videos and pins published in the period, among those the platforms returned. ${inc(posts)}`} value={posts.value} previous={posts.previous} format={(v) => nf(v)} />
-              <KpiCard label="Engagement per post" source="Platforms" hint="Engagement divided by posts published in the period." value={perPost} format={(v) => (v == null ? "—" : v.toFixed(1))} />
+              <KpiCard label="Total followers" hint={`Followers added up across platforms at the end of the period (a person who follows on two platforms counts twice). ${inc(followers)}`} value={followers.value} previous={followers.previous} format={(v) => nf(v)} />
+              <KpiCard label="Follower growth" hint={`Net followers gained in the period. ${inc(growth)}`} value={growth.value} previous={growth.previous} format={signed} />
+              <KpiCard label="Views & impressions" hint={`Each platform's own content-views measure, added up: Facebook and Threads views, LinkedIn and Pinterest impressions, YouTube video views. ${inc(views)}`} value={views.value} previous={views.previous} format={(v) => nf(v)} />
+              <KpiCard label="Engagement" hint={`Interactions in the period. ${inc(eng)}`} value={eng.value} previous={eng.previous} format={(v) => nf(v)} />
+              <KpiCard label="Posts published" hint={`Posts, videos and pins published in the period, among those the platforms returned. ${inc(posts)}`} value={posts.value} previous={posts.previous} format={(v) => nf(v)} />
+              <KpiCard label="Engagement per post" hint="Engagement divided by posts published in the period." value={perPost} format={(v) => (v == null ? "—" : v.toFixed(1))} />
             </div>
 
             <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -157,6 +168,7 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
           </>
         )}
       </section>
+      </SourceScope>
 
       {/* ---------------------------------------------------------------- per platform */}
       <section aria-labelledby="by-platform" className="mt-8">
@@ -230,6 +242,7 @@ function PlatformSection({ p, f, row, url, connected, ready, canEdit, token, cur
   const savedDiffers = connected && url && (!own || norm(url) !== norm(own)) ? url : null;
 
   return (
+    <SourceScope src={socialApi(row?.source, info.label)}>
     <section id={`social-${p}`} aria-label={info.label} className="scroll-mt-16 rounded-[12px] border border-border bg-surface">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline px-4 py-3 sm:px-5">
         <div className="flex min-w-0 items-start gap-3">
@@ -274,7 +287,7 @@ function PlatformSection({ p, f, row, url, connected, ready, canEdit, token, cur
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
               {tiles.slice(0, 12).map((t) => <StatCard key={t.label} label={t.label} value={t.value} sub={t.sub} tone={t.tone} />)}
             </div>
-            {trendOptions.length > 0 ? <MetricTrend title={`${info.label} over time`} source={connected ? "Composio" : undefined} options={trendOptions} />
+            {trendOptions.length > 0 ? <MetricTrend title={`${info.label} over time`} options={trendOptions} />
               : <Notice icon={<Info className="size-3.5" />} tone="muted">{connected ? `${info.label}'s API has no daily breakdown; the trend builds from daily snapshots.` : "The trend appears after the second snapshot."}</Notice>}
             <SocialGrowth platform={p} label={info.label} color={platformColor(p)} since={since} firstDay={growth?.firstDay ?? null}
               videoNoun={p === "youtube" || p === "tiktok" ? "video" : p === "pinterest" ? "pin" : "post"}
@@ -310,6 +323,7 @@ function PlatformSection({ p, f, row, url, connected, ready, canEdit, token, cur
         )}
       </div>
     </section>
+    </SourceScope>
   );
 }
 

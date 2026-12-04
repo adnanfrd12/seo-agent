@@ -10,6 +10,7 @@ import { fmtDecimal, fmtInt, fmtPercent, toNum } from "@/lib/analytics/format";
 import { monthLabel, monthRange, previousMonth, todayIn } from "@/lib/analytics/range";
 import { resourceScope } from "@/lib/analytics/resource-scope";
 import type { SearchParams } from "@/lib/analytics/url";
+import { SourceScope } from "@/components/dashboard/source";
 
 type Row = { date: string } & Record<string, unknown>;
 
@@ -47,7 +48,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
   ]) : [];
 
   return (
-    <div className="space-y-6">
+    <SourceScope src="ga4+gsc"><div className="space-y-6">
       <TabHeader source={null} eyebrow="Reporting" title="Historical Reports" description={`Complete months from ${monthLabel(firstM)} to ${monthLabel(last)}.`} guide={[
   { term: "Complete months", text: "Only full calendar months are shown, so months are comparable." },
   { term: "History starts at connection", text: "Each source's history begins when it was connected (GA4 and Search Console import 90 days back), so the earliest month can be partial." },
@@ -89,6 +90,6 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
           ]} />
         </>
       )}
-    </div>
+    </div></SourceScope>
   );
 }

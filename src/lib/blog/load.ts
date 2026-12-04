@@ -140,6 +140,8 @@ export interface BlogReport {
   total: number; inRange: number; previous: number; avgWords: number | null;
   withMap: number; mapToProfile: number; withService: number;
   posts: { title: string; url: string; date: string | null; words: number; area: string | null; service: string | null; clicks: number; impressions: number }[];
+  /** where the posts were read from: "wordpress", "sitemap" or "crawler" */
+  source?: string | null;
 }
 
 export function blogReport(posts: BlogPost[], perf: Map<string, BlogPerf>, range: { start: string; end: string }): BlogReport | null {
@@ -150,6 +152,7 @@ export function blogReport(posts: BlogPost[], perf: Map<string, BlogPerf>, range
   const inRange = posts.filter((p) => p.published_date && p.published_date >= range.start && p.published_date <= range.end);
   const pct = (n: number) => Math.round((n / posts.length) * 100);
   return {
+    source: posts[0]?.source ?? null,
     total: posts.length, inRange: inRange.length,
     previous: posts.filter((p) => p.published_date && p.published_date >= prevStart && p.published_date <= prevEnd).length,
     avgWords: Math.round(posts.reduce((a, p) => a + p.word_count, 0) / posts.length),

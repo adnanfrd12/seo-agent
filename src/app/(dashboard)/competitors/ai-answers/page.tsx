@@ -26,7 +26,7 @@ export default function AiAnswersPage() {
               <Card title="Cited in Google AI Overviews" tech="SERP API · ai_overview references" sub="Tracked keywords where Google's AI Overview links to each site" span={6}>
                 <ColChart id="cm-aio" labels={S.map((s) => s.short)} f="int" series={[{ name: "Keywords cited", values: S.map((s) => s.aiCite), color: C[3] }]} />
               </Card>
-              <Card title="Mentions in AI assistants" tech="AI Visibility prompts (ChatGPT, Perplexity, Gemini, AI Mode, Claude)" sub="Times each business is named in the latest answers to your AI Visibility prompts" span={6}>
+              <Card title="Mentions in AI assistants" source="dfs+claude" kind="calc" tech="AI Visibility prompts (ChatGPT, Perplexity, Gemini, AI Mode, Claude)" sub="Times each business is named in the latest answers to your AI Visibility prompts" span={6}>
                 {m.ai.engines.length ? <ColChart id="cm-llm" labels={S.map((s) => s.short)} f="int" stacked series={m.ai.engines.map((e, ri) => ({ name: ENGINES[e].label, values: m.ai.mentions[ri], color: C[ri % C.length] }))} />
                   : <NotYet what="No AI assistant checks yet" why="Add prompts on the AI Visibility screen; the latest answers are counted here." />}
               </Card>

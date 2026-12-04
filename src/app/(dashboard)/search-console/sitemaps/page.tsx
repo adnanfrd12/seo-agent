@@ -42,7 +42,7 @@ export default async function SitemapsPage({ searchParams }: { searchParams: Pro
           <>
             <Band title="Charts" />
             <Grid>
-              <Card title="How much of each sitemap is on Google" tech="Indexed share per sitemap" info="Indexed = URLs whose latest inspection is PASS." span={6}>
+              <Card title="How much of each sitemap is on Google" kind="calc" tech="Indexed share per sitemap" info="Indexed = URLs whose latest inspection is PASS." span={6}>
                 {sms.length ? <Stack100 rows={sms.map((s) => ({ label: pathOf(s.path), parts: [s.idx, Math.max(0, s.urls.length - s.idx)] }))} names={["Indexed", "Not indexed or not inspected yet"]} colors={[C[2], "var(--cat-other)"]} />
                   : <Missing why="No sitemap is submitted in Search Console for this site." fix="Submit the sitemap (e.g. /sitemap.xml or /sitemap_index.xml) in Search Console → Sitemaps." />}
               </Card>
@@ -59,7 +59,7 @@ export default async function SitemapsPage({ searchParams }: { searchParams: Pro
                 <Table rows={sms.map((s) => ({ path: pathOf(s.path), type: s.isIndex ? "Index" : s.type, status: s.status, statusTone: s.statusTone, read: s.lastDownloaded ? sd(s.lastDownloaded.slice(0, 10)) : "never", sub: s.submitted || s.urls.length, idx: s.idx, pct: s.urls.length ? s.idx / s.urls.length : 0, err: s.errors, warn: s.warnings }))}
                   cols={[{ k: "path", label: "Sitemap", kind: "mono" }, { k: "type", label: "Type" }, { k: "status", label: "Status", kind: "tag" }, { k: "read", label: "Last read" }, { k: "sub", label: "Submitted", num: true }, { k: "idx", label: "Indexed", num: true }, { k: "pct", label: "Indexed %", num: true, f: "pct" }, { k: "err", label: "Errors", num: true }, { k: "warn", label: "Warnings", num: true }]} empty="0: no sitemaps submitted." />
               </Card>
-              <Card title="Problems in your sitemaps" tech="Sitemap health" info="URLs in sitemaps that shouldn't be there (from our crawl and the inspections)." span={6}>
+              <Card title="Problems in your sitemaps" source="gsc+crawl" kind="calc" tech="Sitemap health" info="URLs in sitemaps that shouldn't be there (from our crawl and the inspections)." span={6}>
                 <Table rows={health} cols={[{ k: "issue", label: "Issue" }, { k: "example", label: "Example", kind: "mono" }, { k: "urls", label: "URLs", num: true }]} empty="Every sitemap URL loads, is indexable and is its own canonical." />
               </Card>
               <Card title="Extra result features (FAQs, breadcrumbs, reviews)" tech="Rich results detected" span={6}>

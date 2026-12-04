@@ -70,7 +70,7 @@ export default async function QuestionsAiPage({ searchParams }: { searchParams: 
                 <LineChart id="gsc-ai-month" noToggle f="dec2" labels={months.map((x) => new Date(`${x}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "2-digit", timeZone: "UTC" }))} series={[{ name: "Words per query", values: monthLen, color: C[6], area: true }]} />
                 {months.length < 16 && <Note>{months.length} months shown: Search Console has data for this site from {sd(g.meta.start)}.</Note>}
               </Card>
-              <Card title="Question and AI-search shares" info="Impressions from questions = question query impressions ÷ query impressions. From prompt-like queries = 8+ word query impressions ÷ query impressions. Impressions with no click = impressions of queries with 100+ impressions and at most 1 click ÷ query impressions. First-person phrasing = queries with I / my / we ÷ query impressions.">
+              <Card title="Question and AI-search shares" kind="calc" info="Impressions from questions = question query impressions ÷ query impressions. From prompt-like queries = 8+ word query impressions ÷ query impressions. Impressions with no click = impressions of queries with 100+ impressions and at most 1 click ÷ query impressions. First-person phrasing = queries with I / my / we ÷ query impressions.">
                 <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                   <Gauge v={allImp ? sumI(qs) / allImp : null} label="Impressions from questions" color={C[2]} />
                   <Gauge v={allImp ? sumI(prompt) / allImp : null} label="From prompt-like queries" color={C[6]} />
@@ -81,7 +81,7 @@ export default async function QuestionsAiPage({ searchParams }: { searchParams: 
               <Card title="Share of questions and AI-style searches" tech="Share of impressions, weekly" info="Question queries and prompt-like (8+ word) queries as a share of all impressions." span={6}>
                 <LineChart id="gsc-ai-share" f="pct" labels={weeks.map(sd)} series={[{ name: "Questions", values: share(isQuestion), color: C[2] }, { name: "Prompt-like (8+ words)", values: share((q) => words(q) >= 8), color: C[6] }]} />
               </Card>
-              <Card title="Topics people ask about" tech="What people ask about" info="Question and prompt-like impressions grouped by topic (AI labels)." span={6}>
+              <Card title="Topics people ask about" source="gsc+claude" kind="ai" tech="What people ask about" info="Question and prompt-like impressions grouped by topic (AI labels)." span={6}>
                 <Treemap items={topics.slice(0, 14).map(([t, v], i) => ({ label: t, value: v.impressions, color: C[i % C.length] }))} />
                 {missing.length > 0 && <Note>{missing.length} queries are being labelled by the AI now; reload in a minute for the full topic map.</Note>}
               </Card>

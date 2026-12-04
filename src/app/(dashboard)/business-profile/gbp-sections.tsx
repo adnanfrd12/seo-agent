@@ -14,6 +14,7 @@ import { shiftDays } from "@/lib/analytics/range";
 import { dfsConfigured } from "@/lib/dataforseo/client";
 import { allRows, bizInfo, derived, keywordTrends, loadDaily, type DailyCol, type DayTotals, type GbpResource } from "@/lib/google/gbp-view";
 import { estimateCost, loadVolumes, normKw, staleKeywords } from "@/lib/google/keyword-volume";
+import { SourceNote } from "@/components/dashboard/source";
 
 const card = "rounded-[10px] border border-border bg-surface p-4";
 const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000) + 1;
@@ -110,14 +111,14 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
       {daily.size > 0 && (
         <>
           <section aria-label="Metrics over time" className="grid gap-4 lg:grid-cols-2">
-            <MetricTrend title="Profile views" source="GBP" options={[
+            <MetricTrend title="Profile views" options={[
               { key: "impressions", label: "All", data: series("impressions") },
               { key: "impressions_search", label: "Search", data: series("impressions_search") },
               { key: "impressions_maps", label: "Maps", data: series("impressions_maps") },
               { key: "impressions_mobile", label: "Mobile", data: series("impressions_mobile") },
               { key: "impressions_desktop", label: "Desktop", data: series("impressions_desktop") },
             ]} />
-            {charts.map(([k, label]) => <TrendChart key={k} title={label} source="GBP" seriesLabel={label} data={series(k)} />)}
+            {charts.map(([k, label]) => <TrendChart key={k} title={label} seriesLabel={label} data={series(k)} />)}
           </section>
           <section className="grid gap-4 lg:grid-cols-2" aria-label="How customers find you">
             <ShareDonut title="How customers find you" sub="Profile views by surface" centerLabel="views" keepOrder
@@ -137,6 +138,7 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
         <section className={card} aria-labelledby="posts-h">
           <h2 id="posts-h" className="mb-2 text-base font-semibold">Posts</h2>
           <p className="text-sm text-muted">No posts stored yet. They are imported with the direct Google connection.</p>
+          <SourceNote />
         </section>
       )}
 
@@ -167,6 +169,7 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
             <ReviewsPanel reviews={items} canEdit={canEdit} replyBlocked={replyBlocked} />
           </>
         )}
+        <SourceNote />
       </section>
 
       {kt.list.length > 0 && (
@@ -174,6 +177,7 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
           <h2 id="kw-trend-h" className="mb-1 text-base font-semibold">Search keywords: monthly trend and search volume</h2>
           <p className="mb-3 text-xs text-muted">{fmtInt(kt.list.length)} keywords over {kt.months.length} stored month{kt.months.length === 1 ? "" : "s"} · every month Google reported is kept</p>
           <KeywordTrends months={kt.months} rows={kwRowsOut} canEdit={canEdit} missing={missing} estimate={estimateCost(missing.length)} volumeAvailable={await dfsConfigured(clientId)} />
+          <SourceNote src={[...new Set(resources.map((r) => (r.source === "lbm" ? "lbm" : "gbp"))), "dfs"]} />
         </section>
       )}
     </div>

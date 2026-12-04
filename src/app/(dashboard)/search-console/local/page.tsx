@@ -27,7 +27,7 @@ export default async function LocalPage({ searchParams }: { searchParams: Promis
   return (
     <GscScreen sp={sp} path={PATH} title="Local demand" description="Services searched by town, 'near me' searches and missing town pages.">
       {async ({ g, wins, clientId, settingsSource }) => {
-        const form = <Card title="Cities and services" sub="Local demand depends on these lists." info="Local demand is read from the words in each query (Search Console has no city dimension), so it depends on these lists."><GscSettingsForm initial={g.settings} sources={settingsSource} action={saveGscSettings} disabled={!canEdit} /></Card>;
+        const form = <Card title="Cities and services" source={false} sub="Local demand depends on these lists." info="Local demand is read from the words in each query (Search Console has no city dimension), so it depends on these lists."><GscSettingsForm initial={g.settings} sources={settingsSource} action={saveGscSettings} disabled={!canEdit} /></Card>;
         const cities = g.settings.cities, services = g.settings.services;
         if (!cities.length) return <><Missing title="No cities set" why="Local demand counts searches that name a town you serve, and no towns are known for this business." fix="Add the towns you serve below (or on GA4 Lead setup → service area)." /><div className="mt-4"><Grid>{form}</Grid></div></>;
         const cur = [...g.queries()], prev = [...g.queries(true)];
@@ -81,7 +81,7 @@ export default async function LocalPage({ searchParams }: { searchParams: Promis
             </Grid>
             <Band title="Tables and lists" />
             <Grid>
-              <Card title="Towns people search that have no page on your site" tech="Cities searched with no page" span={5}>
+              <Card title="Towns people search that have no page on your site" source="gsc+crawl" kind="calc" tech="Cities searched with no page" span={5}>
                 <Table rows={noPage.map((x) => ({ c: titleCase(x.c), v: x.v }))} cols={[{ k: "c", label: "City" }, { k: "v", label: "Impressions", num: true, bar: C[0] }]} empty="Every town people search has its own page." />
                 {localOnHome > 0 && <Note>{localOnHome} impressions from near-me and city searches land on the home page.</Note>}
               </Card>
