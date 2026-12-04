@@ -347,15 +347,15 @@ export function BubbleMap({ pts, color = C[0], label = "value", h = 320, f = "in
   );
 }
 
-export function Scatter({ points, xLabel, yLabel, xf = "k", yf = "pct", logX, xRef, yRef, h = 300, quad, diag }: {
-  points: { x: number; y: number; s?: number; label: string; show?: boolean; c?: string }[]; xLabel: string; yLabel: string; xf?: Fmt; yf?: Fmt; logX?: boolean; xRef?: number; yRef?: number | null; h?: number; quad?: [string, number, number][]; diag?: boolean;
+export function Scatter({ points, xLabel, yLabel, xf = "k", yf = "pct", logX, xRef, yRef, h = 300, quad, diag, xDomain }: {
+  points: { x: number; y: number; s?: number; label: string; show?: boolean; c?: string }[]; xLabel: string; yLabel: string; xf?: Fmt; yf?: Fmt; logX?: boolean; xRef?: number; yRef?: number | null; h?: number; quad?: [string, number, number][]; diag?: boolean; xDomain?: [number, number];
 }) {
   if (!points.length) return <p className="py-6 text-center text-sm text-muted">Not enough data in this period.</p>;
   const W = 680, H = h, l = 56, r = 18, t = 14, b = 44, iw = W - l - r, ih = H - t - b;
   const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
   let x0 = Math.min(...xs); const x1 = Math.max(...xs); if (logX) x0 = Math.max(1, x0);
   const tx = (v: number) => (logX ? Math.log10(Math.max(1, v)) : v);
-  const X0 = tx(x0) - (logX ? 0.1 : (x1 - x0) * 0.05 || 1), X1 = tx(x1) + (logX ? 0.1 : (x1 - x0) * 0.05 || 1);
+  const X0 = xDomain && !logX ? xDomain[0] : tx(x0) - (logX ? 0.1 : (x1 - x0) * 0.05 || 1), X1 = xDomain && !logX ? xDomain[1] : tx(x1) + (logX ? 0.1 : (x1 - x0) * 0.05 || 1);
   const y1 = niceMax(Math.max(...ys, 1e-9) * 1.08);
   const sx = (v: number) => r2(l + ((tx(v) - X0) / (X1 - X0)) * iw), sy = (v: number) => r2(t + ih - (v / y1) * ih);
   const smax = Math.max(...points.map((p) => p.s ?? 1), 1);

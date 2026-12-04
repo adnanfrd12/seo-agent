@@ -32,8 +32,9 @@ export const COMP_SPECS = {
     key: "domain_overview", tier: 1, ttlDays: 0.9, est: 0.02, path: "/dataforseo_labs/google/domain_rank_overview/live",
     body: (t, domain) => ({ target: domain ?? t.domain, location_code: t.location_code, language_code: t.language_code }),
     shape: (r) => {
-      const o = obj(obj(obj(arr(r?.items)[0]).metrics).organic);
+      const m = obj(obj(arr(r?.items)[0]).metrics), o = obj(m.organic), pd = obj(m.paid);
       return {
+        paid: { keywords: num(pd.count), traffic: num(pd.etv), cost: num(pd.estimated_paid_traffic_cost) },
         keywords: num(o.count) ?? 0, traffic: num(o.etv) ?? 0, traffic_value: num(o.estimated_paid_traffic_cost) ?? 0,
         new: num(o.is_new) ?? 0, up: num(o.is_up) ?? 0, down: num(o.is_down) ?? 0, lost: num(o.is_lost) ?? 0,
         top3: (num(o.pos_1) ?? 0) + (num(o.pos_2_3) ?? 0), top10: (num(o.pos_1) ?? 0) + (num(o.pos_2_3) ?? 0) + (num(o.pos_4_10) ?? 0),
@@ -96,6 +97,8 @@ export const COMP_SPECS = {
     shape: (r) => r && {
       rank: num(r.rank), backlinks: num(r.backlinks), referring_domains: num(r.referring_domains), spam_score: num(r.backlinks_spam_score),
       broken_backlinks: num(r.broken_backlinks), referring_ips: num(r.referring_ips),
+      nofollow: num(obj(r.referring_links_attributes).nofollow), tld: obj(r.referring_links_tld), types: obj(r.referring_links_types),
+      referring_main_domains: num(r.referring_main_domains),
     },
   },
   // each competitor's monthly backlink history (referring domains, new and lost links), 13 months, weekly

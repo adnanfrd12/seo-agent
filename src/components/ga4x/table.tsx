@@ -9,7 +9,7 @@ export type V = string | number | null;
 export interface Col {
   k: string; label: string; num?: boolean; f?: Fmt; bar?: string; wrap?: boolean;
   /** page: a site path linking to the live page · event: GA4 event name · tag: a coloured tag (row[`${k}Tone`] = good|bad|warn|acc|mute) · delta: change vs row[prevKey] */
-  kind?: "page" | "event" | "tag" | "delta" | "mono" | "status";
+  kind?: "page" | "event" | "tag" | "delta" | "mono" | "status" | "rank" | "yn" | "ai" | "url" | "site";
   prevKey?: string;
 }
 export interface Facet { k: string; label: string }
@@ -42,6 +42,12 @@ export function Table({ cols, rows, limit = 25, foot, facets = [], site, empty =
     if (c.kind === "mono") return <span className="font-mono text-xs">{v}</span>;
     if (c.kind === "tag") return v == null || v === "" || v === "–" ? <span className="text-faint">–</span> : <Tag tone={String(r[`${c.k}Tone`] ?? "acc")}>{v}</Tag>;
     if (c.kind === "status") return <span className={cn(r[`${c.k}Tone`] === "good" ? "text-positive" : r[`${c.k}Tone`] === "bad" ? "text-negative" : r[`${c.k}Tone`] === "warn" ? "text-warn" : "text-muted")}>{v}</span>;
+    // rank: a Google position (green top 3, blue 4-10, amber 11-20, grey beyond; 999 or null = not ranking)
+    if (c.kind === "rank") { const p = typeof v === "number" && v < 999 ? v : null; return p == null ? <span className="text-faint">–</span> : <span className={cn("inline-block min-w-[2.3em] rounded px-1 text-center font-semibold tabular-nums", p <= 3 ? "bg-positive-soft text-positive" : p <= 10 ? "bg-series-soft text-series" : p <= 20 ? "bg-warn-soft text-warn" : "bg-surface-muted text-muted")}>{p}</span>; }
+    if (c.kind === "yn") return v === 1 || v === "Yes" || v === "Listed" ? <span className="font-bold text-positive" aria-label="yes">✓</span> : <span className="font-bold text-negative" aria-label="no">✗</span>;
+    if (c.kind === "ai") return v == null || v === "" ? <span className="text-faint">–</span> : <span><span className="mr-1 inline-block rounded bg-[color-mix(in_srgb,var(--cat-4)_18%,transparent)] px-1 text-[10px] font-semibold uppercase tracking-wide" title={String(r[`${c.k}Badge`] ?? "Suggested automatically from the data")}>{String(r[`${c.k}Badge`] ?? "Auto").slice(0, 4)}</span>{v}</span>;
+    if (c.kind === "url") { const href = String(r[`${c.k}Href`] ?? v ?? ""); return v == null ? "" : /^https?:/.test(href) ? <a href={href} target="_blank" rel="noreferrer" className="break-all font-mono text-xs hover:underline">{v}</a> : <span className="break-all font-mono text-xs">{v}</span>; }
+    if (c.kind === "site") return <span className="inline-flex items-center gap-1.5"><b className="size-2.5 shrink-0 rounded-full" style={{ background: String(r[`${c.k}Color`] ?? "var(--muted)") }} />{v}</span>;
     if (c.kind === "delta") return <Delta cur={Number(v)} prev={r[c.prevKey ?? ""] == null ? null : Number(r[c.prevKey ?? ""])} />;
     if (typeof v === "number") return fmt(c.f, v);
     return v ?? "";

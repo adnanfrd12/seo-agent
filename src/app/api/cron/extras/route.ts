@@ -11,6 +11,7 @@ import { runLighthouse, LH_EST } from "@/lib/dataforseo/lighthouse";
 import { fetchProfile, GRID_POINT_EST, gridRivals, localIdentity, PROFILE_EST, REVIEWS_EST, runGrid, startReviews, type Grid, type Profile } from "@/lib/dataforseo/local";
 import { pollPosts, POSTS_ENDPOINT, POSTS_EST, postTargets, startPosts } from "@/lib/dataforseo/gbp-posts";
 import { EXTRAS_MAX, extrasEstimate, loadCompetitors, refreshCompetitorExtras } from "@/lib/dataforseo/competitors";
+import { refreshModule } from "@/lib/competitors/fetch";
 import { ensure, refreshDeep, resolveTarget, SPECS, type Row } from "@/lib/dataforseo/research";
 import { serverEnv } from "@/lib/env";
 import { ConfigError } from "@/lib/org/config";
@@ -316,7 +317,7 @@ async function handle(request: NextRequest) {
 
       // 7. AI brand lookup (LLM Mentions for the brand and up to 3 competitor brands) and the competitor extras
       //    (monthly link history and top pages per tracked competitor), weekly; ensure() skips what is fresh
-      let brandLookups = 0, compExtras = 0;
+      let brandLookups = 0, compExtras = 0, moduleFetched = 0;
       for (const id of active) {
         if (Date.now() > deadline - 10_000) break;
         if (!(await paid(id))) continue;
@@ -335,8 +336,14 @@ async function handle(request: NextRequest) {
           const r = await refreshCompetitorExtras(ctx, target, tracked);
           compExtras += r.fetched;
         }
+        // Competitors module screens: weekly links / link gap, monthly history, listings, YouTube, pages and speed.
+        // Fresh data is skipped for free; whatever doesn't fit today's budget or time is fetched on a later run.
+        if (comp.tracked.length && Date.now() < deadline - 60_000 && (await room(id, 0.3))) {
+          const r = await refreshModule(ctx, target, comp.tracked, { deadline: deadline - 45_000, speed: Date.now() < deadline - 150_000 });
+          moduleFetched += r.fetched;
+        }
       }
-      out.market = { brandLookups, competitorExtras: compExtras };
+      out.market = { brandLookups, competitorExtras: compExtras, competitorModule: moduleFetched };
 
       // 9. Google Business Profile posts of the client and up to 3 compared competitors, weekly: collects
       //    finished tasks first (free), then starts a new collection for businesses older than a week
