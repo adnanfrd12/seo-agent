@@ -4,6 +4,7 @@ import { assertBudget, BudgetError, recordSpend } from "@/lib/dataforseo/budget"
 import { dfsPost, DfsError } from "@/lib/dataforseo/client";
 import { COMP_SPECS } from "@/lib/dataforseo/competitors";
 import { fetchProfile, localIdentity, type Profile } from "@/lib/dataforseo/local";
+import { realSite } from "@/lib/dataforseo/rank";
 import { arr, ensure, num, obj, str, type Ctx, type Json, type Spec, type Target } from "@/lib/dataforseo/research";
 
 /**
@@ -71,15 +72,16 @@ export const CM_SPECS = {
   // Google results for the business name with its phone / with its city: listings, review-site ratings, social profiles
   cm_name: {
     key: "cm_name", tier: 2, ttlDays: 30, est: 0.02, path: "/serp/google/organic/live/advanced",
-    body: (t, q) => ({ keyword: q, location_code: t.location_code, language_code: t.language_code, depth: 100 }),
+    body: (t, q) => ({ keyword: q, location_code: t.location_code, language_code: t.language_code, depth: 30 }),
     shape: (r) => arr(r?.items).filter((i) => i.type === "organic").map((i) => {
       const rt = obj(i.rating);
-      return { domain: bare(str(i.domain)), url: str(i.url), title: str(i.title)?.slice(0, 140) ?? null, snippet: str(i.description)?.slice(0, 220) ?? null, rating: num(rt.rating_value) ?? num(rt.value), votes: num(rt.votes_count) };
+      const real = realSite(i); // Google links results through google.com/goto: the breadcrumb names the real site
+      return { domain: real.domain ? bare(real.domain) : null, url: real.url, title: str(i.title)?.slice(0, 140) ?? null, snippet: str(i.description)?.slice(0, 220) ?? null, rating: num(rt.rating_value) ?? num(rt.value), votes: num(rt.votes_count) };
     }),
   },
   cm_youtube: {
     key: "cm_youtube", tier: 2, ttlDays: 30, est: 0.01, path: "/serp/youtube/organic/live/advanced",
-    body: (t, q) => ({ keyword: q, location_code: t.location_code, language_code: t.language_code, depth: 40 }),
+    body: (t, q) => ({ keyword: q, location_code: t.location_code, language_code: t.language_code }),
     shape: (r) => arr(r?.items).filter((i) => i.type === "youtube_video").map((i) => ({
       title: str(i.title), url: str(i.url), channel: str(i.channel_name), channelUrl: str(i.channel_url), views: num(i.views_count), date: day(i.timestamp),
     })),
@@ -174,22 +176,24 @@ export async function refreshModule(ctx: Ctx, target: Target, tracked: string[],
     } catch (e) { if (e instanceof BudgetError) { rep.stoppedByBudget = true; break; } rep.errors.push(`profile ${s.domain}: ${e instanceof Error ? e.message : "failed"}`); }
   }
   sites = await moduleSites(ctx.admin, ctx.clientId, target, comps);
-  for (const s of sites) {
+  await Promise.all(sites.map(async (s) => {
     const q = s.phone ? `"${s.name}" "${s.phone}"` : `"${s.name}"`;
-    await run(`listings ${s.domain}`, CM_SPECS.cm_name, q);
-    if (s.city) await run(`listings ${s.domain}`, CM_SPECS.cm_name, `"${s.name}" ${s.city}`);
-    await run(`youtube ${s.domain}`, CM_SPECS.cm_youtube, s.name);
-    await run(`home page ${s.domain}`, CM_SPECS.cm_content, `https://${s.domain}/`);
-  }
+    await Promise.all([
+      run(`listings ${s.domain}`, CM_SPECS.cm_name, q),
+      s.city ? run(`listings ${s.domain}`, CM_SPECS.cm_name, `"${s.name}" ${s.city}`) : null,
+      run(`youtube ${s.domain}`, CM_SPECS.cm_youtube, s.name),
+      run(`home page ${s.domain}`, CM_SPECS.cm_content, `https://${s.domain}/`),
+    ]);
+  }));
   // money pages: the top service page and the About page found in each site's stored top pages
   const { data: pg } = await ctx.admin.from("dfs_cache").select("endpoint, params, data").eq("client_id", ctx.clientId).in("endpoint", ["comp_pages", "relevant_pages"]).order("fetched_at", { ascending: false }).limit(40);
-  for (const d of domains) {
+  await Promise.all(domains.map(async (d) => {
     const row = (pg ?? []).find((r) => (r.endpoint === "relevant_pages" ? d === domains[0] : bare(String((r.params as Json).competitor ?? "")) === d));
     const urls = (Array.isArray(row?.data) ? (row!.data as { page: string | null }[]) : []).map((p) => p.page).filter((u): u is string => !!u);
     const svc = urls.find((u) => /servic|install|repair|replace|product|sign|roof/i.test(u) && !/blog|about|contact/i.test(u));
     const about = urls.find((u) => /about/i.test(u));
-    for (const u of [svc, about].filter((x): x is string => !!x)) await run(`page ${u}`, CM_SPECS.cm_content, /^https?:/.test(u) ? u : `https://${u}`);
-  }
+    await Promise.all([svc, about].filter((x): x is string => !!x).map((u) => run(`page ${u}`, CM_SPECS.cm_content, /^https?:/.test(u) ? u : `https://${u}`)));
+  }));
   if (opts.speed !== false) await lighthouse(ctx, domains, rep, opts.force, late);
   return rep;
 }
@@ -197,15 +201,20 @@ export async function refreshModule(ctx: Ctx, target: Target, tracked: string[],
 const LH_EST = 0.005;
 /** Lighthouse (mobile + desktop) for each site's home page, monthly, stored per site under cm_lighthouse. */
 async function lighthouse(ctx: Ctx, domains: string[], rep: ModuleRun, force: boolean | undefined, late: () => boolean) {
-  const { data } = await ctx.admin.from("dfs_cache").select("params_hash, fetched_at").eq("client_id", ctx.clientId).eq("endpoint", "cm_lighthouse");
-  const fresh = new Set((data ?? []).filter((r) => Date.now() - Date.parse(r.fetched_at as string) < 30 * 86_400_000).map((r) => r.params_hash as string));
+  const { data } = await ctx.admin.from("dfs_cache").select("params_hash, fetched_at, data").eq("client_id", ctx.clientId).eq("endpoint", "cm_lighthouse");
+  // a site counts as fresh only when both devices returned a score: a failed test is retried on the next run
+  const scored = (v: unknown) => ["mobile", "desktop"].every((k) => num(obj(obj(v)[k]).performance) != null);
+  const fresh = new Set((data ?? []).filter((r) => Date.now() - Date.parse(r.fetched_at as string) < 30 * 86_400_000 && scored(r.data)).map((r) => r.params_hash as string));
   const todo = domains.filter((d) => force || !fresh.has(d));
   if (!todo.length || rep.stoppedByBudget || late()) return;
   try { await assertBudget(ctx.admin, ctx.clientId, todo.length * 2 * LH_EST, ctx.source); } catch (e) { if (e instanceof BudgetError) { rep.stoppedByBudget = true; return; } throw e; }
   await Promise.all(todo.map(async (d) => {
-    const res: Json = {};
+    // keep a device's score from the last month and test only the devices that have none (or everything when forced)
+    const prev = (data ?? []).find((r) => r.params_hash === d && Date.now() - Date.parse(r.fetched_at as string) < 30 * 86_400_000);
+    const res: Json = force ? {} : { ...obj(prev?.data) };
     let cost = 0;
     for (const device of ["mobile", "desktop"] as const) {
+      if (num(obj(res[device]).performance) != null) continue;
       try {
         const r = await dfsPost(ctx.clientId, "/on_page/lighthouse/live/json", { url: `https://${d}/`, for_mobile: device === "mobile" }, { timeoutMs: 125_000, attempts: 1 });
         cost += r.cost;

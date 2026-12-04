@@ -17,8 +17,8 @@ export default function LinkGapPage() {
         const types = new Map<string, number>(); for (const l of ok) types.set(l.type, (types.get(l.type) ?? 0) + 1);
         const cols: Col[] = [{ k: "dom", label: "Website", kind: "mono" }, { k: "dr", label: "Domain Rank", num: true, bar: C[5] }, { k: "spam", label: "Spam", num: true }, { k: "type", label: "Type" },
           ...S.slice(1).map((s, i) => ({ k: `b${i}`, label: s.short, kind: "yn" as const })), { k: "first", label: "First seen" }, { k: "how", label: "How to get it", kind: "ai", wrap: true }];
-        const panel = (n: string) => <Table cols={cols} facets={[{ k: "type", label: "Type" }]} rows={LG.filter((l) => n === "all" || l.n === Number(n)).map((l) => ({ dom: l.dom, dr: l.dr, spam: l.spam, type: l.type, first: l.first, how: l.how, ...Object.fromEntries(l.links.map((v, i) => [`b${i}`, v ? 1 : 0])) }))} />;
-        const tabs = [...Array.from({ length: nComp }, (_, k) => nComp - k).map((n) => ({ key: String(n), label: n === nComp ? `Link to all ${n}` : `Link to ${n}`, count: LG.filter((l) => l.n === n).length })), { key: "all", label: "All", count: LG.length }];
+        const panel = (n: string) => <Table cols={cols} facets={[{ k: "type", label: "Type" }]} rows={(n === "spam" ? LG.filter((l) => (l.spam ?? 0) >= 50) : ok.filter((l) => n === "all" || l.n === Number(n))).map((l) => ({ dom: l.dom, dr: l.dr, spam: l.spam, type: l.type, first: l.first, how: l.how, ...Object.fromEntries(l.links.map((v, i) => [`b${i}`, v ? 1 : 0])) }))} />;
+        const tabs = [...Array.from({ length: nComp }, (_, k) => nComp - k).map((n) => ({ key: String(n), label: n === nComp ? `Link to all ${n}` : `Link to ${n}`, count: ok.filter((l) => l.n === n).length })), { key: "all", label: "All", count: ok.length }, { key: "spam", label: "Spam 50+", count: LG.length - ok.length }];
         return (
           <>
             <Kpis>
