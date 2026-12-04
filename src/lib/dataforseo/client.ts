@@ -129,6 +129,36 @@ export async function dfsTaskPost(scope: DfsScope, path: string, body: Record<st
 }
 
 /**
+ * Posts up to 100 asynchronous tasks in one request (Standard / Priority queue). Returns each task's answer in the
+ * order given (DataForSEO keeps the order; `tag` is echoed back too). A response is never retried: once DataForSEO
+ * has answered, the accepted tasks exist and are billed. Throws only when nothing was accepted.
+ */
+export async function dfsTaskPostMany(scope: DfsScope, path: string, bodies: Record<string, unknown>[]): Promise<{ id: string | null; status: number; message: string; cost: number; tag: string | null }[]> {
+  if (!bodies.length) return [];
+  if (bodies.length > 100) throw new DfsError("At most 100 tasks per request.", "bad_request");
+  const { header } = await auth(scope);
+  let res: Response | null = null;
+  for (let attempt = 0; attempt < 2 && !res; attempt++) {
+    try {
+      res = await fetch(`${BASE}${path}`, {
+        method: "POST", headers: { Authorization: header, "Content-Type": "application/json" },
+        body: JSON.stringify(bodies), signal: AbortSignal.timeout(60_000), cache: "no-store",
+      });
+    } catch { await new Promise((r) => setTimeout(r, 1500)); }
+  }
+  if (!res) throw new DfsError("Couldn't reach DataForSEO. Try again.", "other");
+  if (res.status === 401) throw new DfsError(REJECTED, "auth");
+  if (res.status === 402) throw new DfsError("DataForSEO credit is used up. Top up the balance.", "payment");
+  if (res.status === 429 || res.status >= 500) throw new DfsError(`DataForSEO is busy (${res.status}). Try again shortly.`, "rate_limit");
+  const json = (await res.json().catch(() => null)) as (TaskResponse & { tasks?: { id?: string; data?: { tag?: string } }[] }) | null;
+  if (!json?.tasks) throw new DfsError(json?.status_code === 40200 ? "DataForSEO credit is used up. Top up the balance." : "DataForSEO returned an unreadable response.", json?.status_code === 40200 ? "payment" : "other");
+  return json.tasks.map((t) => ({
+    id: t.status_code === 20100 && t.id ? t.id : null, status: t.status_code, message: t.status_message,
+    cost: Number(t.cost ?? 0) || 0, tag: (t as { data?: { tag?: string } }).data?.tag ?? null,
+  }));
+}
+
+/**
  * A free GET (task status). Returns the task's own status code so callers can tell "not found" from "still running".
  * A task can only be read with the account that posted it, so this uses the same organization's account.
  */

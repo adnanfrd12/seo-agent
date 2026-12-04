@@ -509,6 +509,40 @@ const SOURCES: Record<string, GuideSource> = {
     ],
   },
 
+  google_maps: {
+    purpose: "The Google Business Rank Tracker draws its grid on a Google map (Maps JavaScript API) and finds the business you track by name, address, Place ID or Google Maps link (Places API (New), with Places API (Legacy) for links that carry a CID). Rankings themselves come from DataForSEO, not from Google Maps Platform.",
+    cost: "Pay as you go with a monthly free allowance per API (see Google Maps Platform pricing). Loading the map and looking up a business are a few requests per scan you set up; viewing stored scans doesn't call Places.",
+    time: "About 10 minutes.",
+    requirements: ["A Google Cloud project with billing enabled (Google Maps Platform requires a billing account)."],
+    parts: [
+      { title: "Enable the APIs", steps: [
+        { text: "Open **APIs & Services → Library** (https://console.cloud.google.com/apis/library) in your project." },
+        { text: "Enable **Maps JavaScript API**, **Places API (New)** and **Places API**." },
+      ] },
+      { title: "Create the key", steps: [
+        { text: "Open **Google Maps Platform → Keys & Credentials** (https://console.cloud.google.com/google/maps-apis/credentials) and click **Create credentials → API key**." },
+        { text: "Under **API restrictions**, allow only Maps JavaScript API, Places API (New) and Places API." },
+        { text: "The map loads in the browser, so the key is visible to signed-in users. Google allows only one kind of application restriction per key: either keep one key with API restrictions only, or create two keys (one for the browser with an HTTP referrer restriction for {appHost}, one for the server with no application restriction) and save the server key here." },
+      ] },
+    ],
+    apis: ["Maps JavaScript API", "Places API (New)", "Places API"],
+    fields: { GOOGLE_MAPS_API_KEY: "The API key from Google Maps Platform → Keys & Credentials (starts with AIza)." },
+    test: ["Click **Test connection** on the **Google Maps Platform** card: it makes one free Places search that asks for place ids only.", "Then open **Google Business Rank Tracker → New scan**: the map should load and the business search should suggest places."],
+    problems: [
+      { problem: "“The key can't call Places API (New)” (403)", fix: "Enable Places API (New) in the project and add it to the key's API restrictions." },
+      { problem: "The map shows “For development purposes only” or a grey box", fix: "Billing isn't enabled on the project, or Maps JavaScript API isn't allowed for the key." },
+      { problem: "Links with a CID can't be read", fix: "Enable **Places API** (the legacy one) as well." },
+    ],
+    renewal: ["API keys don't expire. To replace one: create a new key, save it in {app}, run Test connection, then delete the old key."],
+    checklist: ["Billing enabled on the project", "Maps JavaScript API, Places API (New) and Places API enabled", "Key restricted to those APIs and saved in {app}; Test connection is green"],
+    links: [
+      { label: "Get an API key (Maps JavaScript API)", url: "https://developers.google.com/maps/documentation/javascript/get-api-key" },
+      { label: "Places API (New) overview", url: "https://developers.google.com/maps/documentation/places/web-service/op-overview" },
+      { label: "Google Maps Platform pricing", url: "https://mapsplatform.google.com/pricing/" },
+    ],
+    unverified: ["Current free monthly allowances per API: check the pricing page, Google changes them."],
+  },
+
   composio: {
     purpose: "Composio runs the Google and social media sign-ins for your clients and keeps their access tokens, so {app} can read Google Analytics, Search Console and social accounts. Your organization uses its own Composio project: its API key, plus one auth config per service.",
     cost: "Composio has a free plan; larger volumes need a paid plan (see composio.dev/pricing).",

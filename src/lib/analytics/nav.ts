@@ -1,6 +1,6 @@
 import {
   BarChart3, CalendarCheck, Globe, Link2, ListOrdered, SearchCheck, Swords, CalendarRange, FileUp, History, LayoutDashboard, Lightbulb, MapPin, MousePointerClick, Plug,
-  Bot, GraduationCap, Grid3x3, Map as MapIcon, ShieldAlert, MessagesSquare, Network, Newspaper, Radar, ScanSearch, Search, Settings, Share2, ShieldCheck, Sparkles, Star, TrendingUp, Wrench, Zap, type LucideIcon,
+  Bot, GraduationCap, Grid3x3, MapPinned, Map as MapIcon, ShieldAlert, MessagesSquare, Network, Newspaper, Radar, ScanSearch, Search, Settings, Share2, ShieldCheck, Sparkles, Star, TrendingUp, Wrench, Zap, type LucideIcon,
 } from "lucide-react";
 
 /** `children` are sub-tabs shown under the item; the sidebar lets them be opened and closed. */
@@ -88,6 +88,7 @@ export const NAV: NavGroup[] = [
       { href: "/rank-tracking", label: "Rank Tracking", icon: TrendingUp },
       { href: "/local-seo", label: "Local SEO & Reviews", icon: Star },
       { href: "/geo-grid", label: "Geo-Grid Scans", icon: Grid3x3 },
+      { href: "/rank-tracker", label: "Google Business Rank Tracker", icon: MapPinned },
       { href: "/reviews", label: "Reviews (all platforms)", icon: MessagesSquare },
       { href: "/ai-visibility", label: "AI Visibility", icon: Bot },
       { href: "/site-audit", label: "Site Audit", icon: ScanSearch },

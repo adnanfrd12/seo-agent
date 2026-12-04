@@ -1,4 +1,4 @@
-import { AtSign, Blocks, Braces, Database, KeyRound, Radar, Sparkles, Store, Users, type LucideIcon } from "lucide-react";
+import { AtSign, Blocks, Braces, Database, KeyRound, MapPin, Radar, Sparkles, Store, Users, type LucideIcon } from "lucide-react";
 import { SocialLogo } from "@/components/brand/social-logos";
 import { AnalyticsIcon, GoogleG } from "@/components/brand/google-icons";
 import { BingIcon, ClarityIcon, SearchConsoleIcon } from "@/components/login/login-icons";
@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 /** Neutral symbols for services without a brand mark in the app; brand marks where the app already has them. */
 const ICONS: Record<string, LucideIcon> = {
-  anthropic: Sparkles, openai: Sparkles, gemini: Sparkles, xai: Sparkles, perplexity: Sparkles, dataforseo: Database, google_api: KeyRound, composio: Blocks, lbm: Store, seosignalx: Radar,
+  anthropic: Sparkles, openai: Sparkles, gemini: Sparkles, xai: Sparkles, perplexity: Sparkles, dataforseo: Database, google_api: KeyRound, google_maps: MapPin, composio: Blocks, lbm: Store, seosignalx: Radar,
   treg: Users, social_tokens: AtSign, custom: Braces,
 };
 

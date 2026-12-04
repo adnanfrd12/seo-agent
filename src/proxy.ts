@@ -7,7 +7,7 @@ const PATH_HEADER = "x-sa-path";
 
 // /invite: invitation links must open signed out (the page itself checks the token); /api/org/branding: public
 // logo/name/colours for a branded login page (no private fields)
-const PUBLIC_PREFIXES = ["/login", "/auth", "/api/cron", "/privacy", "/terms", "/data-deletion", "/platforms", "/api/platform-webhooks", "/invite", "/api/org/branding"];
+const PUBLIC_PREFIXES = ["/login", "/auth", "/api/cron", "/privacy", "/terms", "/data-deletion", "/platforms", "/api/platform-webhooks", "/invite", "/api/org/branding", "/api/rank-tracker/pingback"];
 /** public without a login: the homepage, crawler files and the legal aliases below */
 const PUBLIC_EXACT = new Set(["/", "/robots.txt", "/sitemap.xml"]);
 /** old or common legal URLs, permanently (301) redirected to the current pages */

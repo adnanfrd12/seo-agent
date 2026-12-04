@@ -52,6 +52,14 @@
     {
       "path": "/api/cron/quick-wins?phase=collect",
       "schedule": "0 11 * * *"
+    },
+    {
+      "path": "/api/cron/rank-tracker",
+      "schedule": "0 5 * * *"
+    },
+    {
+      "path": "/api/cron/rank-tracker",
+      "schedule": "0 17 * * *"
     }
   ]
 }

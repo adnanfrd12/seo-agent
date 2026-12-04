@@ -132,6 +132,22 @@ async function probeKey(key: string, api: "crux" | "youtube"): Promise<{ status:
   return { status: res.status, body: await json(res) };
 }
 
+/** Places API (New) text search asking for place ids only (Google's free "IDs only" SKU). */
+async function googleMaps(cfg: OrgConfig): Promise<Outcome> {
+  const key = cfg.get("GOOGLE_MAPS_API_KEY");
+  if (!key) return fail("Add the Google Maps API key first.");
+  const res = await call("https://places.googleapis.com/v1/places:searchText", {
+    method: "POST", headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": "places.id", "content-type": "application/json" }, body: JSON.stringify({ textQuery: "coffee", pageSize: 1 }),
+  });
+  if (res.status === 200) return ok("The key works with Places API (New). Make sure Maps JavaScript API and Places API (Legacy) are allowed too.");
+  const body = await json(res);
+  const problem = googleKeyProblem(res.status, body);
+  if (problem === "invalid") return fail("Google says the key isn't valid.");
+  if (problem === "quota") return warn("The key is valid, but its quota is used up for now.");
+  if (problem === "denied") return fail("The key can't call Places API (New): enable it in the project and allow it in the key's API restrictions. Server calls send no referrer, so use an API restriction, not an HTTP referrer restriction, on a key used here.");
+  return fail(`Google answered ${res.status}.`);
+}
+
 async function googleApi(cfg: OrgConfig): Promise<Outcome> {
   const checks: { key: string; label: string; api: "crux" | "youtube"; apiName: string; essential: boolean }[] = [
     // GOOGLE_API_KEY mainly names the Cloud project for Business Profile quotas; Chrome UX Report is a bonus
@@ -263,7 +279,7 @@ async function bing(cfg: OrgConfig): Promise<Outcome> {
 }
 
 const TESTS: Record<string, (cfg: OrgConfig) => Promise<Outcome>> = {
-  anthropic, dataforseo, google_oauth: googleOauth, google_api: googleApi, composio, lbm, seosignalx, bing,
+  anthropic, dataforseo, google_oauth: googleOauth, google_api: googleApi, google_maps: googleMaps, composio, lbm, seosignalx, bing,
 };
 
 /** Whether the Integrations tab offers "Test connection" for this integration. */

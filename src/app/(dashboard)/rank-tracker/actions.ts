@@ -1,0 +1,395 @@
+"use server";
+
+import { revalidatePath } from "@/lib/revalidate";
+import { getSession } from "@/lib/analytics/client-context";
+import { BudgetError } from "@/lib/dataforseo/budget";
+import { DfsError } from "@/lib/dataforseo/client";
+import { localIdentity } from "@/lib/dataforseo/local";
+import { autocomplete, placeDetails, PlacesError, resolveMapsUrl, textSearch, type Place, type Suggestion } from "@/lib/google/places";
+import { cancelRun, pump, RunError, startRun, type Business, type RunConfig, type TopEntry } from "@/lib/rank-tracker/engine";
+import {
+  distanceM, GRID_SIZES, MAX_KEYWORDS, MAX_POINTS, NOT_FOUND, nextRun, normName,
+  type GridPoint, type List, type Mode, type Priority, type Schedule, type Shape, type Unit,
+} from "@/lib/rank-tracker/shared";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
+
+type Fail = { ok: false; error: string };
+type R<T = object> = ({ ok: true } & T) | Fail;
+const PATH = "/rank-tracker";
+
+async function member() {
+  const { user, client } = await getSession();
+  if (!client) return { error: "No client selected." } as const;
+  return { user, client } as const;
+}
+async function editor() {
+  const g = await member();
+  if ("error" in g) return g;
+  if (!["owner", "admin"].includes(g.client.role)) return { error: "Only owners and admins can change or run scans." } as const;
+  return g;
+}
+function fail(e: unknown): Fail {
+  if (e instanceof BudgetError || e instanceof DfsError || e instanceof RunError || e instanceof PlacesError) return { ok: false, error: e.message };
+  const msg = e instanceof Error ? e.message : "";
+  if (/rt_[a-z_]+|relation .* does not exist/.test(msg)) return { ok: false, error: "Rank Tracker storage isn't set up yet: apply migration 20261205000042_rank_tracker.sql in Supabase." };
+  console.error("rank-tracker", e);
+  return { ok: false, error: "Something went wrong. Try again." };
+}
+const uuid = (v: unknown) => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v);
+const ids = (v: unknown) => (Array.isArray(v) ? v.filter(uuid).slice(0, 500) as string[] : []);
+const cleanTags = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map((t) => String(t).trim().slice(0, 40)).filter(Boolean))].slice(0, 20) : []);
+
+/* ------------------------------------------------------------------ business lookup (Google Places) */
+export async function suggestAction(q: string, near?: { lat: number; lng: number } | null): Promise<R<{ items: Suggestion[] }>> {
+  const g = await member(); if ("error" in g) return { ok: false, error: g.error! };
+  try { return { ok: true, items: await autocomplete(g.client.id, String(q ?? ""), near ?? null) }; } catch (e) { return fail(e); }
+}
+export async function placeAction(input: { placeId?: string; url?: string; query?: string }): Promise<R<{ place: Place; more?: Place[] }>> {
+  const g = await member(); if ("error" in g) return { ok: false, error: g.error! };
+  try {
+    if (input.placeId) return { ok: true, place: await placeDetails(g.client.id, String(input.placeId)) };
+    if (input.url) return { ok: true, place: await resolveMapsUrl(g.client.id, String(input.url)) };
+    const hits = await textSearch(g.client.id, String(input.query ?? ""));
+    if (!hits.length) return { ok: false, error: "No business found. Try the name with the city." };
+    return { ok: true, place: hits[0], more: hits.slice(1) };
+  } catch (e) { return fail(e); }
+}
+/** The client's connected Business Profile location, as a starting business. */
+export async function connectedBusinessAction(): Promise<R<{ place: Place | null }>> {
+  const g = await member(); if ("error" in g) return { ok: false, error: g.error! };
+  const me = await localIdentity(createAdminClient(), g.client.id).catch(() => null);
+  if (!me || me.lat == null || me.lng == null) return { ok: true, place: null };
+  if (me.placeId) { try { return { ok: true, place: await placeDetails(g.client.id, me.placeId) }; } catch { /* use the stored identity */ } }
+  return { ok: true, place: { name: me.name, address: me.city, placeId: me.placeId, cid: me.cid, lat: me.lat, lng: me.lng, category: null, mapsUrl: null, phone: null, website: me.domain ? `https://${me.domain}` : null, rating: null, reviews: null } };
+}
+
+/* ------------------------------------------------------------------ scans */
+export interface ScanInput {
+  id?: string | null; name: string; business: Business; lat: number; lng: number; shape: Shape; size: number; unit: Unit; mode: Mode;
+  radiusM: number; spacingM: number; polygon: [number, number][] | null; points: GridPoint[]; lists: List[]; language: string; device: "desktop" | "mobile";
+  priority: Priority; zoom: number; schedule: Schedule; keywords: string; keywordTags: string[]; tags: string[]; groupId: string | null;
+}
+
+function validate(i: ScanInput): string | null {
+  if (!i.business?.name?.trim()) return "Choose the business.";
+  if (![i.lat, i.lng].every((v) => Number.isFinite(v)) || Math.abs(i.lat) > 85 || Math.abs(i.lng) > 180) return "The grid centre isn't valid.";
+  if (!(GRID_SIZES as readonly number[]).includes(i.size)) return "Choose a grid size.";
+  if (!["square", "circle", "area"].includes(i.shape) || !["m", "km", "mi"].includes(i.unit) || !["radius", "spacing"].includes(i.mode)) return "Check the grid settings.";
+  if (!(i.radiusM > 0 && i.radiusM <= 200_000) || !(i.spacingM >= 0 && i.spacingM <= 100_000)) return "The radius must be between a few meters and 200 km.";
+  if (!Array.isArray(i.points) || !i.points.length || i.points.length > MAX_POINTS + 100) return "The grid has no points.";
+  if (!i.points.some((p) => p.on)) return "Turn at least one grid point on.";
+  if (i.points.filter((p) => p.on).length > MAX_POINTS) return `At most ${MAX_POINTS} active points.`;
+  if (!i.lists?.includes("maps")) return "Google Maps is always tracked.";
+  if (!i.name?.trim()) return "Name the scan.";
+  return null;
+}
+const keywordList = (text: string) => [...new Map(String(text ?? "").split(/\r?\n|,/).map((k) => k.trim().replace(/\s+/g, " ").slice(0, 200)).filter((k) => k.length >= 2).map((k) => [k.toLowerCase(), k])).values()];
+
+export async function saveScanAction(input: ScanInput, opts: { run?: boolean; confirmed?: boolean } = {}): Promise<R<{ id: string; message: string; confirm?: { estimate: number; searches: number }; runError?: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const err = validate(input);
+  if (err) return { ok: false, error: err };
+  const kws = keywordList(input.keywords);
+  if (!input.id && !kws.length) return { ok: false, error: "Add at least one keyword." };
+  if (kws.length > MAX_KEYWORDS) return { ok: false, error: `At most ${MAX_KEYWORDS} keywords per scan.` };
+  const admin = createAdminClient();
+  const b = input.business;
+  const schedule: Schedule = {
+    freq: input.schedule?.freq ?? "once", time: input.schedule?.time ?? "09:00", days: (input.schedule?.days ?? []).filter((d) => d >= 0 && d <= 6),
+    dom: Math.min(28, Math.max(1, Number(input.schedule?.dom ?? 1))), every: Math.min(365, Math.max(1, Number(input.schedule?.every ?? 7))),
+    start: input.schedule?.start || undefined, timezone: input.schedule?.timezone || "UTC", enabled: input.schedule?.enabled !== false,
+  };
+  const row = {
+    client_id: g.client.id, name: input.name.trim().slice(0, 160), group_id: uuid(input.groupId) ? input.groupId : null,
+    business: { name: b.name.slice(0, 200), address: b.address ?? null, place_id: b.place_id ?? null, cid: b.cid ?? null, category: b.category ?? null, maps_url: b.maps_url ?? null, phone: b.phone ?? null, website: b.website ?? null, rating: b.rating ?? null, reviews: b.reviews ?? null },
+    center_lat: input.lat, center_lng: input.lng, shape: input.shape, grid_size: input.size, unit: input.unit, mode: input.mode,
+    radius_m: Math.round(input.radiusM * 100) / 100, spacing_m: Math.round(input.spacingM * 100) / 100, polygon: input.shape === "area" ? input.polygon : null,
+    points: input.points.map((p) => ({ lat: Number(p.lat.toFixed(7)), lng: Number(p.lng.toFixed(7)), on: !!p.on, row: p.row ?? null, col: p.col ?? null, custom: !!p.custom })),
+    lists: [...new Set(input.lists.filter((l) => ["maps", "pack", "finder"].includes(l)))], language_code: /^[a-z]{2}(-[A-Z]{2})?$/.test(input.language) ? input.language : "en",
+    device: input.device === "mobile" ? "mobile" : "desktop", priority: input.priority === "high" ? "high" : "normal", zoom: Math.min(18, Math.max(4, Math.round(input.zoom || 13))),
+    schedule, next_run_at: nextRun(schedule, new Date())?.toISOString() ?? null, tags: cleanTags(input.tags), updated_at: new Date().toISOString(),
+  };
+  try {
+    let id = input.id && uuid(input.id) ? input.id : null;
+    if (id) {
+      const { data: cur } = await admin.from("rt_scans").select("config_version, points, center_lat, center_lng, grid_size, radius_m, shape").eq("id", id).eq("client_id", g.client.id).maybeSingle();
+      if (!cur) return { ok: false, error: "Scan not found." };
+      const changed = JSON.stringify(cur.points) !== JSON.stringify(row.points);
+      const { error } = await admin.from("rt_scans").update({ ...row, config_version: cur.config_version + (changed ? 1 : 0) }).eq("id", id);
+      if (error) throw error;
+    } else {
+      const { data, error } = await admin.from("rt_scans").insert({ ...row, created_by: g.user?.id ?? null }).select("id").single();
+      if (error) throw error;
+      id = data.id as string;
+    }
+    if (kws.length) {
+      const { data: cur } = await admin.from("rt_keywords").select("keyword").eq("scan_id", id);
+      const have = new Set((cur ?? []).map((k) => k.keyword.toLowerCase()));
+      const add = kws.filter((k) => !have.has(k.toLowerCase()));
+      if (have.size + add.length > MAX_KEYWORDS) return { ok: false, error: `At most ${MAX_KEYWORDS} keywords per scan.` };
+      if (add.length) {
+        const { error } = await admin.from("rt_keywords").insert(add.map((k) => ({ scan_id: id, client_id: g.client.id, keyword: k, tags: cleanTags(input.keywordTags) })));
+        if (error) throw error;
+      }
+    }
+    revalidatePath(PATH);
+    if (!opts.run) return { ok: true, id, message: "Saved." };
+    // the scan is saved: a run that can't start (budget, DataForSEO) is reported, never turned into a failed save
+    let r: Awaited<ReturnType<typeof startRun>>;
+    try { r = await startRun(admin, { scanId: id, clientId: g.client.id, trigger: "manual", userId: g.user?.id ?? null, confirmed: opts.confirmed }); }
+    catch (e) { const f = fail(e); return { ok: true, id, message: "Saved.", runError: `Saved, but the run didn't start: ${f.error}` }; }
+    if ("confirm" in r) return { ok: true, id, message: "Saved.", confirm: { estimate: r.estimate, searches: r.searches } };
+    return { ok: true, id, message: `Saved and started: ${r.searches} searches, about $${r.estimate.toFixed(3)}.` };
+  } catch (e) { return fail(e); }
+}
+
+export async function runAction(scanId: string, opts: { keywordIds?: string[]; lists?: List[]; confirmed?: boolean } = {}): Promise<R<{ message: string; runId?: string; confirm?: { estimate: number; searches: number } }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  if (!uuid(scanId)) return { ok: false, error: "Scan not found." };
+  try {
+    const r = await startRun(createAdminClient(), { scanId, clientId: g.client.id, keywordIds: ids(opts.keywordIds), lists: opts.lists ?? null, trigger: "manual", userId: g.user?.id ?? null, confirmed: opts.confirmed });
+    revalidatePath(PATH);
+    if ("confirm" in r) return { ok: true, message: "", confirm: { estimate: r.estimate, searches: r.searches } };
+    return { ok: true, runId: r.runId, message: `Started: ${r.searches} searches, about $${r.estimate.toFixed(3)}.` };
+  } catch (e) { return fail(e); }
+}
+
+export async function bulkRunAction(scanIds: string[], confirmed = false): Promise<R<{ message: string; confirm?: { estimate: number; searches: number } }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const admin = createAdminClient();
+  let started = 0, est = 0, searches = 0;
+  const errors: string[] = [];
+  for (const id of ids(scanIds)) {
+    try {
+      const r = await startRun(admin, { scanId: id, clientId: g.client.id, trigger: "manual", userId: g.user?.id ?? null, confirmed });
+      if ("confirm" in r) { est += r.estimate; searches += r.searches; continue; }
+      started++;
+    } catch (e) { errors.push(fail(e).error); }
+  }
+  revalidatePath(PATH);
+  if (!started && est) return { ok: true, message: "", confirm: { estimate: est, searches } };
+  return { ok: true, message: `${started} scan${started === 1 ? "" : "s"} started.${errors.length ? ` ${[...new Set(errors)].join(" ")}` : ""}` };
+}
+
+export interface Progress { runId: string; scanId: string; status: string; total: number; done: number; failed: number; cost: number }
+/** Moves open runs on (posts and collects searches) and reports their progress. Polled by the open pages. */
+export async function progressAction(scanIds: string[]): Promise<R<{ runs: Progress[] }>> {
+  const g = await member(); if ("error" in g) return { ok: false, error: g.error! };
+  const admin = createAdminClient();
+  const list = ids(scanIds);
+  if (!list.length) return { ok: true, runs: [] };
+  const { data } = await admin.from("rt_runs").select("id, scan_id").eq("client_id", g.client.id).in("scan_id", list).in("status", ["queued", "running"]);
+  const per = Math.max(4000, Math.floor(18_000 / Math.max(1, data?.length ?? 1)));
+  await Promise.all((data ?? []).map((r) => pump(admin, r.id, per).catch(() => undefined)));
+  const { data: after } = await admin.from("rt_runs").select("id, scan_id, status, total, done, failed, cost").eq("client_id", g.client.id).in("id", (data ?? []).map((r) => r.id));
+  return { ok: true, runs: (after ?? []).map((r) => ({ runId: r.id, scanId: r.scan_id, status: r.status, total: r.total, done: r.done, failed: r.failed, cost: Number(r.cost) })) };
+}
+
+export async function cancelRunAction(runId: string): Promise<R<{ message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const admin = createAdminClient();
+  const { data } = await admin.from("rt_runs").select("id").eq("id", runId).eq("client_id", g.client.id).maybeSingle();
+  if (!data) return { ok: false, error: "Run not found." };
+  try { await cancelRun(admin, runId); revalidatePath(PATH); return { ok: true, message: "Cancelled. Finished searches are kept." }; } catch (e) { return fail(e); }
+}
+
+async function owned(admin: ReturnType<typeof createAdminClient>, clientId: string, scanIds: string[]) {
+  const { data } = await admin.from("rt_scans").select("id").eq("client_id", clientId).in("id", scanIds);
+  return (data ?? []).map((r) => r.id as string);
+}
+
+export async function updateScansAction(scanIds: string[], change: { name?: string; tags?: string[]; tagMode?: "add" | "remove" | "set"; groupId?: string | null; schedule?: Partial<Schedule> }): Promise<R<{ message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const admin = createAdminClient();
+  const mine = await owned(admin, g.client.id, ids(scanIds));
+  if (!mine.length) return { ok: false, error: "Nothing selected." };
+  try {
+    const { data: rows } = await admin.from("rt_scans").select("id, tags, schedule").in("id", mine);
+    for (const r of rows ?? []) {
+      const u: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (change.name !== undefined && mine.length === 1) { const n = change.name.trim().slice(0, 160); if (!n) return { ok: false, error: "Enter a name." }; u.name = n; }
+      if (change.tags) {
+        const t = cleanTags(change.tags), cur = (r.tags ?? []) as string[];
+        u.tags = change.tagMode === "remove" ? cur.filter((x) => !t.includes(x)) : change.tagMode === "set" ? t : [...new Set([...cur, ...t])].slice(0, 20);
+      }
+      if (change.groupId !== undefined) u.group_id = uuid(change.groupId) ? change.groupId : null;
+      if (change.schedule) {
+        const sch = { ...(r.schedule as Schedule), ...change.schedule } as Schedule;
+        u.schedule = sch; u.next_run_at = nextRun(sch, new Date())?.toISOString() ?? null;
+      }
+      await admin.from("rt_scans").update(u).eq("id", r.id);
+    }
+    revalidatePath(PATH);
+    return { ok: true, message: "Updated." };
+  } catch (e) { return fail(e); }
+}
+
+export async function duplicateScanAction(scanId: string): Promise<R<{ id: string; message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const admin = createAdminClient();
+  const { data: s } = await admin.from("rt_scans").select("*").eq("id", scanId).eq("client_id", g.client.id).maybeSingle();
+  if (!s) return { ok: false, error: "Scan not found." };
+  const { id: _id, created_at: _c, updated_at: _u, next_run_at: _n, config_version: _v, ...rest } = s;
+  void _id; void _c; void _u; void _n; void _v;
+  const { data, error } = await admin.from("rt_scans").insert({ ...rest, name: `${s.name} (copy)`.slice(0, 160), schedule: { ...s.schedule, freq: "once" }, created_by: g.user?.id ?? null }).select("id").single();
+  if (error) return fail(error);
+  const { data: kws } = await admin.from("rt_keywords").select("keyword, tags, tracking").eq("scan_id", scanId);
+  if (kws?.length) await admin.from("rt_keywords").insert(kws.map((k) => ({ ...k, scan_id: data.id, client_id: g.client.id })));
+  revalidatePath(PATH);
+  return { ok: true, id: data.id as string, message: "Duplicated (as a one-time scan)." };
+}
+
+export async function deleteScansAction(scanIds: string[]): Promise<R<{ message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const admin = createAdminClient();
+  const mine = await owned(admin, g.client.id, ids(scanIds));
+  if (!mine.length) return { ok: false, error: "Nothing selected." };
+  const { error } = await admin.from("rt_scans").delete().in("id", mine);
+  if (error) return fail(error);
+  revalidatePath(PATH);
+  return { ok: true, message: `Deleted ${mine.length} scan${mine.length === 1 ? "" : "s"} and their history.` };
+}
+
+export async function groupAction(input: { op: "create" | "rename" | "delete"; id?: string; name?: string }): Promise<R<{ id?: string; message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const admin = createAdminClient();
+  const name = String(input.name ?? "").trim().slice(0, 80);
+  if (input.op !== "delete" && !name) return { ok: false, error: "Enter a group name." };
+  if (input.op === "create") {
+    const { data, error } = await admin.from("rt_groups").insert({ client_id: g.client.id, name }).select("id").single();
+    if (error) return /duplicate/.test(error.message) ? { ok: false, error: "A group with that name exists." } : fail(error);
+    revalidatePath(PATH); return { ok: true, id: data.id as string, message: "Group created." };
+  }
+  if (!uuid(input.id)) return { ok: false, error: "Group not found." };
+  const q = input.op === "rename" ? admin.from("rt_groups").update({ name }) : admin.from("rt_groups").delete();
+  const { error } = await q.eq("id", input.id!).eq("client_id", g.client.id);
+  if (error) return fail(error);
+  revalidatePath(PATH); return { ok: true, message: input.op === "rename" ? "Renamed." : "Group deleted (its scans are kept)." };
+}
+
+/* ------------------------------------------------------------------ keywords */
+export async function addKeywordsAction(scanId: string, text: string, tags: string[] = []): Promise<R<{ message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const admin = createAdminClient();
+  if (!(await owned(admin, g.client.id, [scanId])).length) return { ok: false, error: "Scan not found." };
+  const { data: cur } = await admin.from("rt_keywords").select("keyword").eq("scan_id", scanId);
+  const have = new Set((cur ?? []).map((k) => k.keyword.toLowerCase()));
+  const add = keywordList(text).filter((k) => !have.has(k.toLowerCase()));
+  if (!add.length) return { ok: false, error: "No new keywords (duplicates are skipped)." };
+  if (have.size + add.length > MAX_KEYWORDS) return { ok: false, error: `At most ${MAX_KEYWORDS} keywords per scan.` };
+  const { error } = await admin.from("rt_keywords").insert(add.map((k) => ({ scan_id: scanId, client_id: g.client.id, keyword: k, tags: cleanTags(tags) })));
+  if (error) return fail(error);
+  revalidatePath(PATH);
+  return { ok: true, message: `Added ${add.length} keyword${add.length === 1 ? "" : "s"}. They're searched in the next run.` };
+}
+
+export async function updateKeywordsAction(keywordIds: string[], change: { tracking?: boolean; tags?: string[]; tagMode?: "add" | "remove" | "set"; delete?: boolean }): Promise<R<{ message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const admin = createAdminClient();
+  const list = ids(keywordIds);
+  const { data: rows } = await admin.from("rt_keywords").select("id, tags").eq("client_id", g.client.id).in("id", list);
+  if (!rows?.length) return { ok: false, error: "Nothing selected." };
+  try {
+    if (change.delete) {
+      // history stays: rt_results keeps the keyword text (keyword_id is set to null)
+      await admin.from("rt_keywords").delete().in("id", rows.map((r) => r.id));
+    } else {
+      for (const r of rows) {
+        const u: Record<string, unknown> = {};
+        if (change.tracking !== undefined) u.tracking = change.tracking;
+        if (change.tags) {
+          const t = cleanTags(change.tags), cur = (r.tags ?? []) as string[];
+          u.tags = change.tagMode === "remove" ? cur.filter((x) => !t.includes(x)) : change.tagMode === "set" ? t : [...new Set([...cur, ...t])].slice(0, 20);
+        }
+        await admin.from("rt_keywords").update(u).eq("id", r.id);
+      }
+    }
+    revalidatePath(PATH);
+    return { ok: true, message: change.delete ? "Deleted." : "Updated." };
+  } catch (e) { return fail(e); }
+}
+
+export async function runNoteAction(runId: string, note: string): Promise<R<{ message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const { error } = await createAdminClient().from("rt_runs").update({ note: String(note ?? "").trim().slice(0, 500) || null }).eq("id", runId).eq("client_id", g.client.id);
+  if (error) return fail(error);
+  revalidatePath(PATH);
+  return { ok: true, message: "Note saved." };
+}
+
+/* ------------------------------------------------------------------ point and competitor detail (stored results, free) */
+export interface Spot { idx: number; lat: number; lng: number; rank: number | null; status: string; top: TopEntry[] }
+
+export async function spotAction(runId: string, keywordId: string, list: List, idx: number): Promise<R<{ spot: Spot | null }>> {
+  const g = await member(); if ("error" in g) return { ok: false, error: g.error! };
+  const db = await createClient();
+  const { data } = await db.from("rt_tasks").select("point_idx, lat, lng, rank, status, top").eq("run_id", runId).eq("keyword_id", keywordId).eq("list", list).eq("point_idx", idx).maybeSingle();
+  return { ok: true, spot: data ? { idx: data.point_idx, lat: data.lat, lng: data.lng, rank: data.rank, status: data.status, top: (data.top ?? []) as TopEntry[] } : null };
+}
+
+export interface Competitor {
+  key: string; name: string; isYou: boolean; address: string | null; rating: number | null; reviews: number | null; category: string | null; phone: string | null;
+  hours: string | null; domain: string | null; url: string | null; distanceM: number | null; points: number; agr: number | null; atgr: number; solv: number; best: number; ranks: (number | null)[];
+}
+
+export async function competitorsAction(runId: string, keywordId: string, list: List): Promise<R<{ rows: Competitor[]; searched: number }>> {
+  const g = await member(); if ("error" in g) return { ok: false, error: g.error! };
+  const db = await createClient();
+  const [{ data: run }, { data: tasks }] = await Promise.all([
+    db.from("rt_runs").select("config").eq("id", runId).maybeSingle(),
+    db.from("rt_tasks").select("point_idx, status, top").eq("run_id", runId).eq("keyword_id", keywordId).eq("list", list).limit(1000),
+  ]);
+  if (!run) return { ok: false, error: "Run not found." };
+  const cfg = run.config as RunConfig;
+  const order = cfg.points.map((p) => p.idx);
+  const done = (tasks ?? []).filter((t) => t.status === "done");
+  const me = cfg.business;
+  const seen = new Map<string, Competitor & { byIdx: Map<number, number> }>();
+  for (const t of done) for (const e of (t.top ?? []) as TopEntry[]) {
+    const key = e.cid ?? e.place_id ?? normName(e.title);
+    let c = seen.get(key);
+    if (!c) {
+      const isYou = (!!me.cid && e.cid === me.cid) || (!!me.place_id && e.place_id === me.place_id) || normName(e.title) === normName(me.name);
+      c = { key, name: e.title, isYou, address: e.address, rating: e.rating, reviews: e.reviews, category: e.category, phone: e.phone, hours: e.hours, domain: e.domain, url: e.url,
+        distanceM: e.lat != null && e.lng != null ? Math.round(distanceM(cfg.center, { lat: e.lat, lng: e.lng })) : null, points: 0, agr: null, atgr: 0, solv: 0, best: NOT_FOUND, ranks: [], byIdx: new Map() };
+      seen.set(key, c);
+    }
+    c.byIdx.set(t.point_idx, Math.min(c.byIdx.get(t.point_idx) ?? NOT_FOUND, e.rank));
+  }
+  const searched = done.length;
+  const doneIdx = new Set(done.map((t) => t.point_idx));
+  const rows = [...seen.values()].map(({ byIdx, ...c }) => {
+    const found = [...byIdx.values()];
+    return {
+      ...c, points: found.length, best: Math.min(...found),
+      agr: found.length ? Math.round((found.reduce((a, b) => a + b, 0) / found.length) * 100) / 100 : null,
+      atgr: searched ? Math.round(((found.reduce((a, b) => a + b, 0) + (searched - found.length) * NOT_FOUND) / searched) * 100) / 100 : NOT_FOUND,
+      solv: searched ? Math.round((found.filter((r) => r <= 3).length / searched) * 10000) / 100 : 0,
+      ranks: order.map((i) => (doneIdx.has(i) ? byIdx.get(i) ?? null : -1)),
+    };
+  }).sort((a, b) => a.atgr - b.atgr).slice(0, 200);
+  return { ok: true, rows, searched };
+}
+
+/* ------------------------------------------------------------------ progressive reports */
+export async function saveReportAction(scanId: string, input: { id?: string | null; name: string; config: Record<string, unknown> }): Promise<R<{ id: string; message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const admin = createAdminClient();
+  if (!(await owned(admin, g.client.id, [scanId])).length) return { ok: false, error: "Scan not found." };
+  const row = { scan_id: scanId, client_id: g.client.id, name: String(input.name ?? "").trim().slice(0, 120) || "Progressive report", config: input.config ?? {}, updated_at: new Date().toISOString() };
+  const q = input.id && uuid(input.id)
+    ? admin.from("rt_report_configs").update(row).eq("id", input.id).eq("client_id", g.client.id).select("id").single()
+    : admin.from("rt_report_configs").insert({ ...row, created_by: g.user?.id ?? null }).select("id").single();
+  const { data, error } = await q;
+  if (error) return fail(error);
+  revalidatePath(PATH);
+  return { ok: true, id: data.id as string, message: "Report saved." };
+}
+export async function deleteReportAction(id: string): Promise<R<{ message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const { error } = await createAdminClient().from("rt_report_configs").delete().eq("id", id).eq("client_id", g.client.id);
+  if (error) return fail(error);
+  revalidatePath(PATH);
+  return { ok: true, message: "Report deleted." };
+}

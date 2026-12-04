@@ -1,0 +1,84 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp } from "lucide-react";
+import { avgTone } from "@/lib/rank-tracker/shared";
+import { cn } from "@/lib/utils";
+
+/** A small popover menu: a button, and a panel that closes on an outside click or Escape. */
+export function Menu({ trigger, children, align = "right", className, label }: { trigger: React.ReactNode; children: (close: () => void) => React.ReactNode; align?: "left" | "right"; className?: string; label: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)} className={className}>{trigger}</button>
+      {open && <div className={cn("absolute top-full z-40 mt-1 min-w-48 rounded-lg border border-border bg-surface py-1 shadow-lg", align === "right" ? "right-0" : "left-0")}>{children(() => setOpen(false))}</div>}
+    </div>
+  );
+}
+export function MenuItem({ onClick, children, danger, disabled }: { onClick: () => void; children: React.ReactNode; danger?: boolean; disabled?: boolean }) {
+  return <button type="button" disabled={disabled} onClick={onClick} className={cn("flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-surface-muted disabled:opacity-40", danger && "text-negative")}>{children}</button>;
+}
+
+/** An average-rank pill (lower is better), coloured like the dots. */
+export function RankPill({ value, className, digits = 1 }: { value: number | null; className?: string; digits?: number }) {
+  return <span className={cn("inline-flex min-w-9 justify-center rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums", avgTone(value), className)}>{value == null ? "—" : value.toFixed(digits)}</span>;
+}
+
+/** The change of a rank (lower is better): ↑ green when it went down, ↓ red when up. `pct` for shares (higher is better). */
+export function Delta({ now, was, pct = false, className }: { now: number | null; was: number | null; pct?: boolean; className?: string }) {
+  if (now == null || was == null) return null;
+  const d = pct ? now - was : was - now; // positive = better
+  if (Math.abs(d) < 0.05) return <span className={cn("text-[11px] text-muted", className)}>±0</span>;
+  const Icon = d > 0 ? ArrowUp : ArrowDown;
+  return <span className={cn("inline-flex items-center text-[11px] font-medium tabular-nums", d > 0 ? "text-positive" : "text-negative", className)}><Icon className="size-3" aria-hidden />{Math.abs(d).toFixed(pct ? 0 : 1)}{pct ? "%" : ""}</span>;
+}
+
+/** A tiny trend line. `invert` draws lower values higher (ranks). */
+export function Spark({ values, invert = true, className, w = 64, h = 22, color = "currentColor" }: { values: (number | null)[]; invert?: boolean; className?: string; w?: number; h?: number; color?: string }) {
+  const v = values.map((x, i) => [i, x] as const).filter((p): p is readonly [number, number] => p[1] != null);
+  if (v.length < 2) return <span className={cn("inline-block text-xs text-faint", className)} style={{ width: w }}>{v.length ? "1 run" : "—"}</span>;
+  const ys = v.map((p) => p[1]), min = Math.min(...ys), max = Math.max(...ys), span = max - min || 1;
+  const n = values.length - 1 || 1;
+  const pts = v.map(([i, y]) => `${((i / n) * (w - 4) + 2).toFixed(1)},${(invert ? ((y - min) / span) * (h - 4) + 2 : h - 2 - ((y - min) / span) * (h - 4)).toFixed(1)}`).join(" ");
+  return <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className={cn("overflow-visible text-secondary", className)} aria-hidden><polyline points={pts} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" /></svg>;
+}
+
+export function Chip({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <span className={cn("inline-flex items-center gap-1 rounded-md border border-border bg-surface px-1.5 py-0.5 text-[11px] text-secondary", className)}>{children}</span>;
+}
+
+/** Live status of a run: a progress bar while it runs. */
+export function RunProgress({ status, done, failed, total }: { status: string; done: number; failed: number; total: number }) {
+  const pct = total ? Math.round(((done + failed) / total) * 100) : 0;
+  if (status === "queued" || status === "running") {
+    return (
+      <div className="min-w-32">
+        <div className="flex items-center justify-between text-[11px] text-secondary"><span className="inline-flex items-center gap-1"><span className="size-1.5 animate-pulse rounded-full bg-accent" />Running {pct}%</span><span className="tabular-nums text-muted">{done + failed} / {total}</span></div>
+        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-muted"><div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${pct}%` }} /></div>
+        {failed > 0 && <p className="mt-0.5 text-[10px] text-negative">{failed} failed</p>}
+      </div>
+    );
+  }
+  const tone = status === "complete" ? "text-positive" : status === "partial" ? "text-warn" : status === "cancelled" ? "text-muted" : "text-negative";
+  const text = status === "complete" ? "Complete" : status === "partial" ? `Partly complete (${failed} failed)` : status === "cancelled" ? "Cancelled" : "Failed";
+  return <span className={cn("text-[11px] font-medium", tone)}>{text}</span>;
+}
+
+export const fmtDate = (iso: string | null | undefined, withTime = false) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", ...(withTime ? { hour: "numeric", minute: "2-digit" } : {}) }) : "—");
+export const fmtShort = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+export function downloadCsv(name: string, rows: (string | number | null | undefined)[][]) {
+  const esc = (v: string | number | null | undefined) => { const s = v == null ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const blob = new Blob([rows.map((r) => r.map(esc).join(",")).join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `${name.replace(/[^a-z0-9-_]+/gi, "-").toLowerCase()}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}

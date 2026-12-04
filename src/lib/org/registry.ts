@@ -135,6 +135,15 @@ export const INTEGRATIONS: IntegrationDef[] = [
     consoleUrl: "https://console.cloud.google.com/apis/credentials", docsUrl: "https://developers.google.com/speed/docs/insights/v5/get-started", testable: true,
   },
   {
+    id: "google_maps", name: "Google Maps Platform", category: "google",
+    description: "Maps JavaScript API, Places API (New) and Places API (Legacy) for the Google Business Rank Tracker: the interactive map, business search and Google Maps links.",
+    features: ["Google Business Rank Tracker map and grid editor", "Business search, Place ID and Google Maps link lookup"],
+    fields: [
+      f("GOOGLE_MAPS_API_KEY", "Google Maps API key", { help: "Allowed for Maps JavaScript API, Places API (New) and Places API (Legacy). It is used in the browser for the map, so restrict it to your app's address." }),
+    ],
+    consoleUrl: "https://console.cloud.google.com/google/maps-apis/credentials", docsUrl: "https://developers.google.com/maps/documentation/javascript/get-api-key", testable: true,
+  },
+  {
     id: "composio", name: "Composio", category: "google",
     description: "Handles the Google Analytics, Search Console and social media logins (OAuth) for each client, and reads their data.",
     features: ["Google Analytics 4", "Google Search Console", "Connected social accounts (Facebook, Instagram, Threads, TikTok, X, LinkedIn, Pinterest, YouTube)"],

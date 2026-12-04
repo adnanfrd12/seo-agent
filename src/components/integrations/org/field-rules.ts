@@ -9,7 +9,7 @@ export const MAX_VALUE = 8000;
 /** same rule as the database check and credentials.ts (CUSTOM_KEY) */
 export const KEY_RE = /^[A-Z][A-Z0-9_]{1,80}$/;
 const GOOGLE_CLIENT_ID = /^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/;
-const GOOGLE_KEYS = new Set(["GOOGLE_API_KEY", "PAGESPEED_API_KEY", "YOUTUBE_API_KEY"]);
+const GOOGLE_KEYS = new Set(["GOOGLE_API_KEY", "PAGESPEED_API_KEY", "YOUTUBE_API_KEY", "GOOGLE_MAPS_API_KEY"]);
 
 /** Trims, and drops an auth scheme pasted along with a token ("Token abc…", "Bearer abc…"). */
 export function normalizeValue(key: string, value: string): string {
