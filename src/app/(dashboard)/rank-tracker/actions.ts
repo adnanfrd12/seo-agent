@@ -180,7 +180,8 @@ export async function progressAction(scanIds: string[]): Promise<R<{ runs: Progr
   const list = ids(scanIds);
   if (!list.length) return { ok: true, runs: [] };
   const { data } = await admin.from("rt_runs").select("id, scan_id").eq("client_id", g.client.id).in("scan_id", list).in("status", ["queued", "running"]);
-  const per = Math.max(4000, Math.floor(18_000 / Math.max(1, data?.length ?? 1)));
+  // short slices so the page gets a fresh number every few seconds
+  const per = Math.max(3000, Math.floor(8_000 / Math.max(1, data?.length ?? 1)));
   await Promise.all((data ?? []).map((r) => pump(admin, r.id, per).catch(() => undefined)));
   const { data: after } = await admin.from("rt_runs").select("id, scan_id, status, total, done, failed, cost").eq("client_id", g.client.id).in("id", (data ?? []).map((r) => r.id));
   return { ok: true, runs: (after ?? []).map((r) => ({ runId: r.id, scanId: r.scan_id, status: r.status, total: r.total, done: r.done, failed: r.failed, cost: Number(r.cost) })) };

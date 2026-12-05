@@ -30,7 +30,7 @@ function loadMaps(key: string): Promise<any> {
 export interface MapDot { lat: number; lng: number; bg: string; text: string; label: string; faded?: boolean; title?: string }
 
 export function GMap({
-  apiKey, center, dots, selected, onDot, onMapClick, polygon, drawing, onCenterMove, selectBox, onSelectBox, fitKey, className, business, hidePin, children,
+  apiKey, center, dots, selected, onDot, onMapClick, polygon, drawing, onCenterMove, selectBox, onSelectBox, fitKey, className, business, hidePin, fitPad, children,
 }: {
   apiKey: string | null; center: { lat: number; lng: number } | null; dots: MapDot[]; selected?: number | null;
   onDot?: (i: number, shift: boolean) => void; onMapClick?: (lat: number, lng: number) => void;
@@ -38,7 +38,9 @@ export function GMap({
   /** drag on the map draws a box (turning points off), instead of panning */
   selectBox?: boolean; onSelectBox?: (b: { north: number; south: number; east: number; west: number }) => void;
   /** the map refits to the dots whenever this changes */
-  fitKey?: string; className?: string; business?: string | null; hidePin?: boolean; children?: React.ReactNode;
+  fitKey?: string; className?: string; business?: string | null; hidePin?: boolean;
+  /** room (px) to leave around the dots when fitting, e.g. for overlays */
+  fitPad?: { top: number; bottom: number; left: number; right: number }; children?: React.ReactNode;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<any>(null);
@@ -136,7 +138,7 @@ export function GMap({
     if (pts.length === 1) { map.current.setCenter(pts[0]); map.current.setZoom(13); return; }
     const b = new google.maps.LatLngBounds();
     pts.forEach((p) => b.extend(p));
-    const fit = () => map.current.fitBounds(b, { top: 60, bottom: 76, left: 24, right: 24 });
+    const fit = () => map.current.fitBounds(b, fitPad ?? 28);
     fit();
     // fit again when the map's box changes size (the page settling, the window or a panel resizing)
     let last = "", t: ReturnType<typeof setTimeout> | undefined;

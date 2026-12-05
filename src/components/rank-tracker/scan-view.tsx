@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { ArrowLeft, ChevronDown, ChevronRight, Columns2, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Link2, Loader2, MapPin, Play, Repeat, Search, Settings2, Share2, Table2, Trash2, Users } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Link2, Loader2, MapPin, Play, Repeat, Search, Settings2, Share2, Table2, Trash2, Users } from "lucide-react";
 import { cancelRunAction, competitorsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, spotAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote, SourceScope } from "@/components/dashboard/source";
 import type { Detail, ResultInfo, RunInfo } from "@/lib/rank-tracker/load";
@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { gridGif, gridPng, LineChart } from "./charts";
 import { GMap, type MapDot } from "./gmap";
 import { DotLegend, PointMap } from "./point-map";
+import { KeywordPicker } from "./keyword-picker";
 import { CompetitorsTab, HistoryTab, KeywordsTab, OverviewTab, SpotTab } from "./scan-tabs";
 import { downloadCsv, fmtDate, fmtShort, Menu, MenuItem, RunProgress } from "./ui";
 
@@ -64,17 +65,18 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const [live, setLive] = useState<{ status: string; done: number; failed: number; total: number } | null>(null);
   useEffect(() => {
     if (!active) return;
-    let alive = true;
+    // one check at a time (each one also moves the run on), then a short pause: checks never pile up behind each other
+    let alive = true, t: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
-      const r = await progressAction([s.id]);
-      if (!alive || !r.ok) return;
-      const p = r.runs.find((x) => x.runId === active.id);
+      const r = await progressAction([s.id]).catch(() => null);
+      if (!alive) return;
+      const p = r?.ok ? r.runs.find((x) => x.runId === active.id) : undefined;
       if (p) setLive(p);
-      if (!p || !["queued", "running"].includes(p.status)) router.refresh();
+      if (r?.ok && (!p || !["queued", "running"].includes(p.status))) { router.refresh(); return; }
+      t = setTimeout(tick, 2500);
     };
     tick();
-    const t = setInterval(tick, 5000);
-    return () => { alive = false; clearInterval(t); };
+    return () => { alive = false; clearTimeout(t); };
   }, [active, s.id, router]);
 
   // a different keyword, list or run clears the selected point
@@ -130,13 +132,14 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const cfg = run?.config;
   const unit = (s.unit as Unit) ?? "mi";
 
-  const kwRows = useMemo(() => d.keywords.map((k) => {
+  const allRows = useMemo(() => d.keywords.map((k) => {
     const rs = doneRuns.map((r) => res(r.id, k.id)).filter(Boolean) as ResultInfo[];
     const last = rs[0] ?? null, before = rs[1] ?? null;
     const lastRun = last ? doneRuns.find((r) => r.id === last.runId) : null;
     return { k, last, before, at: lastRun?.at ?? null, hist: [...rs].reverse().slice(-24), cfg: lastRun?.config ?? null };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }).filter((r) => r.k.keyword.toLowerCase().includes(kwQ.toLowerCase())).sort((a, b) => kwSort === "name" ? a.k.keyword.localeCompare(b.k.keyword) : ((kwSort === "worst" ? -1 : 1) * ((a.last?.agr ?? 99) - (b.last?.agr ?? 99)))), [d.keywords, doneRuns, list, kwQ, kwSort, index]);
+  }), [d.keywords, doneRuns, list, index]);
+  const kwRows = useMemo(() => allRows.filter((r) => r.k.keyword.toLowerCase().includes(kwQ.toLowerCase())).sort((a, b) => kwSort === "name" ? a.k.keyword.localeCompare(b.k.keyword) : ((kwSort === "worst" ? -1 : 1) * ((a.last?.agr ?? 99) - (b.last?.agr ?? 99)))), [allRows, kwQ, kwSort]);
 
   const ctx: ViewCtx = {
     d, canEdit, kwId: kw, list, run, cmp, res, doneRuns: runsFor, setRun: setRunId, setCmp: (id) => setCmpId(id), setKw, setTab, point, setPoint,
@@ -249,7 +252,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
           <section className="min-w-0 space-y-3">
             <div className="relative h-[min(70vh,640px)] min-h-[420px] overflow-hidden rounded-xl border border-border bg-surface">
               {cur || showing ? (
-                <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} hidePin={!pinOn} onDot={(i) => { setPoint(i); setTab("spot"); }}
+                <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} hidePin={!pinOn} fitPad={{ top: 104, bottom: 76, left: 24, right: 24 }} onDot={(i) => { setPoint(i); setTab("spot"); }}
                   fitKey={`${run?.id}-${pts.length}`} className="absolute inset-0" />
               ) : (
                 <div className="grid h-full place-items-center p-6 text-center text-sm text-secondary">
@@ -257,8 +260,16 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                     : d.keywords.length ? <div>No results for this keyword and list yet.{canEdit && <button type="button" onClick={() => runNow()} className="ml-1 font-semibold text-accent">Run now</button>}</div> : "Add keywords to start tracking."}
                 </div>
               )}
+              {/* keyword and run switcher */}
+              <div className="absolute left-2 top-2 z-20 flex max-w-[calc(100%-1rem)] items-center rounded-lg border border-border bg-surface/95 p-0.5 shadow-sm backdrop-blur">
+                <KeywordPicker rows={allRows} value={kw} onPick={(id) => { setKw(id); setRunId(null); setCmpId(undefined); }} scanId={s.id} canEdit={canEdit} act={act} onManage={() => setTab("keywords")} />
+                <span className="mx-0.5 h-5 w-px bg-hairline" />
+                <button type="button" aria-label="Older run" disabled={!run || runsFor.indexOf(run) >= runsFor.length - 1} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) + 1].id); setCmpId(undefined); }} className="grid size-8 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronLeft className="size-4" /></button>
+                <span className="whitespace-nowrap px-1 text-[12px]"><span className="mr-1 inline-block size-1.5 rounded-full bg-positive align-middle" /><b>{run ? fmtShort(run.at) : "No runs"}</b>{run && runsFor[0]?.id === run.id && <span className="text-muted"> latest run</span>}{cmp && <span className="text-muted"> · vs {fmtShort(cmp.at)}</span>}</span>
+                <button type="button" aria-label="Newer run" disabled={!run || runsFor.indexOf(run) <= 0} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) - 1].id); setCmpId(undefined); }} className="grid size-8 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronRight className="size-4" /></button>
+              </div>
               {/* toolbar */}
-              <div className="absolute left-2 right-2 top-2 z-10 flex items-start gap-2">
+              <div className="absolute left-2 right-2 top-[3.25rem] z-10 flex items-start gap-2">
                 <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-surface/95 p-0.5 shadow-sm backdrop-blur">
                   {canEdit && <button type="button" disabled={busy || !!active} onClick={() => runNow()} className={tbtn}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}Run now</button>}
                   <button type="button" disabled={!cur} onClick={mapPng} className={tbtn}><FileImage className="size-3.5" />PNG</button>
@@ -295,7 +306,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                 </div>
               </div>
               {showing && (
-                <div className="absolute left-1/2 top-14 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-surface/95 px-3 py-1 text-xs shadow">
+                <div className="absolute left-1/2 top-[6.25rem] z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-surface/95 px-3 py-1 text-xs shadow">
                   Showing <b className="max-w-56 truncate">{showing.name}</b>
                   <button type="button" onClick={() => setShowing(null)} className="font-medium text-accent">Back to you</button>
                 </div>
@@ -363,7 +374,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
           <div className="p-4">
             {tab === "overview" && <OverviewTab c={ctx} />}
             {tab === "competitors" && <CompetitorsTab c={ctx} />}
-            {tab === "keywords" && <KeywordsTab c={ctx} runKeyword={(id) => runNow({ keywordIds: [id] })} />}
+            {tab === "keywords" && <KeywordsTab c={ctx} runKeyword={(id) => runNow({ keywordIds: [id] })} runKeywords={(ids) => runNow({ keywordIds: ids })} />}
             {tab === "spot" && <SpotTab c={ctx} spot={spot} />}
             {tab === "history" && <HistoryTab c={ctx} />}
           </div>

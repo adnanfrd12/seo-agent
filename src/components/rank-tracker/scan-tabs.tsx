@@ -162,7 +162,7 @@ export function CompetitorsTab({ c }: { c: ViewCtx }) {
 }
 
 /* ------------------------------------------------------------------ Keywords */
-export function KeywordsTab({ c, runKeyword }: { c: ViewCtx; runKeyword: (id: string) => void }) {
+export function KeywordsTab({ c, runKeyword, runKeywords }: { c: ViewCtx; runKeyword: (id: string) => void; runKeywords: (ids: string[]) => void }) {
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<"" | "on" | "paused">("");
   const [tag, setTag] = useState("");
@@ -195,6 +195,7 @@ export function KeywordsTab({ c, runKeyword }: { c: ViewCtx; runKeyword: (id: st
       {sel.length > 0 && ed && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-sunken px-3 py-2 text-sm">
           <b>{sel.length} selected</b>
+          <button type="button" className="h-8 rounded-lg bg-foreground px-3 text-xs font-medium text-surface" onClick={() => runKeywords(sel)}>Run selected now</button>
           <button type="button" className="h-8 rounded-lg border border-border bg-surface px-3 text-xs font-medium" onClick={() => c.act(() => updateKeywordsAction(sel, { tracking: true }))}>Resume tracking</button>
           <button type="button" className="h-8 rounded-lg border border-border bg-surface px-3 text-xs font-medium" onClick={() => c.act(() => updateKeywordsAction(sel, { tracking: false }))}>Pause</button>
           <button type="button" className="h-8 rounded-lg border border-border bg-surface px-3 text-xs font-medium" onClick={() => { setTagFor(sel); setTagText(""); }}>Tag</button>

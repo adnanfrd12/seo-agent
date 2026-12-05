@@ -48,16 +48,19 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
   // poll open runs (this also moves them on: posts and collects searches)
   useEffect(() => {
     if (!runningKey) return;
-    let alive = true, finished = false;
+    // one check at a time, then a short pause, so checks never queue up behind each other
+    let alive = true, finished = false, t: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
-      const r = await progressAction(runningKey.split(","));
-      if (!alive || !r.ok) return;
-      setLive(Object.fromEntries(r.runs.map((x) => [x.scanId, x])));
-      if (r.runs.some((x) => !["queued", "running"].includes(x.status)) && !finished) { finished = true; router.refresh(); }
+      const r = await progressAction(runningKey.split(",")).catch(() => null);
+      if (!alive) return;
+      if (r?.ok) {
+        setLive(Object.fromEntries(r.runs.map((x) => [x.scanId, x])));
+        if (r.runs.some((x) => !["queued", "running"].includes(x.status)) && !finished) { finished = true; router.refresh(); }
+      }
+      t = setTimeout(tick, 3000);
     };
     tick();
-    const t = setInterval(tick, 6000);
-    return () => { alive = false; clearInterval(t); };
+    return () => { alive = false; clearTimeout(t); };
   }, [runningKey, router]);
 
   const allTags = useMemo(() => [...new Set(scans.flatMap((s) => s.tags))].sort(), [scans]);
