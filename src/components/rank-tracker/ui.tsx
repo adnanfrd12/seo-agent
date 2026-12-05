@@ -18,7 +18,7 @@ export function Menu({ trigger, children, align = "right", className, label }: {
   }, [open]);
   return (
     <div ref={ref} className="relative">
-      <button type="button" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)} className={className}>{trigger}</button>
+      <button type="button" aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen(!open)} className={className}>{trigger}</button>
       {open && <div className={cn("absolute top-full z-40 mt-1 min-w-48 rounded-lg border border-border bg-surface py-1 shadow-lg", align === "right" ? "right-0" : "left-0")}>{children(() => setOpen(false))}</div>}
     </div>
   );

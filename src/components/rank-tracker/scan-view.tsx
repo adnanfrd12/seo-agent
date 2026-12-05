@@ -182,7 +182,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
     const url = `${window.location.origin}/rank-tracker/${s.id}`;
     navigator.clipboard?.writeText(url).then(() => setMsg({ ok: true, text: "Link copied. Anyone on your team with access to this client can open it." }), () => setMsg({ ok: false, text: url }));
   };
-  const tbtn = "inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-1.5 md:px-1 text-[12px] font-medium text-foreground hover:bg-surface-muted disabled:opacity-40";
+  const tbtn = "inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-1.5 @5xl:px-1 text-[12px] font-medium text-foreground hover:bg-surface-muted disabled:opacity-40";
   const icon = "grid size-8 place-items-center rounded-md border border-border text-secondary hover:bg-surface-muted hover:text-foreground";
 
   return (
@@ -270,9 +270,9 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
 
           {/* right: the map with its toolbar and info box, then the runs */}
           <section className="min-w-0">
-            <div className={cn("relative h-[min(64vh,600px)] min-h-[400px] overflow-hidden border border-border bg-surface", doneRuns.length ? "rounded-t-xl" : "rounded-xl")}>
+            <div className={cn("@container relative h-[min(64vh,600px)] min-h-[400px] overflow-hidden border border-border bg-surface", doneRuns.length ? "rounded-t-xl" : "rounded-xl")}>
               {cur || showing ? (
-                <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} hidePin={!pinOn} fitPad={narrow ? { top: 96, bottom: 16, left: 12, right: 12 } : { top: 104, bottom: 76, left: 24, right: 24 }} onDot={(i) => { setPoint(i); setTab("spot"); }}
+                <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} hidePin={!pinOn} fitPad={narrow ? { top: 136, bottom: 16, left: 12, right: 12 } : { top: 60, bottom: 76, left: 24, right: 24 }} onDot={(i) => { setPoint(i); setTab("spot"); }}
                   fitKey={`${run?.id}-${pts.length}`} className="absolute inset-0" />
               ) : (
                 <div className="grid h-full place-items-center p-6 text-center text-sm text-secondary">
@@ -280,21 +280,20 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                     : d.keywords.length ? <div>No results for this keyword and list yet.{canEdit && <button type="button" onClick={() => runNow()} className="ml-1 font-semibold text-accent">Run now</button>}</div> : "Add keywords to start tracking."}
                 </div>
               )}
-              {/* keyword and run switcher */}
-              <div className="absolute left-2 top-2 z-20 flex max-w-[calc(100%-1rem)] items-center rounded-lg border border-border bg-surface/95 p-0.5 shadow-sm backdrop-blur">
-                <KeywordPicker rows={allRows} value={kw} onPick={(id) => { setKw(id); setRunId(null); setCmpId(undefined); }} canEdit={canEdit} addKeywords={addKeywords} onManage={() => setTab("keywords")} />
-                <span className="mx-0.5 h-5 w-px bg-hairline" />
-                <button type="button" aria-label="Older run" disabled={!run || runsFor.indexOf(run) >= runsFor.length - 1} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) + 1].id); setCmpId(undefined); }} className="grid size-8 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronLeft className="size-4" /></button>
-                <span className="whitespace-nowrap px-1 text-[12px]"><span className="mr-1 inline-block size-1.5 rounded-full bg-positive align-middle" /><b>{run ? fmtShort(run.at) : "No runs"}</b>{run && runsFor[0]?.id === run.id && <span className="hidden text-muted sm:inline"> latest run</span>}{cmp && <span className="hidden text-muted sm:inline"> · vs {fmtShort(cmp.at)}</span>}</span>
-                <button type="button" aria-label="Newer run" disabled={!run || runsFor.indexOf(run) <= 0} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) - 1].id); setCmpId(undefined); }} className="grid size-8 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronRight className="size-4" /></button>
-              </div>
-              {/* toolbar */}
-              <div className="absolute left-2 right-2 top-[3.25rem] z-10 flex items-start gap-2">
-                <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-surface/95 p-0.5 shadow-sm backdrop-blur">
-                  {canEdit && <button type="button" disabled={busy || !!active} onClick={() => runNow()} className={tbtn}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}<span className="hidden md:inline">Run now</span></button>}
-                  <button type="button" disabled={!cur} onClick={mapPng} className={tbtn}><FileImage className="size-3.5" /><span className="hidden md:inline">PNG</span></button>
-                  <button type="button" disabled={!cur} onClick={mapCsv} className={tbtn}><FileSpreadsheet className="size-3.5" /><span className="hidden md:inline">CSV</span></button>
-                  <Menu label="GIF" align="left" className={tbtn} trigger={<><Film className="size-3.5" /><span className="hidden md:inline">GIF</span><ChevronDown className="size-3" /></>}>
+              {/* one bar: keyword and run switcher, the tools, pin and ranks toggles (button labels show when the map is wide) */}
+              <div className="absolute left-2 right-2 top-2 z-20 flex flex-wrap items-center gap-1.5">
+                <div className="flex min-w-0 shrink items-center rounded-lg border border-border bg-surface/95 p-0.5 shadow-sm backdrop-blur">
+                  <KeywordPicker rows={allRows} value={kw} onPick={(id) => { setKw(id); setRunId(null); setCmpId(undefined); }} canEdit={canEdit} addKeywords={addKeywords} onManage={() => setTab("keywords")} />
+                  <span className="mx-0.5 h-5 w-px bg-hairline" />
+                  <button type="button" aria-label="Older run" disabled={!run || runsFor.indexOf(run) >= runsFor.length - 1} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) + 1].id); setCmpId(undefined); }} className="grid size-8 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronLeft className="size-4" /></button>
+                  <span className="whitespace-nowrap px-1 text-[12px]"><span className="mr-1 inline-block size-1.5 rounded-full bg-positive align-middle" /><b>{run ? fmtShort(run.at) : "No runs"}</b>{run && runsFor[0]?.id === run.id && <span className="hidden text-muted @4xl:inline"> latest run</span>}{cmp && <span className="hidden text-muted @4xl:inline"> · vs {fmtShort(cmp.at)}</span>}</span>
+                  <button type="button" aria-label="Newer run" disabled={!run || runsFor.indexOf(run) <= 0} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) - 1].id); setCmpId(undefined); }} className="grid size-8 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronRight className="size-4" /></button>
+                </div>
+                <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-surface/95 p-0.5 shadow-sm backdrop-blur">
+                  {canEdit && <button type="button" title="Run now" disabled={busy || !!active} onClick={() => runNow()} className={tbtn}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}<span className="hidden @5xl:inline">Run now</span></button>}
+                  <button type="button" title="PNG" disabled={!cur} onClick={mapPng} className={tbtn}><FileImage className="size-3.5" /><span className="hidden @5xl:inline">PNG</span></button>
+                  <button type="button" title="CSV" disabled={!cur} onClick={mapCsv} className={tbtn}><FileSpreadsheet className="size-3.5" /><span className="hidden @5xl:inline">CSV</span></button>
+                  <Menu label="GIF" align="left" className={tbtn} trigger={<><Film className="size-3.5" /><span className="hidden @5xl:inline">GIF</span><ChevronDown className="size-3" /></>}>
                     {(close) => <>
                       <MenuItem disabled={runsFor.length < 2} onClick={() => { close(); gif(runsFor.length); }}>All {runsFor.length} runs of this keyword</MenuItem>
                       <MenuItem disabled={runsFor.length < 2} onClick={() => { close(); gif(6); }}>Last 6 runs</MenuItem>
@@ -302,16 +301,16 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                     </>}
                   </Menu>
                   {canEdit && (
-                    <Menu label="Repeat" align="left" className={tbtn} trigger={<><Repeat className="size-3.5" /><span className="hidden md:inline">Repeat</span></>}>
+                    <Menu label="Repeat" align="left" className={tbtn} trigger={<><Repeat className="size-3.5" /><span className="hidden @5xl:inline">Repeat</span></>}>
                       {(close) => <>
                         <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}>Change schedule ({freqLabel(s.schedule?.freq)})</MenuItem>
                         <MenuItem onClick={() => { close(); act(() => duplicateScanAction(s.id)); }}>Duplicate as a new scan</MenuItem>
                       </>}
                     </Menu>
                   )}
-                  <button type="button" onClick={share} className={tbtn}><Share2 className="size-3.5" /><span className="hidden md:inline">Share</span></button>
-                  {canEdit && <button type="button" onClick={() => setConfirmDel(true)} className={cn(tbtn, "text-negative")}><Trash2 className="size-3.5" /><span className="hidden md:inline">Delete</span></button>}
-                  <Menu label="Competitors" align="left" className={tbtn} trigger={<><Users className="size-3.5" /><span className="hidden md:inline">Competitors</span><ChevronDown className="size-3" /></>}>
+                  <button type="button" title="Share" onClick={share} className={tbtn}><Share2 className="size-3.5" /><span className="hidden @5xl:inline">Share</span></button>
+                  {canEdit && <button type="button" title="Delete" onClick={() => setConfirmDel(true)} className={cn(tbtn, "text-negative")}><Trash2 className="size-3.5" /><span className="hidden @5xl:inline">Delete</span></button>}
+                  <Menu label="Competitors" align="left" className={tbtn} trigger={<><Users className="size-3.5" /><span className="hidden @5xl:inline">Competitors</span><ChevronDown className="size-3" /></>}>
                     {(close) => <div className="max-h-80 w-72 overflow-y-auto">
                       {showing && <MenuItem onClick={() => { close(); setShowing(null); }}><b>Back to {s.business.name}</b></MenuItem>}
                       {comps === null ? <p className="px-3 py-2 text-sm text-muted">Loading…</p> : !comps.length ? <p className="px-3 py-2 text-sm text-muted">No competitors in this run.</p>
@@ -326,7 +325,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                 </div>
               </div>
               {showing && (
-                <div className="absolute left-1/2 top-[6.25rem] z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-surface/95 px-3 py-1 text-xs shadow">
+                <div className="absolute left-1/2 top-[3.5rem] z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-surface/95 px-3 py-1 text-xs shadow">
                   Showing <b className="max-w-56 truncate">{showing.name}</b>
                   <button type="button" onClick={() => setShowing(null)} className="font-medium text-accent">Back to you</button>
                 </div>
