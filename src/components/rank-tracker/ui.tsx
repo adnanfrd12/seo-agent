@@ -1,26 +1,46 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { avgTone } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
 
-/** A small popover menu: a button, and a panel that closes on an outside click or Escape. */
+/**
+ * A small popover menu: a button, and a panel that closes on an outside click, Escape, scrolling or resizing.
+ * The panel is drawn in a layer of its own (a portal on <body>), so a scrolling table or the map never clips it;
+ * it opens upwards when there is more room above the button.
+ */
 export function Menu({ trigger, children, align = "right", className, label }: { trigger: React.ReactNode; children: (close: () => void) => React.ReactNode; align?: "left" | "right"; className?: string; label: string }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<React.CSSProperties | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const open = pos !== null;
   useEffect(() => {
     if (!open) return;
-    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const close = () => setPos(null);
+    const away = (e: MouseEvent) => { const t = e.target as Node; if (!btn.current?.contains(t) && !panel.current?.contains(t)) close(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    const scroll = (e: Event) => { if (!panel.current?.contains(e.target as Node)) close(); };
     document.addEventListener("mousedown", away); document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+    window.addEventListener("scroll", scroll, true); window.addEventListener("resize", close);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); window.removeEventListener("scroll", scroll, true); window.removeEventListener("resize", close); };
   }, [open]);
+  function toggle() {
+    if (open || !btn.current) return setPos(null);
+    const r = btn.current.getBoundingClientRect(), below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+    const up = below < 240 && above > below;
+    setPos({
+      position: "fixed", zIndex: 60, maxHeight: Math.max(160, (up ? above : below) - 4), overflowY: "auto",
+      ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }),
+      ...(align === "right" ? { right: Math.max(8, window.innerWidth - r.right) } : { left: Math.max(8, r.left) }),
+    });
+  }
   return (
-    <div ref={ref} className="relative">
-      <button type="button" aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen(!open)} className={className}>{trigger}</button>
-      {open && <div className={cn("absolute top-full z-40 mt-1 min-w-48 rounded-lg border border-border bg-surface py-1 shadow-lg", align === "right" ? "right-0" : "left-0")}>{children(() => setOpen(false))}</div>}
-    </div>
+    <>
+      <button ref={btn} type="button" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={toggle} className={className}>{trigger}</button>
+      {pos && createPortal(<div ref={panel} role="menu" style={pos} className="min-w-48 rounded-lg border border-border bg-surface py-1 shadow-lg">{children(() => setPos(null))}</div>, document.body)}
+    </>
   );
 }
 export function MenuItem({ onClick, children, danger, disabled }: { onClick: () => void; children: React.ReactNode; danger?: boolean; disabled?: boolean }) {
