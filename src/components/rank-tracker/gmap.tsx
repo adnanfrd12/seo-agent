@@ -50,6 +50,7 @@ export function GMap({
   useEffect(() => { handlers.current = { onDot, onMapClick, onCenterMove, onSelectBox, drawing, selectBox }; });
   const [error, setError] = useState<string | null>(apiKey ? null : "Add the Google Maps API key (Settings → Integrations → Google Maps Platform) to show the interactive map.");
   const [ready, setReady] = useState(false);
+  const [zoomLevel, setZoomLevel] = useState(0);
 
   useEffect(() => {
     if (!apiKey || !el.current) return;
@@ -61,6 +62,7 @@ export function GMap({
         center: center ?? { lat: 39.5, lng: -98.35 }, zoom: center ? 12 : 4, mapTypeControl: false, streetViewControl: false, fullscreenControl: true,
         clickableIcons: false, gestureHandling: "greedy", styles: [{ featureType: "poi", elementType: "labels.icon", stylers: [{ visibility: "off" }] }],
       });
+      map.current.addListener("zoom_changed", () => setZoomLevel(map.current.getZoom() ?? 0));
       map.current.addListener("click", (e: any) => handlers.current.onMapClick?.(e.latLng.lat(), e.latLng.lng()));
       // drag-select: a rectangle while the mouse is held (selectBox mode)
       let start: any = null, rect: any = null;
@@ -82,18 +84,26 @@ export function GMap({
     if (!ready) return;
     const google = g.current;
     markers.current.forEach((m) => m.setMap(null));
+    // dot size follows the on-screen gap between neighbouring points, so a dense grid never overlaps
     const n = dots.length;
-    const scale = n > 300 ? 8 : n > 170 ? 9.5 : n > 100 ? 11 : 13;
+    let scale = n > 300 ? 8 : n > 170 ? 9.5 : n > 100 ? 11 : 13;
+    if (n > 1 && zoomLevel) {
+      const k = 256 * 2 ** zoomLevel / 256;
+      const px = (d: MapDot) => { const s = Math.sin((d.lat * Math.PI) / 180); return { x: ((d.lng + 180) / 360) * 256 * k, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256 * k }; };
+      const a = px(dots[0]);
+      const gap = Math.min(...dots.slice(1).map((d) => { const b = px(d); return Math.hypot(b.x - a.x, b.y - a.y); }));
+      if (gap > 0) scale = Math.max(5, Math.min(14, gap * 0.45));
+    }
     markers.current = dots.map((d, i) => {
       const m = new google.maps.Marker({
         map: map.current, position: { lat: d.lat, lng: d.lng }, title: d.title, zIndex: selected === i ? 1000 : 10 + i, optimized: true,
         icon: { path: google.maps.SymbolPath.CIRCLE, scale: selected === i ? scale + 3 : scale, fillColor: d.bg, fillOpacity: d.faded ? 0.35 : 1, strokeColor: selected === i ? "#2563eb" : "#ffffff", strokeWeight: selected === i ? 3 : 1.5 },
-        label: d.label ? { text: d.label, color: d.faded ? "#64748b" : d.text, fontSize: `${Math.round(scale * 0.85)}px`, fontWeight: "600" } : null,
+        label: d.label && scale >= 7 ? { text: d.label, color: d.faded ? "#64748b" : d.text, fontSize: `${Math.max(9, Math.round(scale * 0.85))}px`, fontWeight: "600" } : null,
       });
       m.addListener("click", (e: any) => handlers.current.onDot?.(i, !!e?.domEvent?.shiftKey));
       return m;
     });
-  }, [ready, dots, selected]);
+  }, [ready, dots, selected, zoomLevel]);
 
   // business pin (draggable when the parent moves the grid)
   useEffect(() => {
@@ -126,7 +136,18 @@ export function GMap({
     if (pts.length === 1) { map.current.setCenter(pts[0]); map.current.setZoom(13); return; }
     const b = new google.maps.LatLngBounds();
     pts.forEach((p) => b.extend(p));
-    map.current.fitBounds(b, 36);
+    const fit = () => map.current.fitBounds(b, { top: 60, bottom: 76, left: 24, right: 24 });
+    fit();
+    // fit again when the map's box changes size (the page settling, the window or a panel resizing)
+    let last = "", t: ReturnType<typeof setTimeout> | undefined;
+    const ro = new ResizeObserver(([e]) => {
+      const k = `${Math.round(e.contentRect.width)}x${Math.round(e.contentRect.height)}`;
+      if (k === last) return;
+      last = k;
+      clearTimeout(t); t = setTimeout(fit, 150);
+    });
+    if (el.current) ro.observe(el.current);
+    return () => { ro.disconnect(); clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, fitKey]);
 
