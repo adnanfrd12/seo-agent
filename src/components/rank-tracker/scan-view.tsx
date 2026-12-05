@@ -363,13 +363,13 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                   {[...runsFor].reverse().map((r) => {
                     const x = res(r.id), on = picked.includes(r.id), cur = run?.id === r.id;
                     return (
-                      <div key={r.id} className={cn("relative w-[78px] shrink-0 snap-start rounded-lg border p-1 transition-colors", cur ? "border-[#2563eb] bg-[#2563eb]/[0.06] ring-1 ring-[#2563eb]/30" : "border-border hover:border-foreground/30")}>
+                      <div key={r.id} className={cn("relative w-[104px] shrink-0 snap-start rounded-lg border p-1.5 sm:w-[124px] transition-colors", cur ? "border-[#2563eb] bg-[#2563eb]/[0.06] ring-1 ring-[#2563eb]/30" : "border-border hover:border-foreground/30")}>
                         <button type="button" onClick={() => { setRunId(r.id); setCmpId(undefined); }} aria-current={cur} className="block w-full text-center" title={`${fmtDate(r.at, true)} · AGR ${x?.agr?.toFixed(2) ?? "—"} · ATGR ${x?.atgr?.toFixed(2) ?? "—"} · SoLV ${x?.solv?.toFixed(0) ?? 0}%`}>
                           {x ? <PointMap points={r.config.points} ranks={x.ranks} labels={false} dot={Math.min(18, 88 / Math.max(2, Math.sqrt(r.config.points.length) - 1))} className="aspect-square rounded" /> : <span className="grid aspect-square place-items-center rounded bg-surface-muted text-[10px] text-muted">—</span>}
-                          <p className="mt-1 text-[11px] font-semibold leading-tight">{fmtShort(r.at)}</p>
-                          <p className="text-[10px] leading-tight text-muted">{new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</p>
+                          <p className="mt-1.5 text-[12px] font-semibold leading-tight">{fmtShort(r.at)}</p>
+                          <p className="text-[11px] leading-tight text-muted">{new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</p>
                         </button>
-                        <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-1.5 top-1.5 size-3.5 rounded-sm bg-surface accent-[#2563eb]" />
+                        <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-2 top-2 size-4 rounded-sm bg-surface accent-[#2563eb]" />
                       </div>
                     );
                   })}
