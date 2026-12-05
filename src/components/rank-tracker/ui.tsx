@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { avgTone } from "@/lib/rank-tracker/shared";
@@ -26,6 +26,15 @@ export function Menu({ trigger, children, align = "right", className, label }: {
     window.addEventListener("scroll", scroll, true); window.addEventListener("resize", close);
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); window.removeEventListener("scroll", scroll, true); window.removeEventListener("resize", close); };
   }, [open]);
+  // once drawn, nudge the panel back inside the window if it is wider than the room beside the button
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+    if (r.right > vw - 8) { el.style.right = "8px"; el.style.left = "auto"; }
+    else if (r.left < 8) { el.style.left = "8px"; el.style.right = "auto"; }
+    el.style.maxWidth = `${vw - 16}px`;
+  }, [pos]);
   function toggle() {
     if (open || !btn.current) return setPos(null);
     const r = btn.current.getBoundingClientRect(), below = window.innerHeight - r.bottom - 8, above = r.top - 8;
