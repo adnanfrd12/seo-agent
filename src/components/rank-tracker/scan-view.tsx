@@ -251,8 +251,8 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
           </aside>
 
           {/* right: the map with its toolbar and info box, then the runs */}
-          <section className="min-w-0 space-y-3">
-            <div className="relative h-[min(70vh,640px)] min-h-[420px] overflow-hidden rounded-xl border border-border bg-surface">
+          <section className="min-w-0">
+            <div className={cn("relative h-[min(64vh,600px)] min-h-[400px] overflow-hidden border border-border bg-surface", doneRuns.length ? "rounded-t-xl" : "rounded-xl")}>
               {cur || showing ? (
                 <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} hidePin={!pinOn} fitPad={narrow ? { top: 96, bottom: 16, left: 12, right: 12 } : { top: 104, bottom: 76, left: 24, right: 24 }} onDot={(i) => { setPoint(i); setTab("spot"); }}
                   fitKey={`${run?.id}-${pts.length}`} className="absolute inset-0" />
@@ -338,39 +338,40 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
               </div>
             )}
 
-            {/* runs */}
+            {/* runs: every run of this keyword, oldest to newest; click one to show it on the map, tick up to 4 to compare */}
             {doneRuns.length > 0 && (
-              <div className="rounded-xl border border-border bg-surface p-2">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 pb-2 text-[12px] text-secondary">
+              <div className="rounded-b-xl border border-t-0 border-border bg-surface">
+                <div className="flex snap-x gap-2 overflow-x-auto p-2">
+                  {!runsFor.length && <p className="px-2 py-6 text-sm text-muted">This keyword hasn&apos;t been searched in a run yet.</p>}
+                  {[...runsFor].reverse().map((r) => {
+                    const x = res(r.id), on = picked.includes(r.id), cur = run?.id === r.id;
+                    return (
+                      <div key={r.id} className={cn("relative w-[78px] shrink-0 snap-start rounded-lg border p-1 transition-colors", cur ? "border-[#2563eb] bg-[#2563eb]/[0.06] ring-1 ring-[#2563eb]/30" : "border-border hover:border-foreground/30")}>
+                        <button type="button" onClick={() => { setRunId(r.id); setCmpId(undefined); }} aria-current={cur} className="block w-full text-center" title={`${fmtDate(r.at, true)} · AGR ${x?.agr?.toFixed(2) ?? "—"} · ATGR ${x?.atgr?.toFixed(2) ?? "—"} · SoLV ${x?.solv?.toFixed(0) ?? 0}%`}>
+                          {x ? <PointMap points={r.config.points} ranks={x.ranks} labels={false} dot={Math.min(18, 88 / Math.max(2, Math.sqrt(r.config.points.length) - 1))} className="aspect-square rounded" /> : <span className="grid aspect-square place-items-center rounded bg-surface-muted text-[10px] text-muted">—</span>}
+                          <p className="mt-1 text-[11px] font-semibold leading-tight">{fmtShort(r.at)}</p>
+                          <p className="text-[10px] leading-tight text-muted">{new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</p>
+                        </button>
+                        <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-1.5 top-1.5 size-3.5 rounded-sm bg-surface accent-[#2563eb]" />
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-hairline px-3 py-2 text-[12px] text-secondary">
                   <select value={list} onChange={(e) => { setList(e.target.value as List); setRunId(null); setCmpId(undefined); }} className="h-7 rounded-md border border-border bg-surface px-1.5 text-[12px] font-medium" aria-label="Result set">
                     {LISTS.map((l) => <option key={l.id} value={l.id} disabled={!s.lists.includes(l.id) && !d.results.some((r) => r.list === l.id)}>{l.label}</option>)}
                   </select>
                   <label className="inline-flex items-center gap-1.5">Compare with
-                    <select value={cmp?.id ?? ""} onChange={(e) => setCmpId(e.target.value || null)} className="h-7 rounded-md border border-border bg-surface px-1.5 text-[12px]" aria-label="Compare with">
+                    <select value={cmp?.id ?? ""} onChange={(e) => setCmpId(e.target.value || null)} className="h-7 max-w-40 rounded-md border border-border bg-surface px-1.5 text-[12px]" aria-label="Compare with">
                       <option value="">No comparison</option>
                       {runsFor.filter((r) => r.id !== run?.id).map((r) => <option key={r.id} value={r.id}>{fmtDate(r.at, true)}</option>)}
                     </select>
                   </label>
                   <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={showDelta} disabled={!cmp} onChange={(e) => setShowDelta(e.target.checked)} className="accent-foreground" />Show change per point</label>
+                  <DotLegend className="hidden xl:flex" />
                   <span className="ml-auto">{picked.length ? `${picked.length} selected` : "Tick runs to compare them side by side"}</span>
                   <Link href={`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}&runs=${(picked.length >= 2 ? picked : run && cmp ? [cmp.id, run.id] : []).join(",")}`} aria-disabled={picked.length === 1} className={cn("inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 font-medium text-foreground hover:bg-surface-muted", picked.length === 1 && "pointer-events-none opacity-40")}><Columns2 className="size-3.5" />Compare</Link>
                 </div>
-                <div className="flex snap-x gap-2 overflow-x-auto pb-1">
-                  {runsFor.slice(0, 36).reverse().map((r) => {
-                    const x = res(r.id), on = picked.includes(r.id);
-                    return (
-                      <div key={r.id} className={cn("relative w-[84px] shrink-0 snap-start rounded-lg border p-1", run?.id === r.id ? "border-[#2563eb] ring-1 ring-[#2563eb]/40" : "border-border hover:border-foreground/30")}>
-                        <button type="button" onClick={() => { setRunId(r.id); setCmpId(undefined); }} className="block w-full text-center" title={`AGR ${x?.agr?.toFixed(2) ?? "—"} · SoLV ${x?.solv?.toFixed(0) ?? 0}%`}>
-                          {x && <PointMap points={r.config.points} ranks={x.ranks} labels={false} className="rounded" />}
-                          <p className="mt-1 text-[11px] font-medium">{fmtShort(r.at)}</p>
-                          <p className="text-[10px] text-muted">{new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</p>
-                        </button>
-                        <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-1.5 top-1.5 size-3.5 accent-[#2563eb]" />
-                      </div>
-                    );
-                  })}
-                </div>
-                <DotLegend className="mt-2 px-1" />
               </div>
             )}
           </section>
@@ -438,7 +439,13 @@ function TermCard({ row, on, metric, setMetric, onPick }: { row: KwRow; on: bool
 function AreaSpark({ values, invert }: { values: (number | null)[]; invert: boolean }) {
   const v = values.map((x, i) => [i, x] as const).filter((p): p is readonly [number, number] => p[1] != null);
   const W = 260, H = 34;
-  if (v.length < 2) return <p className="mt-1.5 h-[34px] text-[11px] leading-[34px] text-faint">{v.length ? "1 run so far" : ""}</p>;
+  if (!v.length) return <p className="mt-1.5 h-[34px] text-[11px] leading-[34px] text-faint">No runs yet</p>;
+  if (v.length === 1) return (
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="mt-1.5 h-[34px] w-full" aria-label="1 run so far"><title>1 run so far</title>
+      <rect x={0} y={H / 2} width={W} height={H / 2} fill="#14b8a6" fillOpacity={0.15} />
+      <line x1={0} x2={W} y1={H / 2} y2={H / 2} stroke="#14b8a6" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
   const ys = v.map((p) => p[1]), min = Math.min(...ys), max = Math.max(...ys), span = max - min || 1, n = values.length - 1 || 1;
   const xy = v.map(([i, y]) => [(i / n) * W, invert ? 3 + ((y - min) / span) * (H - 6) : H - 3 - ((y - min) / span) * (H - 6)] as const);
   const line = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
