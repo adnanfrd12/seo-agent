@@ -148,7 +148,7 @@ export function CompetitorsTab({ c }: { c: ViewCtx }) {
                 <td className="px-3 py-2.5 tabular-nums">{r.points} pts</td>
                 <td className="whitespace-nowrap px-3 py-2.5">{r.isYou ? "You" : r.distanceM != null ? fmtDist(r.distanceM, unit) : "—"}</td>
                 <td className="px-3 py-2.5 text-xs">{r.category ?? "—"}</td>
-                <td className="px-3 py-2.5 text-xs capitalize">{r.hours?.replace(/_/g, " ") ?? "—"}</td>
+                <td className="px-3 py-2.5 text-xs capitalize">{r.hours ? (r.hours === "close" ? "closed" : r.hours.replace(/_/g, " ")) : "—"}</td>
               </tr>
             ))}
           </tbody>
