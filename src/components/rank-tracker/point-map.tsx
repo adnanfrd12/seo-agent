@@ -15,11 +15,13 @@ const fx = (n: number) => n.toFixed(3);
  * tiles) fitted to the points, with a ranked dot per point. Works for any shape (square, circle, drawn area).
  * `ranks[i]` belongs to `points[i]`: a number, null (not in the top 20) or -1 (not searched).
  */
-export function PointMap({ points, ranks, labels = true, center, selected, onPoint, className, dot = "auto", delta }: {
+export function PointMap({ points, ranks, labels = true, center, selected, onPoint, className, dot = "auto", delta, plain = false }: {
   points: { lat: number; lng: number }[]; ranks: (number | null)[]; labels?: boolean; center?: { lat: number; lng: number } | null;
   selected?: number | null; onPoint?: (i: number) => void; className?: string; dot?: "auto" | number;
   /** per point: rank change (positive = moved up), shown instead of the rank */
   delta?: (number | null)[] | null;
+  /** just the dots on a light background, no map tiles */
+  plain?: boolean;
 }) {
   if (!points.length) return <div className={cn("grid aspect-square place-items-center rounded-lg bg-surface-muted text-xs text-muted", className)}>No points</div>;
   const lats = points.map((p) => p.lat), lngs = points.map((p) => p.lng);
@@ -45,8 +47,8 @@ export function PointMap({ points, ranks, labels = true, center, selected, onPoi
   const size = dot === "auto" ? Math.max(4.2, Math.min(9, 62 / Math.max(3, n))) : dot;
   const home = center ? (() => { const w = world(center.lat, center.lng, z); return { x: ((w.x - left) / view) * 100, y: ((w.y - top) / view) * 100 }; })() : null;
   return (
-    <div className={cn("relative aspect-square overflow-hidden rounded-lg bg-[#eef0ea] [container-type:inline-size]", className)}>
-      {tiles.map((t) => (
+    <div className={cn("relative aspect-square overflow-hidden rounded-lg [container-type:inline-size]", plain ? "bg-[#eaf5ea]" : "bg-[#eef0ea]", className)}>
+      {!plain && tiles.map((t) => (
         // eslint-disable-next-line @next/next/no-img-element
         <img key={t.key} src={t.src} alt="" draggable={false} loading="lazy" className="pointer-events-none absolute max-w-none select-none opacity-90 saturate-[.55]" style={{ left: `${fx(t.l)}%`, top: `${fx(t.t)}%`, width: `${fx(t.w)}%`, height: `${fx(t.w)}%` }} />
       ))}
@@ -65,7 +67,7 @@ export function PointMap({ points, ranks, labels = true, center, selected, onPoi
           </Tag>
         );
       })}
-      <span className="pointer-events-none absolute bottom-0.5 right-1 text-[8px] text-black/45">© OpenStreetMap</span>
+      {!plain && <span className="pointer-events-none absolute bottom-0.5 right-1 text-[8px] text-black/45">© OpenStreetMap</span>}
     </div>
   );
 }

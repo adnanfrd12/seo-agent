@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the Google Maps JavaScript API is loaded at runtime, without type packages */
 
 import { useEffect, useRef, useState } from "react";
+import { Layers, LocateFixed, Maximize, Scan } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -14,6 +15,11 @@ function loadMaps(key: string): Promise<any> {
   const w = window as any;
   if (w.google?.maps?.Map) return Promise.resolve(w.google);
   if (loading) return loading;
+  // open the connections to the map servers early, so the first tiles arrive sooner
+  for (const href of ["https://maps.googleapis.com", "https://maps.gstatic.com", "https://fonts.gstatic.com"]) {
+    if (document.querySelector(`link[rel="preconnect"][href="${href}"]`)) continue;
+    const l = document.createElement("link"); l.rel = "preconnect"; l.href = href; l.crossOrigin = ""; document.head.appendChild(l);
+  }
   loading = new Promise((resolve, reject) => {
     const cb = `__rtMaps${Date.now()}`;
     w[cb] = () => { resolve(w.google); delete w[cb]; };
@@ -27,10 +33,13 @@ function loadMaps(key: string): Promise<any> {
   return loading;
 }
 
+/** the colour of land on the road map: shown before the tiles load and in gaps while zooming, instead of Google's grey */
+const LAND = "#eef0ea";
+
 export interface MapDot { lat: number; lng: number; bg: string; text: string; label: string; faded?: boolean; title?: string }
 
 export function GMap({
-  apiKey, center, dots, selected, onDot, onMapClick, polygon, drawing, onCenterMove, selectBox, onSelectBox, fitKey, className, business, hidePin, fitPad, children,
+  apiKey, center, dots, selected, onDot, onMapClick, polygon, drawing, onCenterMove, selectBox, onSelectBox, fitKey, className, business, hidePin, fitPad, controls, children,
 }: {
   apiKey: string | null; center: { lat: number; lng: number } | null; dots: MapDot[]; selected?: number | null;
   onDot?: (i: number, shift: boolean) => void; onMapClick?: (lat: number, lng: number) => void;
@@ -40,9 +49,13 @@ export function GMap({
   /** the map refits to the dots whenever this changes */
   fitKey?: string; className?: string; business?: string | null; hidePin?: boolean;
   /** room (px) to leave around the dots when fitting, e.g. for overlays */
-  fitPad?: { top: number; bottom: number; left: number; right: number }; children?: React.ReactNode;
+  fitPad?: { top: number; bottom: number; left: number; right: number };
+  /** the map buttons down the right side: map type, go to the business, fit the grid, full screen */
+  controls?: boolean; children?: React.ReactNode;
 }) {
   const el = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const fitRef = useRef<() => void>(() => {});
   const map = useRef<any>(null);
   const g = useRef<any>(null);
   const markers = useRef<any[]>([]);
@@ -52,6 +65,8 @@ export function GMap({
   useEffect(() => { handlers.current = { onDot, onMapClick, onCenterMove, onSelectBox, drawing, selectBox }; });
   const [error, setError] = useState<string | null>(apiKey ? null : "Add the Google Maps API key (Settings → Integrations → Google Maps Platform) to show the interactive map.");
   const [ready, setReady] = useState(false);
+  // the map stays hidden behind a soft placeholder until its first tiles are drawn, so the grey Google canvas never shows
+  const [shown, setShown] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(0);
 
   useEffect(() => {
@@ -61,8 +76,8 @@ export function GMap({
       if (!alive || !el.current || map.current) return;
       g.current = google;
       map.current = new google.maps.Map(el.current, {
-        center: center ?? { lat: 39.5, lng: -98.35 }, zoom: center ? 12 : 4, mapTypeControl: false, streetViewControl: false, fullscreenControl: true,
-        clickableIcons: false, gestureHandling: "greedy", styles: [{ featureType: "poi", elementType: "labels.icon", stylers: [{ visibility: "off" }] }],
+        center: center ?? { lat: 39.5, lng: -98.35 }, zoom: center ? 12 : 4, mapTypeControl: false, streetViewControl: false, fullscreenControl: !controls,
+        clickableIcons: false, gestureHandling: "greedy", backgroundColor: LAND, styles: [{ featureType: "poi", elementType: "labels.icon", stylers: [{ visibility: "off" }] }],
       });
       map.current.addListener("zoom_changed", () => setZoomLevel(map.current.getZoom() ?? 0));
       map.current.addListener("click", (e: any) => handlers.current.onMapClick?.(e.latLng.lat(), e.latLng.lng()));
@@ -73,6 +88,8 @@ export function GMap({
       const end = () => { if (!rect) return; const b = rect.getBounds(); rect.setMap(null); rect = null; start = null; handlers.current.onSelectBox?.({ north: b.getNorthEast().lat(), east: b.getNorthEast().lng(), south: b.getSouthWest().lat(), west: b.getSouthWest().lng() }); };
       map.current.addListener("mouseup", end);
       document.addEventListener("mouseup", end);
+      google.maps.event.addListenerOnce(map.current, "tilesloaded", () => alive && setShown(true));
+      setTimeout(() => alive && setShown(true), 6000);
       setReady(true);
     }).catch((e: Error) => alive && setError(e.message));
     return () => { alive = false; };
@@ -139,6 +156,7 @@ export function GMap({
     const b = new google.maps.LatLngBounds();
     pts.forEach((p) => b.extend(p));
     const fit = () => map.current.fitBounds(b, fitPad ?? 28);
+    fitRef.current = fit;
     fit();
     // fit again when the map's box changes size (the page settling, the window or a panel resizing)
     let last = "", t: ReturnType<typeof setTimeout> | undefined;
@@ -154,10 +172,24 @@ export function GMap({
   }, [ready, fitKey]);
 
   return (
-    <div className={cn("relative overflow-hidden bg-[#eef0ea]", className)}>
-      <div ref={el} className="absolute inset-0" />
+    <div ref={wrap} className={cn("relative overflow-hidden bg-[#eef0ea]", className)}>
+      <div ref={el} className={cn("absolute inset-0 transition-opacity duration-500 [&_.gm-style]:!bg-[#eef0ea]", shown ? "opacity-100" : "opacity-0")} />
+      {controls && ready && (
+        <div className="absolute right-2 top-14 z-10 flex flex-col overflow-hidden rounded-lg border border-border bg-surface/95 shadow-sm backdrop-blur">
+          <button type="button" title="Map type: road, terrain, satellite" aria-label="Map type" onClick={() => { const order = ["roadmap", "terrain", "hybrid"]; const cur = map.current.getMapTypeId(); map.current.setMapTypeId(order[(order.indexOf(cur) + 1) % order.length]); }} className="grid size-8 place-items-center border-b border-hairline text-secondary last:border-b-0 hover:bg-surface-muted hover:text-foreground"><Layers className="size-4" /></button>
+          <button type="button" title="Go to the business" aria-label="Go to the business" onClick={() => { if (center) { map.current.panTo(center); map.current.setZoom(Math.max(map.current.getZoom() ?? 13, 14)); } }} className="grid size-8 place-items-center border-b border-hairline text-secondary last:border-b-0 hover:bg-surface-muted hover:text-foreground"><LocateFixed className="size-4" /></button>
+          <button type="button" title="Fit the grid" aria-label="Fit the grid" onClick={() => fitRef.current()} className="grid size-8 place-items-center border-b border-hairline text-secondary last:border-b-0 hover:bg-surface-muted hover:text-foreground"><Scan className="size-4" /></button>
+          <button type="button" title="Full screen" aria-label="Full screen" onClick={() => { if (document.fullscreenElement) document.exitFullscreen(); else wrap.current?.requestFullscreen?.(); }} className="grid size-8 place-items-center border-b border-hairline text-secondary last:border-b-0 hover:bg-surface-muted hover:text-foreground"><Maximize className="size-4" /></button>
+        </div>
+      )}
       {error && <div className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-secondary">{error}</div>}
-      {!error && !ready && <div className="absolute inset-0 grid place-items-center text-sm text-muted">Loading Google Maps…</div>}
+      {!error && !shown && (
+        <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="absolute inset-0 bg-[radial-gradient(circle,rgba(100,116,139,0.18)_1px,transparent_1.5px)] [background-size:22px_22px]" />
+          <div className="absolute inset-y-0 -left-1/2 w-1/2 animate-[rt-shimmer_1.4s_ease-in-out_infinite] bg-gradient-to-r from-transparent via-white/50 to-transparent" />
+          <style>{"@keyframes rt-shimmer{to{transform:translateX(400%)}}"}</style>
+        </div>
+      )}
       {children}
     </div>
   );

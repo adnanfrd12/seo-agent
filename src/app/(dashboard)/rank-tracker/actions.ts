@@ -195,6 +195,19 @@ export async function cancelRunAction(runId: string): Promise<R<{ message: strin
   try { await cancelRun(admin, runId); revalidatePath(PATH); return { ok: true, message: "Cancelled. Finished searches are kept." }; } catch (e) { return fail(e); }
 }
 
+/** Delete finished runs and everything they found (their searches and results). Running runs must be cancelled first. */
+export async function deleteRunsAction(runIds: string[]): Promise<R<{ message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  const admin = createAdminClient();
+  const { data } = await admin.from("rt_runs").select("id, status").eq("client_id", g.client.id).in("id", ids(runIds));
+  if (!data?.length) return { ok: false, error: "Run not found." };
+  if (data.some((r) => r.status === "queued" || r.status === "running")) return { ok: false, error: "Cancel the run in progress before deleting it." };
+  const { error } = await admin.from("rt_runs").delete().eq("client_id", g.client.id).in("id", data.map((r) => r.id));
+  if (error) return fail(error);
+  revalidatePath(PATH);
+  return { ok: true, message: `Deleted ${data.length} run${data.length === 1 ? "" : "s"}.` };
+}
+
 async function owned(admin: ReturnType<typeof createAdminClient>, clientId: string, scanIds: string[]) {
   const { data } = await admin.from("rt_scans").select("id").eq("client_id", clientId).in("id", scanIds);
   return (data ?? []).map((r) => r.id as string);
@@ -285,13 +298,23 @@ export async function addKeywordsAction(scanId: string, text: string, tags: stri
   return { ok: true, message: `Added ${add.length} keyword${add.length === 1 ? "" : "s"}.`, keywordIds: (made ?? []).map((k) => k.id as string) };
 }
 
-export async function updateKeywordsAction(keywordIds: string[], change: { tracking?: boolean; tags?: string[]; tagMode?: "add" | "remove" | "set"; delete?: boolean }): Promise<R<{ message: string }>> {
+export async function updateKeywordsAction(keywordIds: string[], change: { tracking?: boolean; tags?: string[]; tagMode?: "add" | "remove" | "set"; delete?: boolean; keyword?: string }): Promise<R<{ message: string }>> {
   const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
   const admin = createAdminClient();
   const list = ids(keywordIds);
   const { data: rows } = await admin.from("rt_keywords").select("id, tags").eq("client_id", g.client.id).in("id", list);
   if (!rows?.length) return { ok: false, error: "Nothing selected." };
   try {
+    if (change.keyword !== undefined) {
+      // rename one keyword; its past results keep the text they were searched with
+      const text = String(change.keyword).replace(/\s+/g, " ").trim().slice(0, 200);
+      if (!text) return { ok: false, error: "Type the keyword." };
+      if (rows.length !== 1) return { ok: false, error: "Rename one keyword at a time." };
+      const { error } = await admin.from("rt_keywords").update({ keyword: text }).eq("id", rows[0].id);
+      if (error) return { ok: false, error: error.code === "23505" ? "This scan already has that keyword." : error.message };
+      revalidatePath(PATH);
+      return { ok: true, message: "Renamed. New runs search the new text; past runs keep the old one." };
+    }
     if (change.delete) {
       // history stays: rt_results keeps the keyword text (keyword_id is set to null)
       await admin.from("rt_keywords").delete().in("id", rows.map((r) => r.id));
