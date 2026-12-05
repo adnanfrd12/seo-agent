@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Link2, Loader2, MapPin, Play, Repeat, Search, Settings2, Share2, Table2, Trash2, Users } from "lucide-react";
-import { addKeywordsAction, cancelRunAction, competitorsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, spotAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
+import { addKeywordsAction, cancelRunAction, competitorsAction, deleteRunsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, spotAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote, SourceScope } from "@/components/dashboard/source";
 import type { Detail, ResultInfo, RunInfo } from "@/lib/rank-tracker/load";
 import { distanceM, dotColor, dotText, fmtDist, freqLabel, LISTS, pointDelta, pointMetrics, type List, type Unit } from "@/lib/rank-tracker/shared";
@@ -42,6 +42,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const [cmpId, setCmpId] = useState<string | null | undefined>(undefined);
   const run = runsFor.find((r) => r.id === runId) ?? runsFor[0] ?? null;
   const cmp = cmpId === null ? null : runsFor.find((r) => r.id === cmpId) ?? runsFor[runsFor.indexOf(run!) + 1] ?? null;
+  const [delRuns, setDelRuns] = useState<string[] | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [point, setPoint] = useState<number | null>(null);
   const [showing, setShowing] = useState<{ name: string; ranks: (number | null)[] } | null>(null);
@@ -220,6 +221,44 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
           </div>
         )}
 
+        {/* top bar: where you are, what this scan is, the run on screen and the main actions */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 rounded-xl border border-border bg-surface px-3 py-2 text-[13px]">
+          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1">
+            <Link href="/rank-tracker" className="shrink-0 text-secondary hover:text-foreground">GMB Rank Tracker</Link>
+            <span className="text-muted">/</span>
+            <Menu label="Switch scan" align="left" className="inline-flex h-8 min-w-0 items-center gap-1 rounded-md px-1.5 font-semibold hover:bg-surface-muted" trigger={<><span className="max-w-[14rem] truncate">{s.name}</span><ChevronDown className="size-3.5 shrink-0 text-secondary" /></>}>
+              {(close) => <div className="max-h-80 w-72 overflow-y-auto">{scans.map((x) => <MenuItem key={x.id} onClick={() => { close(); router.push(`/rank-tracker/${x.id}`); }}><span className="min-w-0 flex-1 truncate">{x.id === s.id ? <b>{x.name}</b> : x.name}</span></MenuItem>)}</div>}
+            </Menu>
+          </nav>
+          <button type="button" onClick={() => setTab("keywords")} title="Show the keywords" className="inline-flex h-7 items-center rounded-full border border-border px-2.5 text-secondary hover:text-foreground">{d.keywords.length} keyword{d.keywords.length === 1 ? "" : "s"}</button>
+          {canEdit ? <Link href={`/rank-tracker/${s.id}/edit`} title="Change the schedule" className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-2.5 text-secondary hover:text-foreground"><Repeat className="size-3" />{freqLabel(s.schedule?.freq)}</Link>
+            : <span className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-2.5 text-secondary"><Repeat className="size-3" />{freqLabel(s.schedule?.freq)}</span>}
+          <Menu label="More" align="left" className="inline-flex h-8 items-center gap-1 rounded-md px-2 font-medium text-secondary hover:bg-surface-muted hover:text-foreground" trigger={<>More<ChevronDown className="size-3.5" /></>}>
+            {(close) => <>
+              {canEdit && <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}>Edit config</MenuItem>}
+              {canEdit && <MenuItem onClick={() => { close(); act(() => duplicateScanAction(s.id)); }}>Duplicate as a new scan</MenuItem>}
+              <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/report`); }}>Progress report</MenuItem>
+              <MenuItem onClick={() => { close(); share(); }}>Copy link</MenuItem>
+              <MenuItem onClick={() => { close(); allCsv(); }}>Download all results (CSV)</MenuItem>
+              {canEdit && <MenuItem danger onClick={() => { close(); setConfirmDel(true); }}>Delete scan</MenuItem>}
+            </>}
+          </Menu>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {active ? (
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5"><Loader2 className="size-3.5 animate-spin text-[#2563eb]" />Running · {live?.done ?? active.done}/{live?.total ?? active.total}</span>
+            ) : (
+              <Menu label="Run on the map" align="right" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 hover:bg-surface-muted" trigger={<><span className={cn("size-1.5 rounded-full", run ? "bg-positive" : "bg-border-strong")} /><b className="font-medium">{run ? fmtShort(run.at) : "No runs"}</b>{run && <span className="text-muted">· {run.status === "complete" ? "complete" : run.status}</span>}<ChevronDown className="size-3.5 text-secondary" /></>}>
+                {(close) => <div className="max-h-80 w-64 overflow-y-auto">
+                  {!runsFor.length && <p className="px-3 py-2 text-sm text-muted">No finished runs for this keyword yet.</p>}
+                  {runsFor.map((r, i) => <MenuItem key={r.id} onClick={() => { close(); setRunId(r.id); setCmpId(undefined); }}><span className="min-w-0 flex-1">{r.id === run?.id ? <b>{fmtDate(r.at, true)}</b> : fmtDate(r.at, true)}</span><span className="text-xs text-muted">{i === 0 ? "latest" : `${i} ago`}</span></MenuItem>)}
+                </div>}
+              </Menu>
+            )}
+            <Link href={`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}&runs=${(run && cmp ? [cmp.id, run.id] : []).join(",")}`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 font-medium hover:bg-surface-muted"><Columns2 className="size-3.5" />Compare</Link>
+            {canEdit && <button type="button" disabled={busy || !!active} onClick={() => runNow()} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 font-medium text-surface hover:opacity-90 disabled:opacity-40">{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5 fill-current" />}Run now</button>}
+          </div>
+        </div>
+
         <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
           {/* left: business, search terms / metric charts */}
           <aside className="flex min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface lg:max-h-[calc(100dvh-140px)]">
@@ -373,18 +412,27 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                   {[...runsFor].reverse().map((r) => {
                     const x = res(r.id), on = picked.includes(r.id), cur = run?.id === r.id;
                     return (
-                      <div key={r.id} className={cn("relative w-[104px] shrink-0 snap-start rounded-lg border p-1.5 sm:w-[124px] transition-colors", cur ? "border-[#2563eb] bg-[#2563eb]/[0.06] ring-1 ring-[#2563eb]/30" : "border-border hover:border-foreground/30")}>
+                      <div key={r.id} className={cn("group relative w-[104px] shrink-0 snap-start rounded-lg border p-1.5 sm:w-[124px] transition-colors", cur ? "border-[#2563eb] bg-[#2563eb]/[0.06] ring-1 ring-[#2563eb]/30" : "border-border hover:border-foreground/30")}>
                         <button type="button" onClick={() => { setRunId(r.id); setCmpId(undefined); }} aria-current={cur} className="block w-full text-center" title={`${fmtDate(r.at, true)} · AGR ${x?.agr?.toFixed(2) ?? "—"} · ATGR ${x?.atgr?.toFixed(2) ?? "—"} · SoLV ${x?.solv?.toFixed(0) ?? 0}%`}>
                           {x ? <PointMap points={r.config.points} ranks={x.ranks} labels={false} dot={Math.min(18, 88 / Math.max(2, Math.sqrt(r.config.points.length) - 1))} className="aspect-square rounded" /> : <span className="grid aspect-square place-items-center rounded bg-surface-muted text-[10px] text-muted">—</span>}
                           <p className="mt-1.5 text-[12px] font-semibold leading-tight">{fmtShort(r.at)}</p>
                           <p className="text-[11px] leading-tight text-muted">{new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</p>
                         </button>
                         <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-2 top-2 size-4 rounded-sm bg-surface accent-[#2563eb]" />
+                        {canEdit && <button type="button" onClick={() => setDelRuns([r.id])} title="Delete this run" aria-label={`Delete the run of ${fmtDate(r.at, true)}`} className="absolute left-2 top-2 grid size-6 place-items-center rounded-md border border-border bg-surface/95 text-secondary opacity-0 shadow-sm transition-opacity hover:text-negative focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"><Trash2 className="size-3.5" /></button>}
                       </div>
                     );
                   })}
                 </div>
+                {delRuns && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-hairline bg-negative-soft px-3 py-2 text-[13px]">
+                    <span>Delete {delRuns.length === 1 ? `the run of ${fmtDate(d.runs.find((r) => r.id === delRuns[0])?.at, true)}` : `${delRuns.length} runs`} for every keyword? Its map, ranks and competitors are removed for good. This can&apos;t be undone.</span>
+                    <button type="button" className="h-7 rounded-md bg-negative px-3 text-xs font-medium text-white" onClick={() => { const ids = delRuns; setDelRuns(null); setPicked(picked.filter((x) => !ids.includes(x))); if (run && ids.includes(run.id)) setRunId(null); setCmpId(undefined); act(() => deleteRunsAction(ids)); }}>Delete</button>
+                    <button type="button" className="h-7 rounded-md border border-border bg-surface px-3 text-xs" onClick={() => setDelRuns(null)}>Cancel</button>
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-hairline px-3 py-2 text-[12px] text-secondary">
+                  {canEdit && picked.length > 0 && <button type="button" onClick={() => setDelRuns(picked)} className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 font-medium text-negative hover:bg-negative-soft"><Trash2 className="size-3.5" />Delete {picked.length}</button>}
                   <select value={list} onChange={(e) => { setList(e.target.value as List); setRunId(null); setCmpId(undefined); }} className="h-7 rounded-md border border-border bg-surface px-1.5 text-[12px] font-medium" aria-label="Result set">
                     {LISTS.map((l) => <option key={l.id} value={l.id} disabled={!s.lists.includes(l.id) && !d.results.some((r) => r.list === l.id)}>{l.label}</option>)}
                   </select>
