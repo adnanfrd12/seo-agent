@@ -8,6 +8,7 @@ import { deleteReportAction, saveReportAction } from "@/app/(dashboard)/rank-tra
 import { SourceNote } from "@/components/dashboard/source";
 import type { Detail, ResultInfo } from "@/lib/rank-tracker/load";
 import { LISTS, periods, pickRuns, type List } from "@/lib/rank-tracker/shared";
+import { isProgress } from "./progress";
 import { cn } from "@/lib/utils";
 import { gridPng, LineChart } from "./charts";
 import { DotLegend, PointMap } from "./point-map";
@@ -65,7 +66,7 @@ export function ReportView({ d, canEdit }: { d: Detail; canEdit: boolean }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 print:hidden">
         <Link href={`/rank-tracker/${d.scan.id}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-sm font-medium hover:bg-surface-muted"><ArrowLeft className="size-4" />Back to scan</Link>
-        <select value={reportId ?? ""} onChange={(e) => load(e.target.value)} className="h-9 rounded-lg border border-border px-2 text-sm" aria-label="Saved reports"><option value="">New report</option>{d.reports.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+        <select value={reportId ?? ""} onChange={(e) => load(e.target.value)} className="h-9 rounded-lg border border-border px-2 text-sm" aria-label="Saved reports"><option value="">New report</option>{d.reports.filter((r) => !isProgress(r.config)).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
         <div className="ml-auto flex flex-wrap gap-2">
           <button type="button" onClick={csv} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-sm font-medium hover:bg-surface-muted"><Download className="size-4" />CSV</button>
           <button type="button" onClick={() => window.print()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-sm font-medium hover:bg-surface-muted"><Printer className="size-4" />Print / PDF</button>

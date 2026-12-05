@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, Flag, Globe, LayoutGrid, MoreHorizontal, Plus, Search, TrendingUp } from "lucide-react";
+import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, FileDown, Flag, Globe, LayoutGrid, MoreHorizontal, Plus, Search, Settings2, TrendingUp } from "lucide-react";
 import { competitorsAction, deleteRunsAction, runNoteAction, updateKeywordsAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote } from "@/components/dashboard/source";
 import type { ResultInfo } from "@/lib/rank-tracker/load";
@@ -10,6 +10,7 @@ import { dotColor, dotText, fmtDist, LISTS, pointDelta, type Unit } from "@/lib/
 import { cn } from "@/lib/utils";
 import { gridPng, LineChart } from "./charts";
 import { PointMap } from "./point-map";
+import { ConfigurePanel, ExportPreview, isProgress, KeywordChooser, PROGRESS_DEFAULT, ProgressView, type ProgressCfg } from "./progress";
 import type { ViewCtx } from "./scan-view";
 import { Chip, Delta, downloadCsv, fmtDate, fmtShort, Menu, MenuItem, RankPill, Spark } from "./ui";
 
@@ -324,7 +325,14 @@ export function SpotTab({ c, spot }: { c: ViewCtx; spot: Spot | null }) {
 /* ------------------------------------------------------------------ History */
 export function HistoryTab({ c }: { c: ViewCtx }) {
   const [range, setRange] = useState<"all" | "30" | "90" | "365">("all");
-  const [mode, setMode] = useState<"every" | "month" | "trend">("every");
+  const mode = c.hmode, setMode = c.setHmode;
+  const saved = c.d.reports.find((r) => isProgress(r.config));
+  const [reportId, setReportId] = useState<string | null>(saved?.id ?? null);
+  const [pcfg, setPcfgState] = useState<ProgressCfg>(() => ({ ...PROGRESS_DEFAULT, ...((saved?.config ?? {}) as Partial<ProgressCfg>) }));
+  const setPcfg = (p: Partial<ProgressCfg>) => setPcfgState((x) => ({ ...x, ...p }));
+  const [configure, setConfigure] = useState(false);
+  const [choose, setChoose] = useState(false);
+  const [exportIds, setExportIds] = useState<string[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [delRuns, setDelRuns] = useState<string[] | null>(null);
@@ -333,8 +341,7 @@ export function HistoryTab({ c }: { c: ViewCtx }) {
   const [now] = useState(() => Date.now());
   const since = range === "all" ? 0 : now - Number(range) * 86_400_000;
   const inRange = (at: string) => new Date(at).getTime() >= since;
-  let runs = c.doneRuns.filter((r) => inRange(r.at));
-  if (mode === "month") { const seen = new Set<string>(); runs = runs.filter((r) => { const k = r.at.slice(0, 7); if (seen.has(k)) return false; seen.add(k); return true; }); }
+  const runs = c.doneRuns.filter((r) => inRange(r.at));
   // timeline: every run of the scan, oldest to newest; runs without this keyword show a flag
   const tl = [...c.d.runs].reverse().filter((r) => inRange(r.at));
   const WIN = 14;
@@ -412,10 +419,19 @@ export function HistoryTab({ c }: { c: ViewCtx }) {
         <span className="inline-flex h-8 items-center rounded-lg border border-border px-2.5 text-secondary">Showing <b className="ml-1 max-w-64 truncate font-medium text-foreground">{c.d.scan.business?.name ?? c.d.scan.name}</b><span className="ml-1 text-muted">(you)</span></span>
         {picked.length > 0 && <Link href={`/rank-tracker/${c.d.scan.id}/compare?kw=${c.kwId}&list=${c.list}&runs=${picked.join(",")}`} aria-disabled={picked.length < 2} className={cn("inline-flex h-8 items-center gap-1.5 rounded-lg bg-foreground px-3 font-medium text-surface", picked.length < 2 && "pointer-events-none opacity-40")}><Columns2 className="size-3.5" />Compare {picked.length}</Link>}
         {picked.length > 0 && c.canEdit && <button type="button" onClick={() => setDelRuns(picked)} className="inline-flex h-8 items-center rounded-lg border border-border px-3 font-medium text-negative hover:bg-negative-soft">Delete {picked.length}</button>}
-        <span className="ml-auto text-[12px] text-muted">{mode === "trend" ? "Average rank of every run, oldest to newest" : "Newest first · click a run to show it on the map"}</span>
+        {mode === "month" ? (
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setConfigure(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 font-medium hover:bg-surface-muted"><Settings2 className="size-3.5" />Configure</button>
+            <button type="button" onClick={() => setChoose(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 font-medium hover:bg-surface-muted"><FileDown className="size-3.5" />Export progress report</button>
+          </div>
+        ) : <span className="ml-auto text-[12px] text-muted">{mode === "trend" ? "Average rank of every run, oldest to newest" : "Newest first · click a run to show it on the map"}</span>}
       </div>
 
-      {mode === "trend" ? (
+      {configure && <ConfigurePanel c={c} cfg={pcfg} reportId={reportId} onClose={() => setConfigure(false)} onApply={(x) => setPcfgState(x)} onSaved={setReportId} />}
+      {choose && <KeywordChooser keywords={c.d.keywords} title="Export progress report" desc="Each keyword gets its own page with the stats strip and its grid maps, using the ranges currently shown. Up to 100 keywords per export."
+        initial={c.kwId ? [c.kwId] : []} confirm="Open export preview" onClose={() => setChoose(false)} onConfirm={(ids) => { setChoose(false); setExportIds(ids); }} />}
+      {exportIds && <ExportPreview c={c} cfg={pcfg} keywordIds={exportIds} list={c.list} onClose={() => setExportIds(null)} />}
+      {mode === "month" ? <ProgressView c={c} cfg={pcfg} setCfg={setPcfg} onConfigure={() => setConfigure(true)} onExport={() => setChoose(true)} /> : mode === "trend" ? (
         runs.length ? <LineChart series={[{ name: "Avg rank (AGR)", color: "#2563eb", values: [...runs].reverse().map((r) => c.res(r.id)?.agr ?? null) }, { name: "Avg over all points (ATGR)", color: "#94a3b8", values: [...runs].reverse().map((r) => c.res(r.id)?.atgr ?? null) }]} labels={[...runs].reverse().map((r) => label(r.at))} invert height={220} /> : null
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7">
@@ -452,7 +468,7 @@ export function HistoryTab({ c }: { c: ViewCtx }) {
           <button type="button" className="h-8 rounded-lg border border-border bg-surface px-3 text-xs" onClick={() => setDelRuns(null)}>Cancel</button>
         </div>
       )}
-      {!runs.length && <p className="text-sm text-muted">No completed runs in this range.</p>}
+      {mode !== "month" && !runs.length && <p className="text-sm text-muted">No completed runs in this range.</p>}
       {noteFor && (
         <form onSubmit={(e) => { e.preventDefault(); const id = noteFor; setNoteFor(null); c.act(() => runNoteAction(id, note)); }} className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2 text-sm">
           <span>Note for {fmtDate(allRuns.find((r) => r.id === noteFor)?.at)}:</span><input autoFocus value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="e.g. Posted 4 GBP updates this week" className="h-8 flex-1 rounded-md border border-border px-2" /><button className="h-8 rounded-lg bg-foreground px-3 text-xs font-medium text-surface">Save</button><button type="button" onClick={() => setNoteFor(null)} className="h-8 rounded-lg border border-border px-3 text-xs">Cancel</button>

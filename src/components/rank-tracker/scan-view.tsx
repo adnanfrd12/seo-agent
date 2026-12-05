@@ -13,6 +13,7 @@ import { gridGif, gridPng, LineChart } from "./charts";
 import { GMap, type MapDot } from "./gmap";
 import { DotLegend, PointMap } from "./point-map";
 import { KeywordPicker } from "./keyword-picker";
+import { KeywordChooser } from "./progress";
 import { CompetitorsTab, HistoryTab, KeywordsTab, OverviewTab, SpotTab } from "./scan-tabs";
 import { downloadCsv, fmtDate, fmtShort, fmtZoned, Menu, MenuItem, RunProgress } from "./ui";
 
@@ -24,6 +25,7 @@ export interface ViewCtx {
   res: (runId: string | null | undefined, kwId?: string | null, list?: List) => ResultInfo | null;
   doneRuns: RunInfo[]; setRun: (id: string) => void; setCmp: (id: string | null) => void; setKw: (id: string) => void; setTab: (t: Tab) => void;
   point: number | null; setPoint: (i: number | null) => void; showing: { name: string; ranks: (number | null)[] } | null; setShowing: (s: { name: string; ranks: (number | null)[] } | null) => void;
+  hmode: "every" | "month" | "trend"; setHmode: (m: "every" | "month" | "trend") => void;
   refresh: () => void; busy: boolean; act: (fn: () => Promise<{ ok: boolean; error?: string; message?: string }>) => void;
 }
 
@@ -44,6 +46,8 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const cmp = cmpId === null ? null : runsFor.find((r) => r.id === cmpId) ?? runsFor[runsFor.indexOf(run!) + 1] ?? null;
   const [delRuns, setDelRuns] = useState<string[] | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
+  const [hmode, setHmode] = useState<"every" | "month" | "trend">("every");
+  const [chooseRun, setChooseRun] = useState(false);
   const [point, setPoint] = useState<number | null>(null);
   const [showing, setShowing] = useState<{ name: string; ranks: (number | null)[] } | null>(null);
   const [showDelta, setShowDelta] = useState(false);
@@ -172,7 +176,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const kwRows = useMemo(() => allRows.filter((r) => r.k.keyword.toLowerCase().includes(kwQ.toLowerCase())).sort((a, b) => kwSort === "name" ? a.k.keyword.localeCompare(b.k.keyword) : ((kwSort === "worst" ? -1 : 1) * ((a.last?.agr ?? 99) - (b.last?.agr ?? 99)))), [allRows, kwQ, kwSort]);
 
   const ctx: ViewCtx = {
-    d, canEdit, kwId: kw, list, run, cmp, res, doneRuns: runsFor, setRun: setRunId, setCmp: (id) => setCmpId(id), setKw, setTab, point: spotPoint, setPoint,
+    d, canEdit, kwId: kw, list, run, cmp, res, doneRuns: runsFor, setRun: setRunId, setCmp: (id) => setCmpId(id), setKw, setTab, hmode, setHmode, point: spotPoint, setPoint,
     showing, setShowing, refresh: () => router.refresh(), busy, act,
   };
   const listLabel = LISTS.find((l) => l.id === list)!.label;
@@ -236,8 +240,12 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
           <Menu label="More" align="left" className="inline-flex h-8 items-center gap-1 rounded-md px-2 font-medium text-secondary hover:bg-surface-muted hover:text-foreground" trigger={<>More<ChevronDown className="size-3.5" /></>}>
             {(close) => <>
               {canEdit && <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}>Edit config</MenuItem>}
+              <MenuItem onClick={() => { close(); setTab("keywords"); }}>Manage keywords</MenuItem>
+              <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}&runs=${(run && cmp ? [cmp.id, run.id] : []).join(",")}`); }}>Compare</MenuItem>
+              <MenuItem onClick={() => { close(); setTab("history"); setHmode("month"); }}>Progress view</MenuItem>
+              {canEdit && <MenuItem onClick={() => { close(); setChooseRun(true); }}>Run chosen keywords…</MenuItem>}
               {canEdit && <MenuItem onClick={() => { close(); act(() => duplicateScanAction(s.id)); }}>Duplicate as a new scan</MenuItem>}
-              <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/report`); }}>Progress report</MenuItem>
+              <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/report`); }}>Monthly report (table)</MenuItem>
               <MenuItem onClick={() => { close(); share(); }}>Copy link</MenuItem>
               <MenuItem onClick={() => { close(); allCsv(); }}>Download all results (CSV)</MenuItem>
               {canEdit && <MenuItem danger onClick={() => { close(); setConfirmDel(true); }}>Delete scan</MenuItem>}
@@ -255,7 +263,15 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
               </Menu>
             )}
             <Link href={`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}&runs=${(run && cmp ? [cmp.id, run.id] : []).join(",")}`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 font-medium hover:bg-surface-muted"><Columns2 className="size-3.5" />Compare</Link>
-            {canEdit && <button type="button" disabled={busy || !!active} onClick={() => runNow()} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-foreground px-3 font-medium text-surface hover:opacity-90 disabled:opacity-40">{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5 fill-current" />}Run now</button>}
+            {canEdit && (
+              <div className="inline-flex h-8 overflow-hidden rounded-md bg-foreground text-surface">
+                <button type="button" disabled={busy || !!active} onClick={() => runNow()} title={`Run every active keyword (${d.keywords.filter((k) => k.tracking).length}); paused keywords are skipped`} className="inline-flex items-center gap-1.5 px-3 font-medium hover:opacity-90 disabled:opacity-40">{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5 fill-current" />}Run now</button>
+                <button type="button" disabled={busy || !!active} onClick={() => setChooseRun(true)} title="Choose which keywords to run" aria-label="Choose which keywords to run" className="grid w-7 place-items-center border-l border-surface/20 hover:opacity-90 disabled:opacity-40"><ChevronDown className="size-3.5" /></button>
+              </div>
+            )}
+            {chooseRun && <KeywordChooser keywords={d.keywords} title="Run keywords" desc="Choose the keywords to search in this run. Keywords you leave out are not searched and cost nothing. To leave a keyword out of every future run, pause it in Keywords."
+              initial={d.keywords.filter((k) => k.tracking).map((k) => k.id)} max={1000} confirm="Run selected" note={(n) => (pts.length ? `${n} keyword${n === 1 ? "" : "s"} × ${pts.length} points × ${s.lists.length} list${s.lists.length === 1 ? "" : "s"} ≈ $${(n * pts.length * 0.0006 * s.lists.length).toFixed(2)}` : null)}
+              onClose={() => setChooseRun(false)} onConfirm={(ids) => { setChooseRun(false); runNow({ keywordIds: ids }); }} />}
           </div>
         </div>
 
