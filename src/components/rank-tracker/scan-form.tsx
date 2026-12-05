@@ -13,6 +13,7 @@ import {
 } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
 import { GMap, type MapDot } from "./gmap";
+import { Switch } from "./ui";
 
 const RADII: Record<Unit, number[]> = { mi: [0.25, 0.5, 1, 2, 3, 5, 10, 15, 20, 25], km: [0.5, 1, 2, 3, 5, 10, 15, 20, 30, 40], m: [250, 500, 750, 1000, 1500, 2000, 3000, 5000] };
 const LANGS: [string, string][] = [["en", "English"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["it", "Italian"], ["pt", "Portuguese"], ["nl", "Dutch"], ["ar", "Arabic"], ["ur", "Urdu"], ["hi", "Hindi"], ["zh-CN", "Chinese (Simplified)"], ["ja", "Japanese"]];
@@ -284,11 +285,11 @@ export function ScanForm({ apiKey, scan, keywords, groups, canEdit }: {
                     <datalist id="rt-radii">{RADII[unit].map((r) => <option key={r} value={r} />)}</datalist></div>
                   <div><span className={label}>Units</span><div className="flex gap-1">{(["mi", "km", "m"] as Unit[]).map((u) => <button key={u} type="button" className={seg(unit === u)} onClick={() => { setValue(Number(fromM(valueM, u).toFixed(u === "m" ? 0 : 3))); setUnit(u); }}>{u}</button>)}</div></div>
                 </div>
-                <label className="flex items-start gap-3 rounded-lg border border-border p-3">
-                  <input type="checkbox" checked={mode === "radius"} disabled={shape === "area"} onChange={(e) => { const m: Mode = e.target.checked ? "radius" : "spacing"; setValue(Number(fromM(m === "radius" ? dist.radiusM : dist.spacingM, unit).toFixed(unit === "m" ? 0 : 3))); setMode(m); }} className="mt-0.5 size-4 accent-foreground" />
-                  <span className="text-xs text-secondary"><span className="block text-sm font-medium text-foreground">Use radius (total coverage)</span>
-                    On: the value is the distance from the centre to the edge of the grid and the points spread over the whole area. Off: the value is the spacing between two neighbouring points.</span>
-                </label>
+                <div className={cn("flex items-start gap-3 rounded-lg border border-border bg-surface-sunken p-3", shape === "area" && "opacity-50")}>
+                  <span className="flex-1 text-xs text-secondary"><span className="block text-sm font-medium text-foreground">Use radius</span>
+                    On: the grid is centred on the midpoint and the value is the distance to its edge. Off: the value is the spacing between two neighbouring points.</span>
+                  <Switch label="Use radius" on={mode === "radius"} disabled={shape === "area"} onChange={(on) => { const m: Mode = on ? "radius" : "spacing"; setValue(Number(fromM(m === "radius" ? dist.radiusM : dist.spacingM, unit).toFixed(unit === "m" ? 0 : 3))); setMode(m); }} />
+                </div>
                 <dl className="grid grid-cols-3 gap-2 rounded-lg bg-surface-muted p-3 text-center text-xs">
                   <div><dt className="text-muted">Centre to edge</dt><dd className="font-semibold tabular-nums">{fmtDist(dist.radiusM, unit)}</dd></div>
                   <div><dt className="text-muted">Edge to edge</dt><dd className="font-semibold tabular-nums">{fmtDist(dist.coverageM, unit)}</dd></div>
@@ -312,10 +313,10 @@ export function ScanForm({ apiKey, scan, keywords, groups, canEdit }: {
                   <span className={label}>Lists to track</span>
                   <div className="space-y-2">
                     {LISTS.map((l) => (
-                      <label key={l.id} className="flex items-start gap-3 rounded-lg border border-border p-3">
-                        <input type="checkbox" checked={lists.includes(l.id)} disabled={l.id === "maps"} onChange={(e) => setLists(e.target.checked ? [...lists, l.id] : lists.filter((x) => x !== l.id))} className="mt-0.5 size-4 accent-foreground" />
-                        <span className="flex-1 text-xs text-secondary"><span className="flex items-center justify-between text-sm font-medium text-foreground">{l.label}<span className="text-xs font-normal text-muted">${pricePerCheck(l.id, priority).toFixed(4)} / check</span></span>{l.help}</span>
-                      </label>
+                      <div key={l.id} className="flex items-start gap-3 rounded-lg border border-border p-3">
+                        <span className="flex-1 text-xs text-secondary"><span className="block text-sm font-medium text-foreground">{l.label} <span className="text-xs font-normal text-muted">{l.id === "maps" ? `$${pricePerCheck(l.id, priority).toFixed(4)} a check` : `+$${pricePerCheck(l.id, priority).toFixed(4)} per check`}</span></span>{l.help}{l.id === "maps" && " Always tracked."}</span>
+                        <Switch label={l.label} on={lists.includes(l.id)} disabled={l.id === "maps"} onChange={(on) => setLists(on ? [...lists, l.id] : lists.filter((x) => x !== l.id))} />
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -337,13 +338,13 @@ export function ScanForm({ apiKey, scan, keywords, groups, canEdit }: {
                   </div>
                   {freq === "weekly" && <div><span className={label}>Day</span><div className="flex flex-wrap gap-1">{DAYS.map((d, i) => <button key={d} type="button" className={cn(seg(days[0] === i), "flex-none px-2.5")} onClick={() => setDays([i])}>{d}</button>)}</div></div>}
                   {freq === "daily" && <>
-                    <label className="flex items-center justify-between rounded-lg border border-border p-3 text-sm"><span>Run on any day</span><input type="checkbox" checked={anyDay} onChange={(e) => setAnyDay(e.target.checked)} className="size-4 accent-foreground" /></label>
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-border p-3 text-sm"><span><span className="block font-medium">Run on any days</span><span className="text-xs text-secondary">Toggle to run on specific days or any day</span></span><Switch label="Run on any days" on={anyDay} onChange={setAnyDay} /></div>
                     {!anyDay && <div className="flex flex-wrap gap-1">{DAYS.map((d, i) => <button key={d} type="button" className={cn(seg(days.includes(i)), "flex-none px-2.5")} onClick={() => setDays(days.includes(i) ? days.filter((x) => x !== i) : [...days, i])}>{d}</button>)}</div>}
                   </>}
                   {(freq === "monthly" || freq === "twice_monthly") && <div><label className={label} htmlFor="rt-dom">Day of the month{freq === "twice_monthly" ? " (and 14 days later)" : ""}</label><input id="rt-dom" type="number" min={1} max={28} value={dom} onChange={(e) => setDom(Number(e.target.value))} className={input} /></div>}
                   {freq === "custom" && <div><label className={label} htmlFor="rt-every">Every how many days</label><input id="rt-every" type="number" min={1} max={365} value={every} onChange={(e) => setEvery(Number(e.target.value))} className={input} /></div>}
                   <div><label className={label} htmlFor="rt-tz">Timezone</label><input id="rt-tz" list="rt-zones" value={timezone} onChange={(e) => setTimezone(e.target.value)} placeholder="Type to search a timezone" className={input} /><datalist id="rt-zones">{zones.map((z) => <option key={z} value={z} />)}</datalist></div>
-                  <label className="flex items-center justify-between rounded-lg border border-border p-3 text-sm"><span>Schedule on</span><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="size-4 accent-foreground" /></label>
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-border p-3 text-sm"><span className="font-medium">Schedule on</span><Switch label="Schedule on" on={enabled} onChange={setEnabled} /></div>
                   <p className="text-xs text-muted">Scheduled runs start with the server&apos;s automatic jobs (twice a day), so a run can begin a few hours after the set time. They use the same grid each time, so runs compare point by point.</p>
                 </>}
               </>)}
@@ -368,11 +369,14 @@ export function ScanForm({ apiKey, scan, keywords, groups, canEdit }: {
               )}
             </div>
             <footer className="border-t border-border bg-surface-sunken px-4 py-2.5 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-secondary"><b className="text-foreground">{active}</b> points × <b className="text-foreground">{kwCount}</b> keywords = <b className="text-foreground">{est.checks.toLocaleString()}</b> checks per list</span>
-                <span className="font-semibold tabular-nums">${est.cost.toFixed(4)} per run</span>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <span className="text-secondary"><span className="mr-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted">Every run</span><b className="text-foreground">{active}</b> points × <b className="text-foreground">{kwCount}</b> keywords = <b className="text-foreground">{est.checks.toLocaleString()}</b> checks per list</span>
+                <span className="text-right"><b className="text-sm tabular-nums">${est.cost.toFixed(4)}</b> <span className="text-secondary">per run</span></span>
               </div>
-              {perMonth > 0 && <p className="mt-0.5 text-right text-muted">about ${(est.cost * perMonth).toFixed(2)} a month · estimate from DataForSEO list prices</p>}
+              <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-3 text-muted">
+                <span>{lists.map((l) => `${LISTS.find((x) => x.id === l)!.label} $${(est.checks * pricePerCheck(l, priority)).toFixed(4)}`).join(" · ")}</span>
+                {perMonth > 0 && <span>about ${(est.cost * perMonth).toFixed(2)} a month</span>}
+              </div>
             </footer>
           </aside>
         )}

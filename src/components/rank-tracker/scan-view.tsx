@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Link2, Loader2, MapPin, Play, Repeat, Search, Settings2, Share2, Table2, Trash2, Users } from "lucide-react";
 import { cancelRunAction, competitorsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, spotAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote, SourceScope } from "@/components/dashboard/source";
@@ -14,7 +14,7 @@ import { GMap, type MapDot } from "./gmap";
 import { DotLegend, PointMap } from "./point-map";
 import { KeywordPicker } from "./keyword-picker";
 import { CompetitorsTab, HistoryTab, KeywordsTab, OverviewTab, SpotTab } from "./scan-tabs";
-import { downloadCsv, fmtDate, fmtShort, Menu, MenuItem, RunProgress } from "./ui";
+import { downloadCsv, fmtDate, fmtShort, fmtZoned, Menu, MenuItem, RunProgress } from "./ui";
 
 export type Tab = "overview" | "competitors" | "keywords" | "spot" | "history";
 const DONE = ["complete", "partial"];
@@ -58,6 +58,8 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const [metricOf, setMetricOf] = useState<Record<string, Metric>>({});
   const [pinOn, setPinOn] = useState(true);
   const [numbers, setNumbers] = useState(true);
+  // phones: the info box sits under the map, so the map needs less room around the dots
+  const narrow = useSyncExternalStore((cb) => { const q = matchMedia("(max-width: 639px)"); q.addEventListener("change", cb); return () => q.removeEventListener("change", cb); }, () => matchMedia("(max-width: 639px)").matches, () => false);
   const [picked, setPicked] = useState<string[]>([]);
 
   // the open run, if any: poll it (which also moves it on)
@@ -162,7 +164,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
     const url = `${window.location.origin}/rank-tracker/${s.id}`;
     navigator.clipboard?.writeText(url).then(() => setMsg({ ok: true, text: "Link copied. Anyone on your team with access to this client can open it." }), () => setMsg({ ok: false, text: url }));
   };
-  const tbtn = "inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-1 text-[12px] font-medium text-foreground hover:bg-surface-muted disabled:opacity-40";
+  const tbtn = "inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-1.5 md:px-1 text-[12px] font-medium text-foreground hover:bg-surface-muted disabled:opacity-40";
   const icon = "grid size-8 place-items-center rounded-md border border-border text-secondary hover:bg-surface-muted hover:text-foreground";
 
   return (
@@ -193,7 +195,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
 
         <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
           {/* left: business, search terms / metric charts */}
-          <aside className="flex min-h-0 flex-col rounded-xl border border-border bg-surface lg:max-h-[calc(100dvh-140px)]">
+          <aside className="flex min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface lg:max-h-[calc(100dvh-140px)]">
             <div className="p-4 pb-3">
               <div className="flex items-center justify-between gap-2">
                 <Link href="/rank-tracker" className="inline-flex items-center gap-1.5 text-sm text-secondary hover:text-foreground"><ArrowLeft className="size-4" />Back to scans</Link>
@@ -227,7 +229,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                   <select value={kwSort} onChange={(e) => setKwSort(e.target.value as typeof kwSort)} className="h-8 rounded-md border border-border px-1.5 text-[12px]" aria-label="Sort keywords"><option value="worst">Worst first</option><option value="best">Best first</option><option value="name">A–Z</option></select>
                 </div>
               )}
-              <ul className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 pb-3">
+              <ul className="flex snap-x gap-2.5 overflow-x-auto px-3 pb-3 lg:block lg:min-h-0 lg:flex-1 lg:snap-none lg:space-y-2.5 lg:overflow-x-visible lg:overflow-y-auto">
                 {!d.keywords.length && <li className="p-3 text-sm text-muted">No keywords. Add them in Edit config or the Keywords tab.</li>}
                 {kwRows.map((row) => <TermCard key={row.k.id} row={row} on={kw === row.k.id} metric={metricOf[row.k.id] ?? "agr"} setMetric={(mm) => setMetricOf((o) => ({ ...o, [row.k.id]: mm }))}
                   onPick={() => { setKw(row.k.id); setRunId(null); setCmpId(undefined); }} />)}
@@ -252,7 +254,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
           <section className="min-w-0 space-y-3">
             <div className="relative h-[min(70vh,640px)] min-h-[420px] overflow-hidden rounded-xl border border-border bg-surface">
               {cur || showing ? (
-                <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} hidePin={!pinOn} fitPad={{ top: 104, bottom: 76, left: 24, right: 24 }} onDot={(i) => { setPoint(i); setTab("spot"); }}
+                <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} hidePin={!pinOn} fitPad={narrow ? { top: 96, bottom: 16, left: 12, right: 12 } : { top: 104, bottom: 76, left: 24, right: 24 }} onDot={(i) => { setPoint(i); setTab("spot"); }}
                   fitKey={`${run?.id}-${pts.length}`} className="absolute inset-0" />
               ) : (
                 <div className="grid h-full place-items-center p-6 text-center text-sm text-secondary">
@@ -265,16 +267,16 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                 <KeywordPicker rows={allRows} value={kw} onPick={(id) => { setKw(id); setRunId(null); setCmpId(undefined); }} scanId={s.id} canEdit={canEdit} act={act} onManage={() => setTab("keywords")} />
                 <span className="mx-0.5 h-5 w-px bg-hairline" />
                 <button type="button" aria-label="Older run" disabled={!run || runsFor.indexOf(run) >= runsFor.length - 1} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) + 1].id); setCmpId(undefined); }} className="grid size-8 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronLeft className="size-4" /></button>
-                <span className="whitespace-nowrap px-1 text-[12px]"><span className="mr-1 inline-block size-1.5 rounded-full bg-positive align-middle" /><b>{run ? fmtShort(run.at) : "No runs"}</b>{run && runsFor[0]?.id === run.id && <span className="text-muted"> latest run</span>}{cmp && <span className="text-muted"> · vs {fmtShort(cmp.at)}</span>}</span>
+                <span className="whitespace-nowrap px-1 text-[12px]"><span className="mr-1 inline-block size-1.5 rounded-full bg-positive align-middle" /><b>{run ? fmtShort(run.at) : "No runs"}</b>{run && runsFor[0]?.id === run.id && <span className="hidden text-muted sm:inline"> latest run</span>}{cmp && <span className="hidden text-muted sm:inline"> · vs {fmtShort(cmp.at)}</span>}</span>
                 <button type="button" aria-label="Newer run" disabled={!run || runsFor.indexOf(run) <= 0} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) - 1].id); setCmpId(undefined); }} className="grid size-8 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronRight className="size-4" /></button>
               </div>
               {/* toolbar */}
               <div className="absolute left-2 right-2 top-[3.25rem] z-10 flex items-start gap-2">
                 <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-surface/95 p-0.5 shadow-sm backdrop-blur">
-                  {canEdit && <button type="button" disabled={busy || !!active} onClick={() => runNow()} className={tbtn}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}Run now</button>}
-                  <button type="button" disabled={!cur} onClick={mapPng} className={tbtn}><FileImage className="size-3.5" />PNG</button>
-                  <button type="button" disabled={!cur} onClick={mapCsv} className={tbtn}><FileSpreadsheet className="size-3.5" />CSV</button>
-                  <Menu label="GIF" align="left" className={tbtn} trigger={<><Film className="size-3.5" />GIF<ChevronDown className="size-3" /></>}>
+                  {canEdit && <button type="button" disabled={busy || !!active} onClick={() => runNow()} className={tbtn}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}<span className="hidden md:inline">Run now</span></button>}
+                  <button type="button" disabled={!cur} onClick={mapPng} className={tbtn}><FileImage className="size-3.5" /><span className="hidden md:inline">PNG</span></button>
+                  <button type="button" disabled={!cur} onClick={mapCsv} className={tbtn}><FileSpreadsheet className="size-3.5" /><span className="hidden md:inline">CSV</span></button>
+                  <Menu label="GIF" align="left" className={tbtn} trigger={<><Film className="size-3.5" /><span className="hidden md:inline">GIF</span><ChevronDown className="size-3" /></>}>
                     {(close) => <>
                       <MenuItem disabled={runsFor.length < 2} onClick={() => { close(); gif(runsFor.length); }}>All {runsFor.length} runs of this keyword</MenuItem>
                       <MenuItem disabled={runsFor.length < 2} onClick={() => { close(); gif(6); }}>Last 6 runs</MenuItem>
@@ -282,16 +284,16 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                     </>}
                   </Menu>
                   {canEdit && (
-                    <Menu label="Repeat" align="left" className={tbtn} trigger={<><Repeat className="size-3.5" />Repeat</>}>
+                    <Menu label="Repeat" align="left" className={tbtn} trigger={<><Repeat className="size-3.5" /><span className="hidden md:inline">Repeat</span></>}>
                       {(close) => <>
                         <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}>Change schedule ({freqLabel(s.schedule?.freq)})</MenuItem>
                         <MenuItem onClick={() => { close(); act(() => duplicateScanAction(s.id)); }}>Duplicate as a new scan</MenuItem>
                       </>}
                     </Menu>
                   )}
-                  <button type="button" onClick={share} className={tbtn}><Share2 className="size-3.5" />Share</button>
-                  {canEdit && <button type="button" onClick={() => setConfirmDel(true)} className={cn(tbtn, "text-negative")}><Trash2 className="size-3.5" />Delete</button>}
-                  <Menu label="Competitors" align="left" className={tbtn} trigger={<><Users className="size-3.5" />Competitors<ChevronDown className="size-3" /></>}>
+                  <button type="button" onClick={share} className={tbtn}><Share2 className="size-3.5" /><span className="hidden md:inline">Share</span></button>
+                  {canEdit && <button type="button" onClick={() => setConfirmDel(true)} className={cn(tbtn, "text-negative")}><Trash2 className="size-3.5" /><span className="hidden md:inline">Delete</span></button>}
+                  <Menu label="Competitors" align="left" className={tbtn} trigger={<><Users className="size-3.5" /><span className="hidden md:inline">Competitors</span><ChevronDown className="size-3" /></>}>
                     {(close) => <div className="max-h-80 w-72 overflow-y-auto">
                       {showing && <MenuItem onClick={() => { close(); setShowing(null); }}><b>Back to {s.business.name}</b></MenuItem>}
                       {comps === null ? <p className="px-3 py-2 text-sm text-muted">Loading…</p> : !comps.length ? <p className="px-3 py-2 text-sm text-muted">No competitors in this run.</p>
@@ -313,7 +315,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
               )}
               {/* info box */}
               {cfg && (
-                <div className="absolute bottom-2 left-2 z-10 flex max-w-[calc(100%-5rem)] flex-wrap items-stretch divide-x divide-hairline rounded-lg border border-border bg-surface/95 text-[11px] shadow-sm backdrop-blur">
+                <div className="absolute bottom-2 left-2 z-10 hidden sm:flex max-w-[calc(100%-5rem)] flex-wrap items-stretch divide-x divide-hairline rounded-lg border border-border bg-surface/95 text-[11px] shadow-sm backdrop-blur">
                   <Info label="Created" value={run ? fmtZoned(run.at, tz) : "—"} />
                   <Info label="Google region" value={region} />
                   <Info label="Grid" value={`${cfg.size}×${cfg.size}, ${fmtDist(cfg.spacingM, unit)}`} />
@@ -324,6 +326,17 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                 </div>
               )}
             </div>
+            {cfg && (
+                <div className="grid grid-cols-3 sm:hidden flex-wrap items-stretch divide-x divide-y divide-hairline rounded-lg border border-border bg-surface text-[11px]">
+                <Info label="Created" value={run ? fmtZoned(run.at, tz) : "—"} />
+                <Info label="Google region" value={region} />
+                <Info label="Grid" value={`${cfg.size}×${cfg.size}, ${fmtDist(cfg.spacingM, unit)}`} />
+                <Info label="AGR" value={m?.agr?.toFixed(2) ?? "—"} />
+                <Info label="ATGR" value={m?.atgr?.toFixed(2) ?? "—"} />
+                <Info label="SoLV" value={m?.solv != null ? `${m.solv.toFixed(0)}%` : "—"} />
+                <span className="grid place-items-center px-2 text-muted" title={`${kwName} · ${listLabel}\nCoverage ${fmtDist(cfg.radiusM * 2, unit)} edge to edge · ${cfg.points.length} points\nScan created ${fmtDate(s.created_at)}\nAGR: average rank where found. ATGR: average over all points (not found = 21). SoLV: share of points in the top 3.\nMap: Google Maps JavaScript API · Rankings: DataForSEO API`}><InfoIcon className="size-3.5" /></span>
+              </div>
+            )}
 
             {/* runs */}
             {doneRuns.length > 0 && (
@@ -384,16 +397,6 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   );
 }
 
-/** A date and time with its UTC offset, in the scan's time zone when it has one (e.g. "Nov 4, 2026 7:21 AM -06:00"). */
-function fmtZoned(iso: string, tz?: string) {
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz || undefined, month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "longOffset" }).formatToParts(new Date(iso));
-    const v = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-    const off = v("timeZoneName").replace("GMT", "") || "+00:00";
-    return `${v("month")} ${v("day")}, ${v("year")} ${v("hour")}:${v("minute")} ${v("dayPeriod")} ${off}`;
-  } catch { return fmtDate(iso, true); }
-}
-
 type Metric = "agr" | "atgr" | "solv";
 type KwRow = { k: { id: string; keyword: string; tracking: boolean }; last: ResultInfo | null; before: ResultInfo | null; at: string | null; hist: ResultInfo[]; cfg: RunInfo["config"] | null };
 
@@ -407,7 +410,7 @@ function TermCard({ row, on, metric, setMetric, onPick }: { row: KwRow; on: bool
   const better = diff == null ? null : metric === "solv" ? diff > 0 : diff < 0;
   const fmt = (v: number) => (metric === "solv" ? `${v.toFixed(0)}%` : v.toFixed(2));
   return (
-    <li>
+    <li className="w-[240px] shrink-0 snap-start lg:w-auto">
       <div role="button" tabIndex={0} onClick={onPick} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(); } }}
         className={cn("cursor-pointer rounded-lg border p-3 transition-colors", on ? "border-[#2563eb]/60 bg-[#2563eb]/[0.04] ring-1 ring-[#2563eb]/25" : "border-border hover:border-foreground/30")}>
         <div className="flex items-start gap-2">
@@ -448,5 +451,5 @@ function AreaSpark({ values, invert }: { values: (number | null)[]; invert: bool
 }
 
 function Info({ label, value }: { label: string; value: string }) {
-  return <span className="whitespace-nowrap px-2.5 py-1.5"><span className="block text-muted">{label}:</span><b className="font-semibold tabular-nums">{value}</b></span>;
+  return <span className="px-2.5 py-1.5 sm:whitespace-nowrap"><span className="block text-muted">{label}:</span><b className="font-semibold tabular-nums">{value}</b></span>;
 }

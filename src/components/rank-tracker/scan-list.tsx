@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { Columns3, Copy, Download, FolderInput, LayoutGrid, MoreHorizontal, Pause, Pencil, Play, Plus, Search, Tag, Table2, Trash2, X } from "lucide-react";
+import { ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleHelp, Columns3, Copy, Download, Folder, FolderInput, Grid3x3, LayoutGrid, ListFilter, MoreHorizontal, Pause, Pencil, Play, Plus, PlusCircle, Ruler, Search, Tag, Table2, Trash2, X } from "lucide-react";
 import { bulkRunAction, deleteScansAction, duplicateScanAction, groupAction, progressAction, runAction, updateScansAction, type Progress } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote } from "@/components/dashboard/source";
 import type { ScanSummary } from "@/lib/rank-tracker/load";
 import { fmtDist, freqLabel, type List, type Unit } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
-import { Chip, Delta, downloadCsv, fmtDate, Menu, MenuItem, RankPill, RunProgress, Spark } from "./ui";
+import { Chip, Delta, downloadCsv, fmtDate, Menu, MenuItem, RankPill, RunProgress, Spark, Switch } from "./ui";
 
 type Col = "maps" | "pack" | "finder" | "solv" | "trend" | "keywords" | "schedule" | "last" | "next";
 const COLS: { id: Col; label: string }[] = [
@@ -109,7 +109,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
         <div className="inline-flex rounded-lg bg-surface-muted p-1">
           {(["reports", "groups"] as const).map((t) => <button key={t} type="button" onClick={() => setTab(t)} className={cn("rounded-md px-3 py-1.5 text-sm font-medium", tab === t ? "bg-surface shadow-sm" : "text-secondary")}>{t === "reports" ? <>Reports <span className="ml-1 text-muted">{scans.length}</span></> : <>Groups <span className="ml-1 text-muted">{groups.length}</span></>}</button>)}
         </div>
-        {canEdit && <Link href="/rank-tracker/new" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-sm font-medium text-surface hover:opacity-90"><Plus className="size-4" /> New scan</Link>}
+        {canEdit && <Link href="/rank-tracker/new" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-sm font-medium text-surface hover:opacity-90"><Plus className="size-4" /> New report</Link>}
       </div>
 
       {msg && <p className={cn("rounded-lg px-3 py-2 text-sm", msg.ok ? "bg-positive-soft text-positive" : "bg-negative-soft text-negative")}>{msg.text}</p>}
@@ -127,23 +127,25 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
           <div className="flex items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5">
             {([["all", "All lists"], ["maps", "Google Maps"], ["pack", "Local Pack"], ["finder", "Local Finder"]] as const).map(([id, l]) => <button key={id} type="button" className={chipBtn(list === id)} onClick={() => setList(id)}>{l}</button>)}
           </div>
+          <span title="Google Maps: the map results (top 20). Local Pack: the 3 businesses shown in Google Search. Local Finder: the More places list." className="text-muted"><CircleHelp className="size-4" /></span>
           <div className="ml-auto flex items-center gap-2">
             <div className="flex items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5">
               <button type="button" className={chipBtn(view === "table")} onClick={() => setView("table")}><Table2 className="mr-1 size-3.5" />Table</button>
               <button type="button" className={chipBtn(view === "cards")} onClick={() => setView("cards")}><LayoutGrid className="mr-1 size-3.5" />Cards</button>
             </div>
-            <Menu label="Columns" className={btn} trigger={<><Columns3 className="size-4" /> View</>}>
-              {() => COLS.map((c) => <label key={c.id} className="flex items-center gap-2 px-3 py-1.5 text-sm"><input type="checkbox" checked={show(c.id)} onChange={() => setHidden(show(c.id) ? [...hidden, c.id] : hidden.filter((x) => x !== c.id))} className="accent-foreground" />{c.label}</label>)}
-            </Menu>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <select value={sched} onChange={(e) => setSched(e.target.value)} className="h-8 rounded-lg border border-border bg-surface px-2 text-[13px]" aria-label="Schedule"><option value="">Schedule: any</option><option value="once">One time</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="twice_monthly">Twice per month</option><option value="monthly">Monthly</option><option value="custom">Every N days</option><option value="paused">Paused</option></select>
-          <select value={tag} onChange={(e) => setTag(e.target.value)} className="h-8 rounded-lg border border-border bg-surface px-2 text-[13px]" aria-label="Tag"><option value="">Tags: any</option>{allTags.map((t) => <option key={t}>{t}</option>)}</select>
-          <select value={group} onChange={(e) => setGroup(e.target.value)} className="h-8 rounded-lg border border-border bg-surface px-2 text-[13px]" aria-label="Group"><option value="">Groups: any</option>{groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
-          <select value={status} onChange={(e) => setStatus(e.target.value)} className="h-8 rounded-lg border border-border bg-surface px-2 text-[13px]" aria-label="Status"><option value="">Status: any</option><option value="running">Running</option><option value="complete">Complete</option><option value="partial">Partly complete</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option><option value="never">Never run</option></select>
-          <label className="inline-flex items-center gap-2 text-[13px] text-secondary"><input type="checkbox" checked={dropped} onChange={(e) => setDropped(e.target.checked)} className="accent-foreground" /> Dropped since last run</label>
-          <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} className="ml-auto h-8 rounded-lg border border-border bg-surface px-2 text-[13px]" aria-label="Sort"><option value="last">Sort: last run</option><option value="name">Sort: name</option><option value="maps">Sort: best Maps avg</option></select>
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-2 text-sm">
+          <Pick icon={<ListFilter className="size-3.5" />} label="Schedule" value={sched} onChange={(v) => { setSched(v); setPage(0); }} options={[["once", "One time"], ["daily", "Daily"], ["weekly", "Weekly"], ["twice_monthly", "Twice per month"], ["monthly", "Monthly"], ["custom", "Every N days"], ["paused", "Paused"]]} />
+          <Pick icon={<PlusCircle className="size-3.5" />} label="Tags" value={tag} onChange={(v) => { setTag(v); setPage(0); }} options={allTags.map((t) => [t, t] as const)} empty="No tags yet. Select scans, then Tag." />
+          <Pick icon={<Folder className="size-3.5" />} label="Groups" value={group} onChange={(v) => { setGroup(v); setPage(0); }} options={groups.map((g) => [g.id, g.name] as const)} empty="No groups yet." />
+          <Pick icon={<PlusCircle className="size-3.5" />} label="Status" value={status} onChange={(v) => { setStatus(v); setPage(0); }} options={[["running", "Running"], ["complete", "Complete"], ["partial", "Partly complete"], ["failed", "Failed"], ["cancelled", "Cancelled"], ["never", "Never run"]]} />
+          <label className="ml-1 inline-flex h-8 items-center gap-2 px-1.5 text-[13px] text-secondary">Dropped since last run <Switch on={dropped} onChange={(v) => { setDropped(v); setPage(0); }} label="Dropped since last run" /></label>
+          <Pick icon={<ArrowUpDown className="size-3.5" />} label="Sort" value={sort} onChange={(v) => setSort((v || "last") as typeof sort)} options={[["last", "Last run"], ["name", "Name"], ["maps", "Best Maps avg"]]} always />
+          {(sched || tag || group || status || dropped || q) && <button type="button" onClick={() => { setSched(""); setTag(""); setGroup(""); setStatus(""); setDropped(false); setQ(""); setPage(0); }} className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] text-secondary hover:bg-surface-muted"><X className="size-3.5" />Clear</button>}
+          <div className="ml-auto"><Menu label="Columns" className={cn(btn, "h-8")} trigger={<><Columns3 className="size-4" /> View</>}>
+            {() => COLS.map((c) => <label key={c.id} className="flex items-center gap-2 px-3 py-1.5 text-sm"><input type="checkbox" checked={show(c.id)} onChange={() => setHidden(show(c.id) ? [...hidden, c.id] : hidden.filter((x) => x !== c.id))} className="accent-foreground" />{c.label}</label>)}
+          </Menu></div>
         </div>
 
         {sel.length > 0 && canEdit && (
@@ -188,11 +190,11 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
         ) : (
           <div className="overflow-x-auto rounded-xl border border-border bg-surface">
             <table className="w-full min-w-[980px] text-sm">
-              <thead className="border-b border-border text-left text-xs text-muted">
+              <thead className="border-b border-border text-left text-xs text-secondary">
                 <tr>
-                  <th className="w-10 px-3 py-2.5"><input type="checkbox" aria-label="Select all" checked={shown.length > 0 && shown.every((s) => sel.includes(s.id))} onChange={(e) => setSel(e.target.checked ? [...new Set([...sel, ...shown.map((s) => s.id)])] : sel.filter((id) => !shown.some((s) => s.id === id)))} className="accent-foreground" /></th>
-                  <th className="px-3 py-2.5 font-medium">Report</th>
-                  {COLS.filter((c) => show(c.id)).map((c) => <th key={c.id} className="whitespace-nowrap px-3 py-2.5 font-medium">{c.label}</th>)}
+                  <th className="w-10 px-3 py-3"><input type="checkbox" aria-label="Select all" checked={shown.length > 0 && shown.every((s) => sel.includes(s.id))} onChange={(e) => setSel(e.target.checked ? [...new Set([...sel, ...shown.map((s) => s.id)])] : sel.filter((id) => !shown.some((s) => s.id === id)))} className="accent-foreground" /></th>
+                  <th className="px-3 py-3 font-medium">Report</th>
+                  {COLS.filter((c) => show(c.id)).map((c) => <th key={c.id} className="whitespace-nowrap px-3 py-3 font-medium">{c.label}</th>)}
                   <th className="w-10" />
                 </tr>
               </thead>
@@ -201,31 +203,31 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                   const l = last(s), p = prev(s), lv = live[s.id];
                   const st = lv?.status ?? s.lastRun?.status;
                   return (
-                    <tr key={s.id} className="align-top hover:bg-surface-muted/40">
-                      <td className="px-3 py-3"><input type="checkbox" aria-label={`Select ${s.name}`} checked={sel.includes(s.id)} onChange={(e) => setSel(e.target.checked ? [...sel, s.id] : sel.filter((x) => x !== s.id))} className="accent-foreground" /></td>
-                      <td className="max-w-[320px] px-3 py-3">
+                    <tr key={s.id} className="align-middle hover:bg-surface-muted/40">
+                      <td className="px-3 py-4"><input type="checkbox" aria-label={`Select ${s.name}`} checked={sel.includes(s.id)} onChange={(e) => setSel(e.target.checked ? [...sel, s.id] : sel.filter((x) => x !== s.id))} className="accent-foreground" /></td>
+                      <td className="max-w-[340px] px-3 py-4">
                         {renaming?.id === s.id ? (
                           <form onSubmit={(e) => { e.preventDefault(); const n = renaming.name; setRenaming(null); act(() => updateScansAction([s.id], { name: n })); }} className="flex gap-1">
                             <input autoFocus value={renaming.name} onChange={(e) => setRenaming({ id: s.id, name: e.target.value })} onBlur={() => setRenaming(null)} className="h-8 flex-1 rounded-md border border-border px-2 text-sm" />
                           </form>
-                        ) : <Link href={`/rank-tracker/${s.id}`} className="font-semibold hover:underline">{s.name}</Link>}
-                        <p className="truncate text-xs text-muted">{s.business.address ?? s.business.name}</p>
+                        ) : <Link href={`/rank-tracker/${s.id}`} className="font-semibold underline-offset-2 hover:underline">{s.name}</Link>}
+                        <p className="mt-0.5 truncate text-xs text-secondary">{s.business.address ?? s.business.name}</p>
                         <div className="mt-1.5 flex flex-wrap gap-1">
-                          <Chip>{s.shape === "circle" ? "Circle" : s.shape === "area" ? "Area" : "Square"} {s.size}×{s.size}</Chip>
-                          <Chip>{fmtDist(s.radiusM * 2, s.unit as Unit)}</Chip>
+                          <Chip><Grid3x3 className="size-3" />{s.shape === "circle" ? "Circle" : s.shape === "area" ? "Area" : "Square"} {s.size}×{s.size}</Chip>
+                          <Chip><Ruler className="size-3" />{fmtDist(s.radiusM * 2, s.unit as Unit)}</Chip>
                           {s.active !== s.points && <Chip>{s.active}/{s.points} points</Chip>}
-                          {s.tags.map((t) => <Chip key={t} className="bg-surface-muted">{t}</Chip>)}
+                          {s.tags.map((t) => <Chip key={t}><Tag className="size-3" />{t}</Chip>)}
                         </div>
                       </td>
-                      {show("maps") && <td className="px-3 py-3"><div className="flex items-center gap-1.5"><RankPill value={l?.maps ?? null} /><Delta now={l?.maps ?? null} was={p?.maps ?? null} /></div></td>}
-                      {show("pack") && <td className="px-3 py-3 tabular-nums">{s.lists.includes("pack") && l?.pack != null ? <span>{l.pack.toFixed(0)}% <Delta now={l.pack} was={p?.pack ?? null} pct /></span> : <span className="text-faint">—</span>}</td>}
-                      {show("finder") && <td className="px-3 py-3">{s.lists.includes("finder") ? <div className="flex items-center gap-1.5"><RankPill value={l?.finder ?? null} /><Delta now={l?.finder ?? null} was={p?.finder ?? null} /></div> : <span className="text-faint">—</span>}</td>}
-                      {show("solv") && <td className="px-3 py-3 tabular-nums">{l?.solv != null ? `${l.solv.toFixed(0)}%` : <span className="text-faint">—</span>}</td>}
-                      {show("trend") && <td className="px-3 py-3"><Spark values={s.history.slice(-12).map((h) => h.maps)} /></td>}
-                      {show("keywords") && <td className="px-3 py-3 tabular-nums">{s.tracking}{s.tracking !== s.keywords && <span className="text-muted">/{s.keywords}</span>}</td>}
-                      {show("schedule") && <td className="whitespace-nowrap px-3 py-3">{freqLabel(s.schedule?.freq)}{s.schedule?.freq !== "once" && s.schedule?.enabled === false && <span className="ml-1 text-xs text-warn">paused</span>}</td>}
-                      {show("last") && <td className="whitespace-nowrap px-3 py-3">{st && ["queued", "running"].includes(st) ? <RunProgress status={st} done={lv?.done ?? s.lastRun!.done} failed={lv?.failed ?? s.lastRun!.failed} total={lv?.total ?? s.lastRun!.total} /> : s.lastRun ? <div>{fmtDate(s.lastRun.at)}{s.lastRun.status !== "complete" && <div><RunProgress status={s.lastRun.status} done={s.lastRun.done} failed={s.lastRun.failed} total={s.lastRun.total} /></div>}</div> : <span className="text-faint">Not run yet</span>}</td>}
-                      {show("next") && <td className="whitespace-nowrap px-3 py-3 text-secondary">{s.nextRunAt ? fmtDate(s.nextRunAt) : "—"}</td>}
+                      {show("maps") && <td className="px-3 py-4"><div className="flex items-center gap-1.5"><RankPill value={l?.maps ?? null} /><Delta now={l?.maps ?? null} was={p?.maps ?? null} /></div></td>}
+                      {show("pack") && <td className="px-3 py-4 tabular-nums">{s.lists.includes("pack") && l?.pack != null ? <span>{l.pack.toFixed(0)}% <Delta now={l.pack} was={p?.pack ?? null} pct /></span> : <span className="text-faint">—</span>}</td>}
+                      {show("finder") && <td className="px-3 py-4">{s.lists.includes("finder") ? <div className="flex items-center gap-1.5"><RankPill value={l?.finder ?? null} /><Delta now={l?.finder ?? null} was={p?.finder ?? null} /></div> : <span className="text-faint">—</span>}</td>}
+                      {show("solv") && <td className="px-3 py-4 tabular-nums">{l?.solv != null ? `${l.solv.toFixed(0)}%` : <span className="text-faint">—</span>}</td>}
+                      {show("trend") && <td className="px-3 py-4"><Spark values={s.history.slice(-12).map((h) => h.maps)} /></td>}
+                      {show("keywords") && <td className="px-3 py-4 tabular-nums">{s.tracking}{s.tracking !== s.keywords && <span className="text-muted">/{s.keywords}</span>}</td>}
+                      {show("schedule") && <td className="whitespace-nowrap px-3 py-4">{freqLabel(s.schedule?.freq)}{s.schedule?.freq !== "once" && s.schedule?.enabled === false && <span className="ml-1 text-xs text-warn">paused</span>}</td>}
+                      {show("last") && <td className="whitespace-nowrap px-3 py-4">{st && ["queued", "running"].includes(st) ? <RunProgress status={st} done={lv?.done ?? s.lastRun!.done} failed={lv?.failed ?? s.lastRun!.failed} total={lv?.total ?? s.lastRun!.total} /> : s.lastRun ? <div>{fmtDate(s.lastRun.at)}{s.lastRun.status !== "complete" && <div><RunProgress status={s.lastRun.status} done={s.lastRun.done} failed={s.lastRun.failed} total={s.lastRun.total} /></div>}</div> : <span className="text-faint">Not run yet</span>}</td>}
+                      {show("next") && <td className="whitespace-nowrap px-3 py-4 text-secondary">{s.nextRunAt ? fmtDate(s.nextRunAt) : "—"}</td>}
                       <td className="px-2 py-3">
                         <Menu label={`Actions for ${s.name}`} className="grid size-8 place-items-center rounded-md hover:bg-surface-muted" trigger={<MoreHorizontal className="size-4" />}>
                           {(close) => <>
@@ -250,11 +252,12 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
             {!rows.length && <p className="p-6 text-center text-sm text-muted">No scans match these filters.</p>}
           </div>
         )}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-secondary">
           <span>Showing {rows.length ? page * PER + 1 : 0} to {Math.min(rows.length, page * PER + PER)} of {rows.length} results</span>
-          <span className="flex items-center gap-2">Page {page + 1} of {pages}
-            <button type="button" className="h-7 rounded border border-border px-2 disabled:opacity-40" disabled={page === 0} onClick={() => setPage(page - 1)}>‹</button>
-            <button type="button" className="h-7 rounded border border-border px-2 disabled:opacity-40" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>›</button>
+          <span className="flex items-center gap-1">Page {page + 1} of {pages}
+            {([[ChevronsLeft, 0, "First page"], [ChevronLeft, page - 1, "Previous page"], [ChevronRight, page + 1, "Next page"], [ChevronsRight, pages - 1, "Last page"]] as const).map(([I, to, l], i) => (
+              <button key={l} type="button" aria-label={l} className={cn("grid size-8 place-items-center rounded-md border border-border bg-surface text-secondary hover:bg-surface-muted disabled:opacity-40", i === 0 && "ml-2")} disabled={i < 2 ? page === 0 : page >= pages - 1} onClick={() => setPage(to)}><I className="size-4" /></button>
+            ))}
           </span>
         </div>
         <SourceNote src="dfs" kind="calc" className="mt-0" />
@@ -292,5 +295,20 @@ function Groups({ groups, scans, canEdit, act, onOpen }: { groups: { id: string;
         ))}
       </div>
     </div>
+  );
+}
+
+/** A filter button (icon + label, then the chosen value) with a checklist of options. */
+function Pick({ icon, label, value, onChange, options, empty, always }: { icon: React.ReactNode; label: string; value: string; onChange: (v: string) => void; options: (readonly [string, string])[]; empty?: string; always?: boolean }) {
+  const cur = options.find((o) => o[0] === value)?.[1];
+  return (
+    <Menu label={label} align="left" className={cn("inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium hover:bg-surface-muted", cur && !always && "bg-surface-muted")}
+      trigger={<>{icon}{always && cur ? cur : label}{cur && !always && <span className="max-w-32 truncate font-normal text-secondary">: {cur}</span>}<ChevronDown className="size-3 text-muted" /></>}>
+      {(close) => <div className="max-h-72 overflow-y-auto">
+        {!always && <MenuItem onClick={() => { close(); onChange(""); }}><span className="w-4">{!value && <Check className="size-3.5" />}</span>Any</MenuItem>}
+        {!options.length && empty && <p className="px-3 py-2 text-xs text-muted">{empty}</p>}
+        {options.map(([v, l]) => <MenuItem key={v} onClick={() => { close(); onChange(v); }}><span className="w-4">{value === v && <Check className="size-3.5" />}</span>{l}</MenuItem>)}
+      </div>}
+    </Menu>
   );
 }

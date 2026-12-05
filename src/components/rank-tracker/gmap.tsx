@@ -94,7 +94,7 @@ export function GMap({
       const px = (d: MapDot) => { const s = Math.sin((d.lat * Math.PI) / 180); return { x: ((d.lng + 180) / 360) * 256 * k, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256 * k }; };
       const a = px(dots[0]);
       const gap = Math.min(...dots.slice(1).map((d) => { const b = px(d); return Math.hypot(b.x - a.x, b.y - a.y); }));
-      if (gap > 0) scale = Math.max(5, Math.min(14, gap * 0.45));
+      if (gap > 0) scale = Math.max(3.5, Math.min(14, gap * 0.45));
     }
     markers.current = dots.map((d, i) => {
       const m = new google.maps.Marker({

@@ -82,3 +82,22 @@ export function downloadCsv(name: string, rows: (string | number | null | undefi
   a.href = URL.createObjectURL(blob); a.download = `${name.replace(/[^a-z0-9-_]+/gi, "-").toLowerCase()}.csv`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
+
+/** A date and time with its UTC offset, in the scan's time zone when it has one (e.g. "Nov 4, 2026 7:21 AM -06:00"). */
+export function fmtZoned(iso: string, tz?: string) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz || undefined, month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "longOffset" }).formatToParts(new Date(iso));
+    const v = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+    const off = v("timeZoneName").replace("GMT", "") || "+00:00";
+    return `${v("month")} ${v("day")}, ${v("year")} ${v("hour")}:${v("minute")} ${v("dayPeriod")} ${off}`;
+  } catch { return fmtDate(iso, true); }
+}
+
+/** An on/off switch. */
+export function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label?: string; disabled?: boolean }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} className={cn("relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60", on ? "bg-foreground" : "bg-border")}>
+      <span className={cn("inline-block size-4 rounded-full bg-surface shadow transition-transform", on ? "translate-x-[18px]" : "translate-x-0.5")} />
+    </button>
+  );
+}
