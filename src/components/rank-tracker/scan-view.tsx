@@ -85,14 +85,23 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const viewKey = `${kw}|${list}|${run?.id ?? ""}`;
   const [shownKey, setShownKey] = useState(viewKey);
   if (shownKey !== viewKey) { setShownKey(viewKey); setPoint(null); setShowing(null); setSpot(null); }
+  // until a dot is clicked, the Spot tab shows the searched point nearest the business
+  const home = useMemo(() => {
+    if (!run) return null;
+    const c = run.config.center, ps = run.config.points;
+    let best: number | null = null, bd = Infinity;
+    ps.forEach((p, i) => { const dd = distanceM(c, p); if (dd < bd) { bd = dd; best = i; } });
+    return best;
+  }, [run]);
+  const spotPoint = point ?? home;
   useEffect(() => {
-    if (point == null || !run || !kw) return;
-    const idx = run.config.points[point]?.idx;
+    if (spotPoint == null || !run || !kw) return;
+    const idx = run.config.points[spotPoint]?.idx;
     if (idx == null) return;
     let alive = true;
     spotAction(run.id, kw, list, idx).then((r) => { if (alive && r.ok) setSpot(r.spot); });
     return () => { alive = false; };
-  }, [point, run, kw, list]);
+  }, [spotPoint, run, kw, list]);
 
   // the businesses found in the shown run (for the Competitors menu on the map)
   const compKey = run && kw ? `${run.id}|${kw}|${list}` : "";
@@ -162,7 +171,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const kwRows = useMemo(() => allRows.filter((r) => r.k.keyword.toLowerCase().includes(kwQ.toLowerCase())).sort((a, b) => kwSort === "name" ? a.k.keyword.localeCompare(b.k.keyword) : ((kwSort === "worst" ? -1 : 1) * ((a.last?.agr ?? 99) - (b.last?.agr ?? 99)))), [allRows, kwQ, kwSort]);
 
   const ctx: ViewCtx = {
-    d, canEdit, kwId: kw, list, run, cmp, res, doneRuns: runsFor, setRun: setRunId, setCmp: (id) => setCmpId(id), setKw, setTab, point, setPoint,
+    d, canEdit, kwId: kw, list, run, cmp, res, doneRuns: runsFor, setRun: setRunId, setCmp: (id) => setCmpId(id), setKw, setTab, point: spotPoint, setPoint,
     showing, setShowing, refresh: () => router.refresh(), busy, act,
   };
   const listLabel = LISTS.find((l) => l.id === list)!.label;

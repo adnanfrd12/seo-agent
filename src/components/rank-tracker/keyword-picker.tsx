@@ -18,7 +18,17 @@ export function KeywordPicker({ rows, value, onPick, canEdit, addKeywords, onMan
   /** adds the keywords and runs them right away */
   addKeywords: (text: string) => Promise<boolean>; onManage: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [maxH, setMaxH] = useState<number | null>(null);
+  const open = maxH !== null;
+  const setOpen = (v: boolean) => {
+    if (!v) return setMaxH(null);
+    // fit the panel in the room left below the button inside the nearest clipping box (the map) and the window
+    let box: HTMLElement | null = ref.current?.parentElement ?? null;
+    while (box && getComputedStyle(box).overflow === "visible") box = box.parentElement;
+    const top = ref.current?.getBoundingClientRect().bottom ?? 0;
+    const bottom = Math.min(window.innerHeight, box?.getBoundingClientRect().bottom ?? window.innerHeight);
+    setMaxH(Math.max(220, Math.min(520, bottom - top - 12)));
+  };
   const [q, setQ] = useState("");
   const [tag, setTag] = useState("");
   const [sort, setSort] = useState<Sort>("worst");
@@ -53,7 +63,7 @@ export function KeywordPicker({ rows, value, onPick, canEdit, addKeywords, onMan
         <ChevronDown className="size-3.5 shrink-0 text-muted" />
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-40 mt-1.5 flex max-h-[min(70vh,520px)] w-[340px] flex-col rounded-xl border border-border bg-surface shadow-xl">
+        <div style={{ maxHeight: maxH ?? undefined }} className="absolute left-0 top-full z-40 mt-1.5 flex w-[min(340px,calc(100vw-2rem))] flex-col rounded-xl border border-border bg-surface shadow-xl">
           <div className="flex items-center gap-2 p-2.5">
             <div className="relative flex-1"><Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted" /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search keywords" className="h-9 w-full rounded-lg border border-border pl-8 pr-2 text-[13px]" /></div>
             <label className="relative inline-flex h-9 items-center gap-1 rounded-lg border border-border px-2 text-[13px] text-secondary">
