@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Download, Flag, Globe, MoreHorizontal, Plus, Search } from "lucide-react";
-import { addKeywordsAction, competitorsAction, runNoteAction, updateKeywordsAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
+import { competitorsAction, runNoteAction, updateKeywordsAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote } from "@/components/dashboard/source";
 import type { ResultInfo } from "@/lib/rank-tracker/load";
 import { dotColor, dotText, fmtDist, LISTS, pointDelta, type Unit } from "@/lib/rank-tracker/shared";
@@ -162,7 +162,7 @@ export function CompetitorsTab({ c }: { c: ViewCtx }) {
 }
 
 /* ------------------------------------------------------------------ Keywords */
-export function KeywordsTab({ c, runKeyword, runKeywords }: { c: ViewCtx; runKeyword: (id: string) => void; runKeywords: (ids: string[]) => void }) {
+export function KeywordsTab({ c, runKeyword, runKeywords, addKeywords }: { c: ViewCtx; runKeyword: (id: string) => void; runKeywords: (ids: string[]) => void; addKeywords: (text: string, tags: string[]) => Promise<boolean> }) {
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<"" | "on" | "paused">("");
   const [tag, setTag] = useState("");
@@ -186,8 +186,8 @@ export function KeywordsTab({ c, runKeyword, runKeywords }: { c: ViewCtx; runKey
         {ed && <button type="button" onClick={() => setAdding(!adding)} className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-lg bg-foreground px-3 text-sm font-medium text-surface"><Plus className="size-4" />Add keywords</button>}
       </div>
       {adding && (
-        <form onSubmit={(e) => { e.preventDefault(); const t = text, tg = tags; c.act(async () => { const r = await addKeywordsAction(c.d.scan.id, t, tg.split(",").map((x) => x.trim()).filter(Boolean)); if (r.ok) { setText(""); setAdding(false); } return r; }); }} className="grid gap-2 rounded-lg border border-border bg-surface-sunken p-3 md:grid-cols-[1fr_240px_auto]">
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="One keyword per line (bulk paste works)" className="rounded-lg border border-border bg-surface p-2 text-sm" />
+        <form onSubmit={(e) => { e.preventDefault(); const t = text, tg = tags; addKeywords(t, tg.split(",").map((x) => x.trim()).filter(Boolean)).then((ok) => { if (ok) { setText(""); setAdding(false); } }); }} className="grid gap-2 rounded-lg border border-border bg-surface-sunken p-3 md:grid-cols-[1fr_240px_auto]">
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="One keyword per line (bulk paste works). New keywords run right away." className="rounded-lg border border-border bg-surface p-2 text-sm" />
           <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="Tags (comma separated)" className="h-9 rounded-lg border border-border bg-surface px-2 text-sm" />
           <button className="h-9 rounded-lg bg-foreground px-3 text-sm font-medium text-surface" disabled={!text.trim() || c.busy}>Add</button>
         </form>

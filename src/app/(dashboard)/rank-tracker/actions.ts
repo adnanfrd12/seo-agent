@@ -270,7 +270,7 @@ export async function groupAction(input: { op: "create" | "rename" | "delete"; i
 }
 
 /* ------------------------------------------------------------------ keywords */
-export async function addKeywordsAction(scanId: string, text: string, tags: string[] = []): Promise<R<{ message: string }>> {
+export async function addKeywordsAction(scanId: string, text: string, tags: string[] = []): Promise<R<{ message: string; keywordIds: string[] }>> {
   const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
   const admin = createAdminClient();
   if (!(await owned(admin, g.client.id, [scanId])).length) return { ok: false, error: "Scan not found." };
@@ -279,10 +279,10 @@ export async function addKeywordsAction(scanId: string, text: string, tags: stri
   const add = keywordList(text).filter((k) => !have.has(k.toLowerCase()));
   if (!add.length) return { ok: false, error: "No new keywords (duplicates are skipped)." };
   if (have.size + add.length > MAX_KEYWORDS) return { ok: false, error: `At most ${MAX_KEYWORDS} keywords per scan.` };
-  const { error } = await admin.from("rt_keywords").insert(add.map((k) => ({ scan_id: scanId, client_id: g.client.id, keyword: k, tags: cleanTags(tags) })));
+  const { data: made, error } = await admin.from("rt_keywords").insert(add.map((k) => ({ scan_id: scanId, client_id: g.client.id, keyword: k, tags: cleanTags(tags) }))).select("id");
   if (error) return fail(error);
   revalidatePath(PATH);
-  return { ok: true, message: `Added ${add.length} keyword${add.length === 1 ? "" : "s"}. They're searched in the next run.` };
+  return { ok: true, message: `Added ${add.length} keyword${add.length === 1 ? "" : "s"}.`, keywordIds: (made ?? []).map((k) => k.id as string) };
 }
 
 export async function updateKeywordsAction(keywordIds: string[], change: { tracking?: boolean; tags?: string[]; tagMode?: "add" | "remove" | "set"; delete?: boolean }): Promise<R<{ message: string }>> {

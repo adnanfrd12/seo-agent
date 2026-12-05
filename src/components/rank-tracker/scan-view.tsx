@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Link2, Loader2, MapPin, Play, Repeat, Search, Settings2, Share2, Table2, Trash2, Users } from "lucide-react";
-import { cancelRunAction, competitorsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, spotAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
+import { addKeywordsAction, cancelRunAction, competitorsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, spotAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote, SourceScope } from "@/components/dashboard/source";
 import type { Detail, ResultInfo, RunInfo } from "@/lib/rank-tracker/load";
-import { dotColor, dotText, fmtDist, freqLabel, LISTS, pointDelta, pointMetrics, type List, type Unit } from "@/lib/rank-tracker/shared";
+import { distanceM, dotColor, dotText, fmtDist, freqLabel, LISTS, pointDelta, pointMetrics, type List, type Unit } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
 import { gridGif, gridPng, LineChart } from "./charts";
 import { GMap, type MapDot } from "./gmap";
@@ -108,6 +108,24 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   function act(fn: () => Promise<{ ok: boolean; error?: string; message?: string }>) {
     setMsg(null);
     start(async () => { const r = await fn(); if (!r.ok) setMsg({ ok: false, text: r.error ?? "Failed." }); else { if (r.message) setMsg({ ok: true, text: r.message }); router.refresh(); } });
+  }
+  /** Add keywords, show the first one on the map and run them right away (only the new keywords, over the whole grid). */
+  function addKeywords(text: string, tags: string[] = []): Promise<boolean> {
+    setMsg(null);
+    return new Promise((done) => start(async () => {
+      const r = await addKeywordsAction(s.id, text, tags);
+      if (!r.ok) { setMsg({ ok: false, text: r.error }); return done(false); }
+      done(true);
+      if (r.keywordIds[0]) { setKw(r.keywordIds[0]); setRunId(null); setCmpId(undefined); }
+      if (!r.keywordIds.length) { setMsg({ ok: true, text: r.message }); router.refresh(); return; }
+      const opts = { keywordIds: r.keywordIds };
+      setMsg({ ok: true, text: `${r.message} Starting a run for ${r.keywordIds.length === 1 ? "it" : "them"}: results usually show in 1–3 minutes.` });
+      const x = await runAction(s.id, opts);
+      if (!x.ok) setMsg({ ok: false, text: `${r.message} The run didn't start: ${x.error}` });
+      else if (x.confirm) setConfirmRun({ opts, ...x.confirm });
+      else setMsg({ ok: true, text: `${r.message} ${x.message}` });
+      router.refresh();
+    }));
   }
   function runNow(opts: Parameters<typeof runAction>[1] = {}) {
     setMsg({ ok: true, text: "Starting the run: sending the searches to DataForSEO. A large grid takes about 10–20 seconds to start, then usually 1–3 minutes to finish." });
@@ -264,7 +282,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
               )}
               {/* keyword and run switcher */}
               <div className="absolute left-2 top-2 z-20 flex max-w-[calc(100%-1rem)] items-center rounded-lg border border-border bg-surface/95 p-0.5 shadow-sm backdrop-blur">
-                <KeywordPicker rows={allRows} value={kw} onPick={(id) => { setKw(id); setRunId(null); setCmpId(undefined); }} scanId={s.id} canEdit={canEdit} act={act} onManage={() => setTab("keywords")} />
+                <KeywordPicker rows={allRows} value={kw} onPick={(id) => { setKw(id); setRunId(null); setCmpId(undefined); }} canEdit={canEdit} addKeywords={addKeywords} onManage={() => setTab("keywords")} />
                 <span className="mx-0.5 h-5 w-px bg-hairline" />
                 <button type="button" aria-label="Older run" disabled={!run || runsFor.indexOf(run) >= runsFor.length - 1} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) + 1].id); setCmpId(undefined); }} className="grid size-8 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronLeft className="size-4" /></button>
                 <span className="whitespace-nowrap px-1 text-[12px]"><span className="mr-1 inline-block size-1.5 rounded-full bg-positive align-middle" /><b>{run ? fmtShort(run.at) : "No runs"}</b>{run && runsFor[0]?.id === run.id && <span className="hidden text-muted sm:inline"> latest run</span>}{cmp && <span className="hidden text-muted sm:inline"> · vs {fmtShort(cmp.at)}</span>}</span>
@@ -388,7 +406,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
           <div className="p-4">
             {tab === "overview" && <OverviewTab c={ctx} />}
             {tab === "competitors" && <CompetitorsTab c={ctx} />}
-            {tab === "keywords" && <KeywordsTab c={ctx} runKeyword={(id) => runNow({ keywordIds: [id] })} runKeywords={(ids) => runNow({ keywordIds: ids })} />}
+            {tab === "keywords" && <KeywordsTab c={ctx} runKeyword={(id) => runNow({ keywordIds: [id] })} runKeywords={(ids) => runNow({ keywordIds: ids })} addKeywords={addKeywords} />}
             {tab === "spot" && <SpotTab c={ctx} spot={spot} />}
             {tab === "history" && <HistoryTab c={ctx} />}
           </div>
@@ -429,14 +447,24 @@ function TermCard({ row, on, metric, setMetric, onPick }: { row: KwRow; on: bool
           {diff != null && Math.abs(diff) >= 0.005 && <span className={cn("text-[11px] font-medium tabular-nums", better ? "text-positive" : "text-negative")}>{diff > 0 ? "▲" : "▼"}{metric === "solv" ? `${Math.abs(diff).toFixed(0)}%` : Math.abs(diff).toFixed(2)}</span>}
           {avg != null && <span className="text-[11px] text-muted">avg {fmt(avg)}</span>}
         </p>
-        <AreaSpark values={hist.map((h) => h[metric])} invert={metric !== "solv"} />
+        {vals.length >= 2 || !last || !cfg ? <AreaSpark values={hist.map((h) => h[metric])} invert={metric !== "solv"} label={`${metric.toUpperCase()} over ${vals.length} runs`} /> : <>
+          <AreaSpark values={byDistance(cfg, last.ranks, metric)} invert={metric !== "solv"} label={`${metric.toUpperCase()} by distance from the business, centre to edge (1 run)`} />
+          <p className="text-[10px] text-faint">By distance from the business · over time from the 2nd run</p>
+        </>}
       </div>
     </li>
   );
 }
 
 /** The filled trend under a search term (lower ranks drawn higher). */
-function AreaSpark({ values, invert }: { values: (number | null)[]; invert: boolean }) {
+/** One run's metric ring by ring, from the business outwards (points grouped by their distance from the centre in grid steps). */
+function byDistance(cfg: NonNullable<KwRow["cfg"]>, ranks: (number | null)[], metric: Metric): (number | null)[] {
+  const step = cfg.spacingM || 1, rings: (number | null)[][] = [];
+  cfg.points.forEach((p, i) => { const k = Math.round(distanceM(cfg.center, p) / step); (rings[k] ??= []).push(ranks[i] ?? null); });
+  return rings.filter(Boolean).map((r) => pointMetrics(r)[metric] ?? null);
+}
+
+function AreaSpark({ values, invert, label }: { values: (number | null)[]; invert: boolean; label?: string }) {
   const v = values.map((x, i) => [i, x] as const).filter((p): p is readonly [number, number] => p[1] != null);
   const W = 260, H = 34;
   if (!v.length) return <p className="mt-1.5 h-[34px] text-[11px] leading-[34px] text-faint">No runs yet</p>;
@@ -450,7 +478,7 @@ function AreaSpark({ values, invert }: { values: (number | null)[]; invert: bool
   const xy = v.map(([i, y]) => [(i / n) * W, invert ? 3 + ((y - min) / span) * (H - 6) : H - 3 - ((y - min) / span) * (H - 6)] as const);
   const line = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="mt-1.5 h-[34px] w-full" aria-hidden>
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="mt-1.5 h-[34px] w-full" role="img" aria-label={label}>{label && <title>{label}</title>}
       <polygon points={`${xy[0][0]},${H} ${line} ${xy[xy.length - 1][0]},${H}`} fill="#14b8a6" fillOpacity={0.15} />
       <polyline points={line} fill="none" stroke="#14b8a6" strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
     </svg>

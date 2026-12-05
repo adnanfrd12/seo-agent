@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ListFilter, Plus, Search, SlidersHorizontal } from "lucide-react";
-import { addKeywordsAction } from "@/app/(dashboard)/rank-tracker/actions";
 import type { ResultInfo } from "@/lib/rank-tracker/load";
 import { cn } from "@/lib/utils";
 import { Delta, fmtShort } from "./ui";
@@ -14,9 +13,10 @@ type Sort = "worst" | "best" | "drop" | "gain" | "name";
 const avg = (r: ResultInfo | null) => r?.atgr ?? null;
 
 /** The keyword switcher on the map: the chosen keyword with its average and change, and a searchable list with trends. */
-export function KeywordPicker({ rows, value, onPick, scanId, canEdit, act, onManage }: {
-  rows: PickRow[]; value: string | null; onPick: (id: string) => void; scanId: string; canEdit: boolean;
-  act: (fn: () => Promise<{ ok: boolean; error?: string; message?: string }>) => void; onManage: () => void;
+export function KeywordPicker({ rows, value, onPick, canEdit, addKeywords, onManage }: {
+  rows: PickRow[]; value: string | null; onPick: (id: string) => void; canEdit: boolean;
+  /** adds the keywords and runs them right away */
+  addKeywords: (text: string) => Promise<boolean>; onManage: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -98,8 +98,8 @@ export function KeywordPicker({ rows, value, onPick, scanId, canEdit, act, onMan
             })}
           </ul>
           {canEdit && adding && (
-            <form className="flex gap-2 border-t border-hairline p-2.5" onSubmit={(e) => { e.preventDefault(); const t = text; if (!t.trim()) return; act(async () => { const r = await addKeywordsAction(scanId, t); if (r.ok) { setText(""); setAdding(false); } return r; }); }}>
-              <input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="New keywords, comma or line separated" className="h-8 flex-1 rounded-md border border-border px-2 text-[13px]" />
+            <form className="flex gap-2 border-t border-hairline p-2.5" onSubmit={(e) => { e.preventDefault(); const t = text; if (!t.trim()) return; addKeywords(t).then((ok) => { if (ok) { setText(""); setAdding(false); setOpen(false); } }); }}>
+              <input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="New keywords: they run right away" className="h-8 flex-1 rounded-md border border-border px-2 text-[13px]" />
               <button type="submit" className="h-8 rounded-md bg-foreground px-3 text-xs font-medium text-surface">Add</button>
             </form>
           )}
