@@ -527,7 +527,7 @@ const SOURCES: Record<string, GuideSource> = {
     ],
     apis: ["Maps JavaScript API", "Places API (New)", "Places API"],
     fields: { GOOGLE_MAPS_API_KEY: "The API key from Google Maps Platform → Keys & Credentials (starts with AIza)." },
-    test: ["Click **Test connection** on the **Google Maps Platform** card: it makes one free Places search that asks for place ids only.", "Then open **Google Business Rank Tracker → New scan**: the map should load and the business search should suggest places."],
+    test: ["Click **Test connection** on the **Google Maps Platform** card: it makes one free Places search that asks for place ids only.", "Then open **GMB Rank Tracker → New report**: the map should load and the business search should suggest places."],
     problems: [
       { problem: "“The key can't call Places API (New)” (403)", fix: "Enable Places API (New) in the project and add it to the key's API restrictions." },
       { problem: "The map shows “For development purposes only” or a grey box", fix: "Billing isn't enabled on the project, or Maps JavaScript API isn't allowed for the key." },

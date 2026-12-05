@@ -204,7 +204,7 @@ export function ScanForm({ apiKey, scan, keywords, groups, canEdit }: {
     <div className="-mx-4 -my-6 flex h-[calc(100dvh-56px)] flex-col md:-mx-6 md:-my-8 xl:-mx-8 2xl:-mx-10">
       <header className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2.5 sm:px-6">
         <nav className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-          <Link href="/rank-tracker" className="text-secondary hover:text-foreground">Google Business Rank Tracker</Link>
+          <Link href="/rank-tracker" className="text-secondary hover:text-foreground">GMB Rank Tracker</Link>
           <span className="text-faint">/</span>
           <span className="truncate font-medium">{editing ? `Edit: ${scan!.name}` : "New scan"}</span>
         </nav>

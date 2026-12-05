@@ -13,7 +13,7 @@ export default async function RankTrackerPage() {
   const { ready, scans, groups } = await loadList(await createClient(), client.id);
   return (
     <>
-      <TabHeader source={null} eyebrow="SEO Research" title="Google Business Rank Tracker"
+      <TabHeader source={null} eyebrow="SEO Research" title="GMB Rank Tracker"
         description="Where the business ranks on Google Maps, the Local Pack and the Local Finder from every point of a grid around it, run by run."
         guide={[
           { term: "Maps avg (AGR)", text: "Average Google Maps position at the grid points where the business shows in the top 20, averaged over the keywords. Lower is better. Calculated from DataForSEO results." },

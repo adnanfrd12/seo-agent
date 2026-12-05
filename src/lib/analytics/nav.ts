@@ -88,7 +88,7 @@ export const NAV: NavGroup[] = [
       { href: "/rank-tracking", label: "Rank Tracking", icon: TrendingUp },
       { href: "/local-seo", label: "Local SEO & Reviews", icon: Star },
       { href: "/geo-grid", label: "Geo-Grid Scans", icon: Grid3x3 },
-      { href: "/rank-tracker", label: "Google Business Rank Tracker", icon: MapPinned },
+      { href: "/rank-tracker", label: "GMB Rank Tracker", icon: MapPinned },
       { href: "/reviews", label: "Reviews (all platforms)", icon: MessagesSquare },
       { href: "/ai-visibility", label: "AI Visibility", icon: Bot },
       { href: "/site-audit", label: "Site Audit", icon: ScanSearch },
