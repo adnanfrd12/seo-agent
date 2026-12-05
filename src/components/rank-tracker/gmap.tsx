@@ -30,7 +30,7 @@ function loadMaps(key: string): Promise<any> {
 export interface MapDot { lat: number; lng: number; bg: string; text: string; label: string; faded?: boolean; title?: string }
 
 export function GMap({
-  apiKey, center, dots, selected, onDot, onMapClick, polygon, drawing, onCenterMove, selectBox, onSelectBox, fitKey, className, business, children,
+  apiKey, center, dots, selected, onDot, onMapClick, polygon, drawing, onCenterMove, selectBox, onSelectBox, fitKey, className, business, hidePin, children,
 }: {
   apiKey: string | null; center: { lat: number; lng: number } | null; dots: MapDot[]; selected?: number | null;
   onDot?: (i: number, shift: boolean) => void; onMapClick?: (lat: number, lng: number) => void;
@@ -38,7 +38,7 @@ export function GMap({
   /** drag on the map draws a box (turning points off), instead of panning */
   selectBox?: boolean; onSelectBox?: (b: { north: number; south: number; east: number; west: number }) => void;
   /** the map refits to the dots whenever this changes */
-  fitKey?: string; className?: string; business?: string | null; children?: React.ReactNode;
+  fitKey?: string; className?: string; business?: string | null; hidePin?: boolean; children?: React.ReactNode;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<any>(null);
@@ -104,9 +104,10 @@ export function GMap({
       pin.current.addListener("dragend", (e: any) => handlers.current.onCenterMove?.(e.latLng.lat(), e.latLng.lng()));
     }
     pin.current.setPosition(center);
+    pin.current.setMap(hidePin ? null : map.current);
     pin.current.setDraggable(!!onCenterMove);
     pin.current.setTitle(business ?? "Business");
-  }, [ready, center, onCenterMove, business]);
+  }, [ready, center, onCenterMove, business, hidePin]);
 
   // drawn area
   useEffect(() => {

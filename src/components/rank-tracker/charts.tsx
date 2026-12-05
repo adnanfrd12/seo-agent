@@ -48,15 +48,18 @@ export function LineChart({ series, labels, invert = false, height = 200, unit =
   );
 }
 
-/** A geo-grid as a PNG (white card, title, the dots on the street map when its tiles can be read). */
-export async function gridPng(title: string, sub: string, points: { lat: number; lng: number }[], ranks: (number | null)[], file: string) {
-  const S = 900, head = 70, c = document.createElement("canvas");
+export interface GridFrame { title: string; sub: string; points: { lat: number; lng: number }[]; ranks: (number | null)[] }
+
+/** Draws a geo-grid on a canvas: white card, title, the dots on the street map (OpenStreetMap tiles) when `tiles`. */
+async function drawGrid(f: GridFrame, S = 900, tiles = true) {
+  const head = Math.round(S * 0.078), c = document.createElement("canvas");
   c.width = S; c.height = S + head;
-  const g = c.getContext("2d")!;
+  const g = c.getContext("2d", { willReadFrequently: true })!;
+  const k0 = S / 900;
   g.fillStyle = "#ffffff"; g.fillRect(0, 0, S, S + head);
-  g.fillStyle = "#111"; g.font = "600 22px system-ui, sans-serif"; g.fillText(title.slice(0, 70), 20, 32);
-  g.fillStyle = "#666"; g.font = "14px system-ui, sans-serif"; g.fillText(sub.slice(0, 110), 20, 56);
-  const TILE = 256;
+  g.fillStyle = "#111"; g.font = `600 ${Math.round(22 * k0)}px system-ui, sans-serif`; g.fillText(f.title.slice(0, 70), 20 * k0, 32 * k0);
+  g.fillStyle = "#666"; g.font = `${Math.round(14 * k0)}px system-ui, sans-serif`; g.fillText(f.sub.slice(0, 110), 20 * k0, 56 * k0);
+  const TILE = 256, points = f.points;
   const world = (lat: number, lng: number, z: number) => { const s = Math.sin((lat * Math.PI) / 180), n = TILE * 2 ** z; return { x: ((lng + 180) / 360) * n, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n }; };
   let z = 17, view = 0;
   for (; z >= 3; z--) {
@@ -67,25 +70,103 @@ export async function gridPng(title: string, sub: string, points: { lat: number;
   const lats = points.map((p) => p.lat), lngs = points.map((p) => p.lng);
   const cw = world((Math.min(...lats) + Math.max(...lats)) / 2, (Math.min(...lngs) + Math.max(...lngs)) / 2, z);
   const left = cw.x - view / 2, top = cw.y - view / 2, k = S / view;
-  const jobs: Promise<void>[] = [];
-  for (let tx = Math.floor(left / TILE); tx <= Math.floor((left + view) / TILE); tx++) for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + view) / TILE); ty++) {
-    jobs.push(new Promise((res) => {
-      const im = new Image(); im.crossOrigin = "anonymous";
-      im.onload = () => { g.globalAlpha = 0.85; g.drawImage(im, (tx * TILE - left) * k, head + (ty * TILE - top) * k, TILE * k, TILE * k); g.globalAlpha = 1; res(); };
-      im.onerror = () => res();
-      im.src = `https://tile.openstreetmap.org/${z}/${((tx % 2 ** z) + 2 ** z) % 2 ** z}/${ty}.png`;
-    }));
-  }
-  await Promise.all(jobs);
-  const r = Math.max(9, Math.min(26, 380 / Math.sqrt(points.length)));
+  if (tiles) {
+    const jobs: Promise<void>[] = [];
+    for (let tx = Math.floor(left / TILE); tx <= Math.floor((left + view) / TILE); tx++) for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + view) / TILE); ty++) {
+      jobs.push(new Promise((res) => {
+        const im = new Image(); im.crossOrigin = "anonymous";
+        im.onload = () => { g.globalAlpha = 0.85; g.drawImage(im, (tx * TILE - left) * k, head + (ty * TILE - top) * k, TILE * k, TILE * k); g.globalAlpha = 1; res(); };
+        im.onerror = () => res();
+        im.src = `https://tile.openstreetmap.org/${z}/${((tx % 2 ** z) + 2 ** z) % 2 ** z}/${ty}.png`;
+      }));
+    }
+    await Promise.all(jobs);
+  } else { g.fillStyle = "#eef0ea"; g.fillRect(0, head, S, S); }
+  const r = Math.max(9, Math.min(26, 380 / Math.sqrt(points.length))) * k0;
   points.forEach((p, i) => {
-    const w = world(p.lat, p.lng, z), x = (w.x - left) * k, y = head + (w.y - top) * k, col = dotColor(ranks[i]);
+    const w = world(p.lat, p.lng, z), x = (w.x - left) * k, y = head + (w.y - top) * k, col = dotColor(f.ranks[i]);
     g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = col.bg; g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
-    g.fillStyle = col.text; g.font = `600 ${Math.round(r * 0.85)}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(dotText(ranks[i]), x, y + 1);
+    g.fillStyle = col.text; g.font = `600 ${Math.round(r * 0.85)}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(dotText(f.ranks[i]), x, y + 1);
   });
-  g.textAlign = "right"; g.textBaseline = "alphabetic"; g.fillStyle = "#777"; g.font = "11px system-ui, sans-serif"; g.fillText("Rankings: DataForSEO API · map © OpenStreetMap", S - 10, S + head - 8);
+  g.textAlign = "right"; g.textBaseline = "alphabetic"; g.fillStyle = "#777"; g.font = `${Math.round(11 * k0)}px system-ui, sans-serif`; g.fillText(`Rankings: DataForSEO API${tiles ? " · map © OpenStreetMap" : ""}`, S - 10, S + head - 8);
+  return c;
+}
+
+function save(url: string, file: string, ext: string) {
+  const a = document.createElement("a"); a.href = url; a.download = `${file.replace(/[^a-z0-9-_]+/gi, "-").toLowerCase()}.${ext}`; a.click();
+}
+
+/** A geo-grid as a PNG. */
+export async function gridPng(title: string, sub: string, points: { lat: number; lng: number }[], ranks: (number | null)[], file: string) {
+  const c = await drawGrid({ title, sub, points, ranks });
   let url: string;
   try { url = c.toDataURL("image/png"); } catch { return false; }
-  const a = document.createElement("a"); a.href = url; a.download = `${file.replace(/[^a-z0-9-_]+/gi, "-").toLowerCase()}.png`; a.click();
+  save(url, file, "png");
   return true;
+}
+
+/** Several runs of one keyword as an animated GIF, oldest first (one frame per run). */
+export async function gridGif(frames: GridFrame[], file: string, delayMs = 1200) {
+  if (!frames.length) return false;
+  const S = 600;
+  let tiles = true;
+  const pix: ImageData[] = [];
+  for (const f of frames) {
+    let c = await drawGrid(f, S, tiles);
+    try { pix.push(c.getContext("2d")!.getImageData(0, 0, c.width, c.height)); }
+    catch { tiles = false; pix.length = 0; c = await drawGrid(f, S, false); pix.push(c.getContext("2d")!.getImageData(0, 0, c.width, c.height)); }
+  }
+  if (!tiles && pix.length < frames.length) { pix.length = 0; for (const f of frames) { const c = await drawGrid(f, S, false); pix.push(c.getContext("2d")!.getImageData(0, 0, c.width, c.height)); } }
+  const bytes = encodeGif(pix[0].width, pix[0].height, pix.map((p) => p.data), Math.round(delayMs / 10));
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/gif" }));
+  save(url, file, "gif");
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return true;
+}
+
+/** A fixed 256-colour palette: a 6×6×6 colour cube and 40 greys. */
+function paletteIndex(r: number, g: number, b: number) {
+  if (Math.abs(r - g) < 12 && Math.abs(g - b) < 12) return 216 + Math.round(((r + g + b) / 3 / 255) * 39);
+  return Math.round(r / 51) * 36 + Math.round(g / 51) * 6 + Math.round(b / 51);
+}
+function encodeGif(w: number, h: number, frames: Uint8ClampedArray[], delayCs: number) {
+  const out: number[] = [];
+  const u16 = (v: number) => out.push(v & 255, (v >> 8) & 255);
+  out.push(...[..."GIF89a"].map((c) => c.charCodeAt(0)));
+  u16(w); u16(h); out.push(0xf7, 0, 0);
+  for (let i = 0; i < 216; i++) out.push(Math.floor(i / 36) * 51, (Math.floor(i / 6) % 6) * 51, (i % 6) * 51);
+  for (let i = 0; i < 40; i++) { const v = Math.round((i / 39) * 255); out.push(v, v, v); }
+  out.push(0x21, 0xff, 0x0b, ...[..."NETSCAPE2.0"].map((c) => c.charCodeAt(0)), 3, 1, 0, 0, 0);
+  for (const px of frames) {
+    const idx = new Uint8Array(w * h);
+    for (let i = 0; i < idx.length; i++) idx[i] = paletteIndex(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]);
+    out.push(0x21, 0xf9, 4, 0); u16(delayCs); out.push(0, 0);
+    out.push(0x2c); u16(0); u16(0); u16(w); u16(h); out.push(0);
+    out.push(8);
+    const data = lzw(idx, 8);
+    for (let i = 0; i < data.length; i += 255) { const n = Math.min(255, data.length - i); out.push(n); for (let j = 0; j < n; j++) out.push(data[i + j]); }
+    out.push(0);
+  }
+  out.push(0x3b);
+  return new Uint8Array(out);
+}
+function lzw(idx: Uint8Array, min: number) {
+  const clear = 1 << min, eoi = clear + 1;
+  let size = min + 1, next = eoi + 1, table = new Map<number, number>();
+  const out: number[] = [];
+  let cur = 0, bits = 0;
+  const emit = (code: number) => { cur |= code << bits; bits += size; while (bits >= 8) { out.push(cur & 255); cur >>>= 8; bits -= 8; } };
+  emit(clear);
+  let prefix = idx[0];
+  for (let i = 1; i < idx.length; i++) {
+    const k = idx[i], key = (prefix << 8) | k, hit = table.get(key);
+    if (hit !== undefined) { prefix = hit; continue; }
+    emit(prefix);
+    if (next === 4096) { emit(clear); next = eoi + 1; size = min + 1; table = new Map(); }
+    else { if (next >= 1 << size) size++; table.set(key, next++); }
+    prefix = k;
+  }
+  emit(prefix); emit(eoi);
+  if (bits > 0) out.push(cur & 255);
+  return out;
 }

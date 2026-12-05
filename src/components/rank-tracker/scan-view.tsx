@@ -3,17 +3,17 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, Columns2, Download, ExternalLink, FileText, Loader2, MapPin, MoreHorizontal, Pencil, Play, Search } from "lucide-react";
-import { cancelRunAction, deleteScansAction, duplicateScanAction, progressAction, runAction, spotAction, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
+import { ArrowLeft, ChevronDown, ChevronRight, Columns2, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Link2, Loader2, MapPin, Play, Repeat, Search, Settings2, Share2, Table2, Trash2, Users } from "lucide-react";
+import { cancelRunAction, competitorsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, spotAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote, SourceScope } from "@/components/dashboard/source";
 import type { Detail, ResultInfo, RunInfo } from "@/lib/rank-tracker/load";
 import { dotColor, dotText, fmtDist, freqLabel, LISTS, pointDelta, pointMetrics, type List, type Unit } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
-import { gridPng } from "./charts";
+import { gridGif, gridPng, LineChart } from "./charts";
 import { GMap, type MapDot } from "./gmap";
 import { DotLegend, PointMap } from "./point-map";
 import { CompetitorsTab, HistoryTab, KeywordsTab, OverviewTab, SpotTab } from "./scan-tabs";
-import { Delta, downloadCsv, fmtDate, fmtShort, Menu, MenuItem, RankPill, RunProgress, Spark } from "./ui";
+import { downloadCsv, fmtDate, fmtShort, Menu, MenuItem, RunProgress } from "./ui";
 
 export type Tab = "overview" | "competitors" | "keywords" | "spot" | "history";
 const DONE = ["complete", "partial"];
@@ -53,6 +53,11 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const [confirmRun, setConfirmRun] = useState<{ opts: Parameters<typeof runAction>[1]; estimate: number; searches: number } | null>(null);
   const [confirmDel, setConfirmDel] = useState(false);
   const [spot, setSpot] = useState<Spot | null>(null);
+  const [side, setSide] = useState<"terms" | "charts">("terms");
+  const [metricOf, setMetricOf] = useState<Record<string, Metric>>({});
+  const [pinOn, setPinOn] = useState(true);
+  const [numbers, setNumbers] = useState(true);
+  const [picked, setPicked] = useState<string[]>([]);
 
   // the open run, if any: poll it (which also moves it on)
   const active = d.runs.find((r) => ["queued", "running"].includes(r.status)) ?? null;
@@ -85,6 +90,17 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
     return () => { alive = false; };
   }, [point, run, kw, list]);
 
+  // the businesses found in the shown run (for the Competitors menu on the map)
+  const compKey = run && kw ? `${run.id}|${kw}|${list}` : "";
+  const [got, setGot] = useState<{ key: string; rows: Competitor[] } | null>(null);
+  useEffect(() => {
+    if (!compKey || !run || !kw) return;
+    let alive = true;
+    competitorsAction(run.id, kw, list).then((r) => { if (alive) setGot({ key: compKey, rows: r.ok ? r.rows : [] }); });
+    return () => { alive = false; };
+  }, [compKey, run, kw, list]);
+  const comps = got?.key === compKey ? got.rows : null;
+
   function act(fn: () => Promise<{ ok: boolean; error?: string; message?: string }>) {
     setMsg(null);
     start(async () => { const r = await fn(); if (!r.ok) setMsg({ ok: false, text: r.error ?? "Failed." }); else { if (r.message) setMsg({ ok: true, text: r.message }); router.refresh(); } });
@@ -107,7 +123,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const dots: MapDot[] = pts.map((p, i) => {
     if (delta) { const v = delta[i]; return { lat: p.lat, lng: p.lng, bg: v == null ? "#cbd5e1" : v > 0 ? "#16a34a" : v < 0 ? "#dc2626" : "#94a3b8", text: "#fff", label: v == null ? "–" : v > 0 ? `+${v}` : String(v), title: "Change vs the compared run" }; }
     const c = dotColor(ranks[i]);
-    return { lat: p.lat, lng: p.lng, bg: c.bg, text: c.text, label: dotText(ranks[i]), title: `Rank ${dotText(ranks[i])} · ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` };
+    return { lat: p.lat, lng: p.lng, bg: c.bg, text: c.text, label: numbers ? dotText(ranks[i]) : "", title: `Rank ${dotText(ranks[i])} · ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` };
   });
   const m = cur ? pointMetrics(cur.ranks) : null;
   const kwName = d.keywords.find((k) => k.id === kw)?.keyword ?? cur?.keyword ?? "";
@@ -118,7 +134,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
     const rs = doneRuns.map((r) => res(r.id, k.id)).filter(Boolean) as ResultInfo[];
     const last = rs[0] ?? null, before = rs[1] ?? null;
     const lastRun = last ? doneRuns.find((r) => r.id === last.runId) : null;
-    return { k, last, before, at: lastRun?.at ?? null, trend: [...rs].reverse().slice(-12).map((r) => r.agr), cfg: lastRun?.config ?? null };
+    return { k, last, before, at: lastRun?.at ?? null, hist: [...rs].reverse().slice(-24), cfg: lastRun?.config ?? null };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }).filter((r) => r.k.keyword.toLowerCase().includes(kwQ.toLowerCase())).sort((a, b) => kwSort === "name" ? a.k.keyword.localeCompare(b.k.keyword) : ((kwSort === "worst" ? -1 : 1) * ((a.last?.agr ?? 99) - (b.last?.agr ?? 99)))), [d.keywords, doneRuns, list, kwQ, kwSort, index]);
 
@@ -126,49 +142,36 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
     d, canEdit, kwId: kw, list, run, cmp, res, doneRuns: runsFor, setRun: setRunId, setCmp: (id) => setCmpId(id), setKw, setTab, point, setPoint,
     showing, setShowing, refresh: () => router.refresh(), busy, act,
   };
-  const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-muted disabled:opacity-40";
+  const listLabel = LISTS.find((l) => l.id === list)!.label;
+  const region = s.location_code === 2840 || /\bUSA?$/.test((s.business.address ?? "").trim()) ? "US" : s.location_code ? String(s.location_code) : "—";
+  const tz = s.schedule?.timezone;
+  const mapCsv = () => cur && downloadCsv(`${s.name}-${kwName}-${list}-${run ? run.at.slice(0, 10) : ""}`, [["Point", "Latitude", "Longitude", "Rank (blank = not in top 20)"], ...pts.map((p, i) => [i + 1, p.lat, p.lng, cur.ranks[i] === -1 ? "not searched" : cur.ranks[i] ?? ""])]);
+  const allCsv = () => downloadCsv(`${s.name}-all-results`, [["Run", "Keyword", "List", "AGR", "ATGR", "SoLV %", "Top 3", "Top 10", "Top 20", "Searched"], ...d.results.map((r) => [doneRuns.find((x) => x.id === r.runId)?.at ?? r.runId, r.keyword, r.list, r.agr, r.atgr, r.solv, r.top3, r.top10, r.top20, r.searched])]);
+  const mapPng = () => cur && run && gridPng(`${s.business.name}: ${kwName}`, `${listLabel} · ${fmtDate(run.at, true)} · AGR ${m?.agr ?? "—"} · ATGR ${m?.atgr ?? "—"} · SoLV ${m?.solv ?? "—"}%`, pts, cur.ranks, `${s.name}-${kwName}-${run.at.slice(0, 10)}`).then((ok) => !ok && setMsg({ ok: false, text: "The browser blocked the map image; try again." }));
+  const gif = (n: number) => {
+    const rs = runsFor.slice(0, n).reverse();
+    if (rs.length < 2) return setMsg({ ok: false, text: "A GIF needs at least two runs of this keyword." });
+    setMsg({ ok: true, text: `Making a GIF of ${rs.length} runs…` });
+    gridGif(rs.map((r) => { const x = res(r.id)!; return { title: `${s.business.name}: ${kwName}`, sub: `${listLabel} · ${fmtDate(r.at, true)} · AGR ${x.agr?.toFixed(2) ?? "—"} · SoLV ${x.solv?.toFixed(0) ?? 0}%`, points: r.config.points, ranks: x.ranks }; }), `${s.name}-${kwName}-${list}`)
+      .then((ok) => setMsg(ok ? { ok: true, text: "GIF downloaded." } : { ok: false, text: "Couldn't make the GIF." }));
+  };
+  const share = () => {
+    const url = `${window.location.origin}/rank-tracker/${s.id}`;
+    navigator.clipboard?.writeText(url).then(() => setMsg({ ok: true, text: "Link copied. Anyone on your team with access to this client can open it." }), () => setMsg({ ok: false, text: url }));
+  };
+  const tbtn = "inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-1 text-[12px] font-medium text-foreground hover:bg-surface-muted disabled:opacity-40";
+  const icon = "grid size-8 place-items-center rounded-md border border-border text-secondary hover:bg-surface-muted hover:text-foreground";
 
   return (
     <SourceScope src="dfs" kind="api">
       <div className="space-y-4">
-        {/* toolbar */}
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href="/rank-tracker" className="inline-flex items-center gap-1 text-sm text-secondary hover:text-foreground"><ArrowLeft className="size-4" />Scans</Link>
-          <span className="text-faint">/</span>
-          <Menu label="Switch scan" align="left" className="inline-flex max-w-[min(60vw,520px)] items-center gap-1 truncate text-base font-semibold hover:underline" trigger={<span className="truncate">{s.name}</span>}>
-            {(close) => scans.map((x) => <MenuItem key={x.id} onClick={() => { close(); router.push(`/rank-tracker/${x.id}`); }}>{x.id === s.id ? <b>{x.name}</b> : x.name}</MenuItem>)}
-          </Menu>
-          <span className="rounded-md bg-surface-muted px-2 py-0.5 text-xs text-secondary">{d.keywords.length} keywords</span>
-          <span className="rounded-md bg-surface-muted px-2 py-0.5 text-xs text-secondary">{freqLabel(s.schedule?.freq)}{s.schedule?.freq !== "once" && s.schedule?.enabled === false ? " · paused" : ""}</span>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            {active ? (
-              <div className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-1.5">
-                <RunProgress status={live?.status ?? active.status} done={live?.done ?? active.done} failed={live?.failed ?? active.failed} total={live?.total ?? active.total} />
-                {canEdit && <button type="button" onClick={() => act(() => cancelRunAction(active.id))} className="text-xs font-medium text-negative">Cancel</button>}
-              </div>
-            ) : run ? <span className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-positive/30 bg-positive-soft px-3 text-sm font-medium text-positive">{fmtShort(run.at)} · {run.status === "complete" ? "complete" : "partly complete"}</span> : null}
-            <Link href={`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}${run && cmp ? `&runs=${cmp.id},${run.id}` : ""}`} className={btn}><Columns2 className="size-4" />Compare</Link>
-            <Link href={`/rank-tracker/${s.id}/report`} className={btn}><FileText className="size-4" />Report</Link>
-            <Menu label="Export" className={btn} trigger={<><Download className="size-4" />Export</>}>
-              {(close) => <>
-                <MenuItem disabled={!cur} onClick={() => { close(); downloadCsv(`${s.name}-${kwName}-${list}-${run ? run.at.slice(0, 10) : ""}`, [["Point", "Latitude", "Longitude", "Rank (blank = not in top 20)"], ...pts.map((p, i) => [i + 1, p.lat, p.lng, cur!.ranks[i] === -1 ? "not searched" : cur!.ranks[i] ?? ""])]); }}>This map (CSV)</MenuItem>
-                <MenuItem disabled={!cur} onClick={() => { close(); gridPng(`${s.business.name}: ${kwName}`, `${LISTS.find((l) => l.id === list)!.label} · ${fmtDate(run!.at, true)} · AGR ${m?.agr ?? "—"} · ATGR ${m?.atgr ?? "—"} · SoLV ${m?.solv ?? "—"}%`, pts, cur!.ranks, `${s.name}-${kwName}-${run!.at.slice(0, 10)}`).then((ok) => !ok && setMsg({ ok: false, text: "The browser blocked the map image; try again." })); }}>This map (PNG)</MenuItem>
-                <MenuItem onClick={() => { close(); downloadCsv(`${s.name}-all-results`, [["Run", "Keyword", "List", "AGR", "ATGR", "SoLV %", "Top 3", "Top 10", "Top 20", "Searched"], ...d.results.map((r) => [doneRuns.find((x) => x.id === r.runId)?.at ?? r.runId, r.keyword, r.list, r.agr, r.atgr, r.solv, r.top3, r.top10, r.top20, r.searched])]); }}>All results (CSV)</MenuItem>
-              </>}
-            </Menu>
-            {canEdit && <>
-              <Link href={`/rank-tracker/${s.id}/edit`} className={btn}><Pencil className="size-4" />Edit configuration</Link>
-              <button type="button" disabled={busy || !!active} onClick={() => runNow()} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-sm font-medium text-surface hover:opacity-90 disabled:opacity-40">{busy ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-3.5 fill-current" />}Run all keywords</button>
-              <Menu label="More actions" className="grid size-9 place-items-center rounded-lg border border-border hover:bg-surface-muted" trigger={<MoreHorizontal className="size-4" />}>
-                {(close) => <>
-                  <MenuItem onClick={() => { close(); act(() => duplicateScanAction(s.id)); }}>Duplicate scan</MenuItem>
-                  <MenuItem danger onClick={() => { close(); setConfirmDel(true); }}>Delete scan</MenuItem>
-                </>}
-              </Menu>
-            </>}
-          </div>
-        </div>
         {msg && <p className={cn("rounded-lg px-3 py-2 text-sm", msg.ok ? "bg-positive-soft text-positive" : "bg-negative-soft text-negative")}>{msg.text}</p>}
+        {active && (
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
+            <RunProgress status={live?.status ?? active.status} done={live?.done ?? active.done} failed={live?.failed ?? active.failed} total={live?.total ?? active.total} />
+            {canEdit && <button type="button" onClick={() => act(() => cancelRunAction(active.id))} className="text-xs font-medium text-negative">Cancel run</button>}
+          </div>
+        )}
         {active?.error && <p className="rounded-lg bg-negative-soft px-3 py-2 text-sm text-negative">{active.error}</p>}
         {confirmRun && (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warn bg-warn-soft px-3 py-2 text-sm">
@@ -185,118 +188,165 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
           </div>
         )}
 
-        <div className="grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
-          {/* left: business and keywords */}
-          <aside className="flex min-h-0 flex-col rounded-xl border border-border bg-surface xl:max-h-[calc(100dvh-170px)]">
-            <div className="border-b border-hairline p-4">
-              <div className="flex items-start gap-2">
-                <MapPin className="mt-0.5 size-4 shrink-0 text-[#1d4ed8]" />
-                <div className="min-w-0">
-                  <p className="font-semibold leading-snug">{s.business.name}{s.business.maps_url && <a href={s.business.maps_url} target="_blank" rel="noreferrer" className="ml-1 inline-block align-[-2px] text-secondary hover:text-foreground" aria-label="Open on Google Maps"><ExternalLink className="size-3.5" /></a>}</p>
-                  <p className="text-xs text-secondary">{s.business.address}</p>
-                  <p className="mt-1 text-[11px] text-muted">{[s.business.category, s.business.rating != null ? `★ ${s.business.rating} (${s.business.reviews ?? 0})` : null].filter(Boolean).join(" · ")}</p>
+        <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
+          {/* left: business, search terms / metric charts */}
+          <aside className="flex min-h-0 flex-col rounded-xl border border-border bg-surface lg:max-h-[calc(100dvh-140px)]">
+            <div className="p-4 pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <Link href="/rank-tracker" className="inline-flex items-center gap-1.5 text-sm text-secondary hover:text-foreground"><ArrowLeft className="size-4" />Back to scans</Link>
+                {canEdit && <Link href={`/rank-tracker/${s.id}/edit`} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#2563eb]/10 px-2.5 text-[13px] font-medium text-[#1d4ed8] hover:bg-[#2563eb]/15"><Settings2 className="size-3.5" />Edit config</Link>}
+              </div>
+              <h1 className="mt-3 text-xl font-bold leading-tight">{s.business.name}{s.business.maps_url && <a href={s.business.maps_url} target="_blank" rel="noreferrer" className="ml-1.5 inline-block align-[-1px] text-secondary hover:text-foreground" aria-label="Open on Google Maps"><ExternalLink className="size-4" /></a>}</h1>
+              <p className="mt-1 text-[13px] text-secondary">{s.business.address}</p>
+              {s.business.category && <p className="mt-2 text-[13px] font-medium">{s.business.category}</p>}
+              <div className="mt-3 flex items-center gap-1.5">
+                {canEdit && <button type="button" title="Run now" aria-label="Run now" disabled={busy || !!active} onClick={() => runNow()} className="grid size-8 place-items-center rounded-md bg-[#2563eb] text-white hover:bg-[#1d4ed8] disabled:opacity-40">{busy ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-3.5 fill-current" />}</button>}
+                {s.business.maps_url && <a href={s.business.maps_url} target="_blank" rel="noreferrer" title="Google Maps listing" aria-label="Google Maps listing" className={icon}><Link2 className="size-4" /></a>}
+                {s.business.website && <a href={s.business.website} target="_blank" rel="noreferrer" title="Website" aria-label="Website" className={icon}><Globe className="size-4" /></a>}
+                <Link href={`/rank-tracker/${s.id}/report`} title="Progress report" aria-label="Progress report" className={icon}><FileText className="size-4" /></Link>
+                <Menu label="Switch scan" className={cn(icon, "ml-auto")} trigger={<ChevronRight className="size-4" />}>
+                  {(close) => scans.map((x) => <MenuItem key={x.id} onClick={() => { close(); router.push(`/rank-tracker/${x.id}`); }}>{x.id === s.id ? <b>{x.name}</b> : x.name}</MenuItem>)}
+                </Menu>
+              </div>
+              <SourceNote src="Google Places API" className="mt-2" />
+              <div className="mt-3 flex items-center gap-1.5">
+                <div className="flex flex-1 rounded-lg bg-surface-muted p-0.5">
+                  {(["terms", "charts"] as const).map((v) => <button key={v} type="button" onClick={() => setSide(v)} className={cn("h-8 flex-1 rounded-md text-[13px] font-medium", side === v ? "bg-surface text-foreground shadow-sm" : "text-secondary hover:text-foreground")}>{v === "terms" ? "Search terms" : "Metric charts"}</button>)}
                 </div>
+                <button type="button" title="Share" aria-label="Share" onClick={share} className={icon}><Share2 className="size-4" /></button>
+                <button type="button" title="Download all results (CSV)" aria-label="Download all results (CSV)" onClick={allCsv} className={icon}><Table2 className="size-4" /></button>
               </div>
-              <p className="mt-2 text-[11px] text-muted">{s.shape === "circle" ? "Circle" : s.shape === "area" ? "Drawn area" : "Square"} {s.grid_size}×{s.grid_size} · {fmtDist(Number(s.radius_m) * 2, unit)} edge to edge · {fmtDist(Number(s.spacing_m), unit)} apart · {(s.points ?? []).filter((p) => p.on).length} points</p>
-              <SourceNote src="Google Places API" className="mt-1.5" />
             </div>
-            <div className="flex items-center gap-2 border-b border-hairline px-3 py-2">
-              <div className="relative flex-1"><Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted" /><input value={kwQ} onChange={(e) => setKwQ(e.target.value)} placeholder="Search keywords" className="h-8 w-full rounded-md border border-border pl-8 pr-2 text-[13px]" /></div>
-              <select value={kwSort} onChange={(e) => setKwSort(e.target.value as typeof kwSort)} className="h-8 rounded-md border border-border px-1.5 text-[12px]" aria-label="Sort keywords"><option value="worst">Worst first</option><option value="best">Best first</option><option value="name">A–Z</option></select>
-            </div>
-            <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-              {!d.keywords.length && <li className="p-3 text-sm text-muted">No keywords. Add them in Edit configuration or the Keywords tab.</li>}
-              {kwRows.map(({ k, last, before, at, trend, cfg: kc }) => (
-                <li key={k.id}>
-                  <button type="button" onClick={() => { setKw(k.id); setRunId(null); setCmpId(undefined); }} className={cn("w-full rounded-lg border p-3 text-left transition-colors", kw === k.id ? "border-[#2563eb] bg-[#2563eb]/[0.04] ring-1 ring-[#2563eb]/30" : "border-border hover:border-foreground/30")}>
-                    <div className="flex items-start gap-2">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[11px] text-muted">{at ? fmtDate(at, true) : "Not run yet"}{!k.tracking && <span className="ml-1 rounded bg-warn-soft px-1 text-[10px] font-medium text-warn">Paused</span>}</p>
-                        <p className="truncate text-sm font-semibold">{k.keyword}</p>
-                        <div className="mt-1 flex gap-1 text-[10px] font-semibold"><span className="rounded border border-positive/40 px-1 text-positive">AGR</span><span className="rounded border border-border px-1 text-secondary">ATGR</span><span className="rounded border border-border px-1 text-secondary">SOLV</span></div>
-                        <p className="mt-1 flex items-baseline gap-1.5"><span className="text-xl font-semibold tabular-nums">{last?.agr?.toFixed(2) ?? "N/A"}</span><Delta now={last?.agr ?? null} was={before?.agr ?? null} /><span className="text-[11px] text-muted">{last ? `ATGR ${last.atgr?.toFixed(2) ?? "—"} · SoLV ${last.solv?.toFixed(0) ?? 0}%` : ""}</span></p>
-                      </div>
-                      {last && kc && <PointMap points={kc.points} ranks={last.ranks} labels={false} dot={9} className="size-14 shrink-0 rounded-md" />}
-                    </div>
-                    <Spark values={trend} w={280} h={26} className="mt-1 w-full text-[#2563eb]" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </aside>
-
-          {/* right: selectors, map, info bar, history strip */}
-          <section className="min-w-0 space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <select value={kw ?? ""} onChange={(e) => { setKw(e.target.value); setRunId(null); setCmpId(undefined); }} className="h-9 max-w-xs rounded-lg border border-border bg-surface px-2 text-sm font-medium" aria-label="Keyword">
-                {d.keywords.map((k) => { const r = kwRows.find((x) => x.k.id === k.id); return <option key={k.id} value={k.id}>{k.keyword}{r?.last?.agr != null ? ` · ${r.last.agr.toFixed(1)}` : ""}</option>; })}
-              </select>
-              <div className="flex rounded-lg border border-border bg-surface p-0.5">
-                {LISTS.map((l) => <button key={l.id} type="button" disabled={!s.lists.includes(l.id) && !d.results.some((r) => r.list === l.id)} onClick={() => { setList(l.id); setRunId(null); setCmpId(undefined); }} className={cn("h-8 rounded-md px-2.5 text-[13px] font-medium disabled:opacity-30", list === l.id ? "bg-foreground text-surface" : "text-secondary hover:bg-surface-muted")}>{l.label}</button>)}
-              </div>
-              <div className="flex items-center gap-1">
-                <button type="button" aria-label="Older run" disabled={!run || runsFor.indexOf(run) >= runsFor.length - 1} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) + 1].id); setCmpId(undefined); }} className="grid size-9 place-items-center rounded-lg border border-border bg-surface disabled:opacity-30"><ChevronLeft className="size-4" /></button>
-                <select value={run?.id ?? ""} onChange={(e) => { setRunId(e.target.value); setCmpId(undefined); }} className="h-9 rounded-lg border border-border bg-surface px-2 text-sm" aria-label="Run date">
-                  {!runsFor.length && <option value="">No runs yet</option>}
-                  {runsFor.map((r, i) => <option key={r.id} value={r.id}>{fmtDate(r.at, true)}{i === 0 ? " (latest)" : ""}{r.status === "partial" ? " · partial" : ""}</option>)}
-                </select>
-                <button type="button" aria-label="Newer run" disabled={!run || runsFor.indexOf(run) <= 0} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) - 1].id); setCmpId(undefined); }} className="grid size-9 place-items-center rounded-lg border border-border bg-surface disabled:opacity-30"><ChevronRight className="size-4" /></button>
-              </div>
-              <label className="flex items-center gap-1.5 text-sm text-secondary">vs
-                <select value={cmp?.id ?? ""} onChange={(e) => setCmpId(e.target.value || null)} className="h-9 rounded-lg border border-border bg-surface px-2 text-sm" aria-label="Compare with">
-                  <option value="">No comparison</option>
-                  {runsFor.filter((r) => r.id !== run?.id).map((r) => <option key={r.id} value={r.id}>{fmtDate(r.at)}</option>)}
-                </select>
-              </label>
-              <label className="ml-auto inline-flex items-center gap-1.5 text-[13px] text-secondary"><input type="checkbox" checked={showDelta} disabled={!cmp} onChange={(e) => setShowDelta(e.target.checked)} className="accent-foreground" />Show change per point</label>
-            </div>
-
-            <div className="overflow-hidden rounded-xl border border-border bg-surface">
-              <div className="relative h-[min(62vh,560px)] min-h-[360px]">
-                {cur || showing ? (
-                  <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} onDot={(i) => { setPoint(i); setTab("spot"); }}
-                    fitKey={`${run?.id}-${pts.length}`} className="absolute inset-0">
-                    <div className="absolute left-3 top-3 z-10 rounded-lg border border-border bg-surface/95 px-3 py-2 shadow">
-                      <p className="max-w-64 truncate text-sm font-semibold">{showing ? showing.name : kwName}</p>
-                      <p className="flex items-center gap-1.5 text-xs text-secondary">{showing ? "Competitor's ranks" : <>AGR <RankPill value={cur?.agr ?? null} digits={2} /> <Delta now={cur?.agr ?? null} was={prev?.agr ?? null} /></>}</p>
-                      {showing && <button type="button" onClick={() => setShowing(null)} className="mt-1 text-xs font-medium text-accent">Back to {s.business.name}</button>}
-                    </div>
-                  </GMap>
-                ) : (
-                  <div className="grid h-full place-items-center p-6 text-center text-sm text-secondary">
-                    {active ? <div><Loader2 className="mx-auto mb-2 size-5 animate-spin" />The first run is in progress. Results appear here when it finishes (Normal speed: about 5 minutes, up to 45).</div>
-                      : d.keywords.length ? <div>No results for this keyword and list yet.{canEdit && <button type="button" onClick={() => runNow()} className="ml-1 font-semibold text-accent">Run now</button>}</div> : "Add keywords to start tracking."}
-                  </div>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-hairline px-4 py-2 text-xs">
-                <Info label="Created" value={fmtDate(s.created_at)} />
-                <Info label="Run" value={run ? fmtDate(run.at, true) : "—"} />
-                <Info label="Grid" value={cfg ? `${cfg.size}×${cfg.size}, ${fmtDist(cfg.spacingM, unit)}` : `${s.grid_size}×${s.grid_size}`} />
-                <Info label="Coverage" value={cfg ? fmtDist(cfg.radiusM * 2, unit) : "—"} />
-                <Info label="Points" value={cfg ? String(cfg.points.length) : "—"} />
-                <Info label="List" value={LISTS.find((l) => l.id === list)!.label} />
-                <Info label="AGR" value={m?.agr?.toFixed(2) ?? "—"} />
-                <Info label="ATGR" value={m?.atgr?.toFixed(2) ?? "—"} />
-                <Info label="SoLV" value={m?.solv != null ? `${m.solv.toFixed(0)}%` : "—"} />
-                <DotLegend className="ml-auto" />
-              </div>
-              <p className="border-t border-hairline px-4 py-1.5 text-[11px] text-faint">Map: Google Maps JavaScript API · Rankings: DataForSEO API · AGR, ATGR and SoLV: calculated from the DataForSEO results</p>
-            </div>
-
-            {/* history strip */}
-            {runsFor.length > 0 && (
-              <div className="flex snap-x gap-2 overflow-x-auto pb-1">
-                {runsFor.slice(0, 24).map((r) => {
-                  const x = res(r.id);
+            {side === "terms" ? <>
+              {d.keywords.length > 4 && (
+                <div className="flex items-center gap-2 px-3 pb-2">
+                  <div className="relative flex-1"><Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted" /><input value={kwQ} onChange={(e) => setKwQ(e.target.value)} placeholder="Search keywords" className="h-8 w-full rounded-md border border-border pl-8 pr-2 text-[13px]" /></div>
+                  <select value={kwSort} onChange={(e) => setKwSort(e.target.value as typeof kwSort)} className="h-8 rounded-md border border-border px-1.5 text-[12px]" aria-label="Sort keywords"><option value="worst">Worst first</option><option value="best">Best first</option><option value="name">A–Z</option></select>
+                </div>
+              )}
+              <ul className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 pb-3">
+                {!d.keywords.length && <li className="p-3 text-sm text-muted">No keywords. Add them in Edit config or the Keywords tab.</li>}
+                {kwRows.map((row) => <TermCard key={row.k.id} row={row} on={kw === row.k.id} metric={metricOf[row.k.id] ?? "agr"} setMetric={(mm) => setMetricOf((o) => ({ ...o, [row.k.id]: mm }))}
+                  onPick={() => { setKw(row.k.id); setRunId(null); setCmpId(undefined); }} />)}
+              </ul>
+            </> : (
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4">
+                <p className="truncate text-[13px] font-semibold">{kwName} <span className="font-normal text-muted">· {listLabel}</span></p>
+                {([["Average grid rank (AGR)", "agr"], ["Average total grid rank (ATGR)", "atgr"], ["Share of local voice (SoLV)", "solv"]] as const).map(([label, key]) => {
+                  const hist = [...runsFor].reverse().map((r) => res(r.id));
                   return (
-                    <button key={r.id} type="button" onClick={() => { setRunId(r.id); setCmpId(undefined); }} className={cn("w-24 shrink-0 snap-start rounded-lg border bg-surface p-1 text-left", run?.id === r.id ? "border-[#2563eb] ring-1 ring-[#2563eb]/40" : "border-border hover:border-foreground/30")}>
-                      {x && <PointMap points={r.config.points} ranks={x.ranks} labels={false} className="rounded-md" />}
-                      <p className="mt-1 text-[11px] font-medium">{fmtShort(r.at)}</p>
-                      <p className="text-[10px] text-muted">avg {x?.agr?.toFixed(1) ?? "—"} · {x?.solv?.toFixed(0) ?? 0}%</p>
-                    </button>
+                    <div key={key}>
+                      <p className="text-xs font-medium text-secondary">{label}</p>
+                      <LineChart series={[{ name: key.toUpperCase(), color: key === "solv" ? "#16a34a" : "#2563eb", values: hist.map((h) => h?.[key] ?? null) }]} labels={[...runsFor].reverse().map((r) => fmtShort(r.at))} invert={key !== "solv"} unit={key === "solv" ? "%" : ""} max={key === "solv" ? 100 : undefined} height={130} />
+                    </div>
                   );
                 })}
+              </div>
+            )}
+          </aside>
+
+          {/* right: the map with its toolbar and info box, then the runs */}
+          <section className="min-w-0 space-y-3">
+            <div className="relative h-[min(70vh,640px)] min-h-[420px] overflow-hidden rounded-xl border border-border bg-surface">
+              {cur || showing ? (
+                <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} hidePin={!pinOn} onDot={(i) => { setPoint(i); setTab("spot"); }}
+                  fitKey={`${run?.id}-${pts.length}`} className="absolute inset-0" />
+              ) : (
+                <div className="grid h-full place-items-center p-6 text-center text-sm text-secondary">
+                  {active ? <div><Loader2 className="mx-auto mb-2 size-5 animate-spin" />The first run is in progress. Results appear here when it finishes (Normal speed: about 5 minutes, up to 45).</div>
+                    : d.keywords.length ? <div>No results for this keyword and list yet.{canEdit && <button type="button" onClick={() => runNow()} className="ml-1 font-semibold text-accent">Run now</button>}</div> : "Add keywords to start tracking."}
+                </div>
+              )}
+              {/* toolbar */}
+              <div className="absolute left-2 right-2 top-2 z-10 flex items-start gap-2">
+                <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-surface/95 p-0.5 shadow-sm backdrop-blur">
+                  {canEdit && <button type="button" disabled={busy || !!active} onClick={() => runNow()} className={tbtn}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}Run now</button>}
+                  <button type="button" disabled={!cur} onClick={mapPng} className={tbtn}><FileImage className="size-3.5" />PNG</button>
+                  <button type="button" disabled={!cur} onClick={mapCsv} className={tbtn}><FileSpreadsheet className="size-3.5" />CSV</button>
+                  <Menu label="GIF" align="left" className={tbtn} trigger={<><Film className="size-3.5" />GIF<ChevronDown className="size-3" /></>}>
+                    {(close) => <>
+                      <MenuItem disabled={runsFor.length < 2} onClick={() => { close(); gif(runsFor.length); }}>All {runsFor.length} runs of this keyword</MenuItem>
+                      <MenuItem disabled={runsFor.length < 2} onClick={() => { close(); gif(6); }}>Last 6 runs</MenuItem>
+                      <MenuItem disabled={runsFor.length < 2} onClick={() => { close(); gif(12); }}>Last 12 runs</MenuItem>
+                    </>}
+                  </Menu>
+                  {canEdit && (
+                    <Menu label="Repeat" align="left" className={tbtn} trigger={<><Repeat className="size-3.5" />Repeat</>}>
+                      {(close) => <>
+                        <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}>Change schedule ({freqLabel(s.schedule?.freq)})</MenuItem>
+                        <MenuItem onClick={() => { close(); act(() => duplicateScanAction(s.id)); }}>Duplicate as a new scan</MenuItem>
+                      </>}
+                    </Menu>
+                  )}
+                  <button type="button" onClick={share} className={tbtn}><Share2 className="size-3.5" />Share</button>
+                  {canEdit && <button type="button" onClick={() => setConfirmDel(true)} className={cn(tbtn, "text-negative")}><Trash2 className="size-3.5" />Delete</button>}
+                  <Menu label="Competitors" align="left" className={tbtn} trigger={<><Users className="size-3.5" />Competitors<ChevronDown className="size-3" /></>}>
+                    {(close) => <div className="max-h-80 w-72 overflow-y-auto">
+                      {showing && <MenuItem onClick={() => { close(); setShowing(null); }}><b>Back to {s.business.name}</b></MenuItem>}
+                      {comps === null ? <p className="px-3 py-2 text-sm text-muted">Loading…</p> : !comps.length ? <p className="px-3 py-2 text-sm text-muted">No competitors in this run.</p>
+                        : comps.filter((x) => !x.isYou).slice(0, 15).map((x) => <MenuItem key={x.key} onClick={() => { close(); setShowing({ name: x.name, ranks: x.ranks }); }}><span className="min-w-0 flex-1 truncate">{x.name}</span><span className="text-xs tabular-nums text-muted">{x.atgr.toFixed(1)}</span></MenuItem>)}
+                      <MenuItem onClick={() => { close(); setTab("competitors"); }}>All competitors →</MenuItem>
+                    </div>}
+                  </Menu>
+                </div>
+                <div className="ml-auto flex items-center gap-1">
+                  <button type="button" title={pinOn ? "Hide the business pin" : "Show the business pin"} aria-label="Business pin" aria-pressed={pinOn} onClick={() => setPinOn(!pinOn)} className={cn("grid size-8 place-items-center rounded-lg border border-border bg-surface/95 shadow-sm", pinOn ? "text-foreground" : "text-faint")}><MapPin className="size-4" /></button>
+                  <button type="button" title={numbers ? "Hide the ranks on the dots" : "Show the ranks on the dots"} aria-label="Ranks on the dots" aria-pressed={numbers} onClick={() => setNumbers(!numbers)} className={cn("grid size-8 place-items-center rounded-lg border border-border bg-surface/95 shadow-sm", numbers ? "text-foreground" : "text-faint")}>{numbers ? <Eye className="size-4" /> : <EyeOff className="size-4" />}</button>
+                </div>
+              </div>
+              {showing && (
+                <div className="absolute left-1/2 top-14 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-surface/95 px-3 py-1 text-xs shadow">
+                  Showing <b className="max-w-56 truncate">{showing.name}</b>
+                  <button type="button" onClick={() => setShowing(null)} className="font-medium text-accent">Back to you</button>
+                </div>
+              )}
+              {/* info box */}
+              {cfg && (
+                <div className="absolute bottom-2 left-2 z-10 flex max-w-[calc(100%-5rem)] flex-wrap items-stretch divide-x divide-hairline rounded-lg border border-border bg-surface/95 text-[11px] shadow-sm backdrop-blur">
+                  <Info label="Created" value={run ? fmtZoned(run.at, tz) : "—"} />
+                  <Info label="Google region" value={region} />
+                  <Info label="Grid" value={`${cfg.size}×${cfg.size}, ${fmtDist(cfg.spacingM, unit)}`} />
+                  <Info label="AGR" value={m?.agr?.toFixed(2) ?? "—"} />
+                  <Info label="ATGR" value={m?.atgr?.toFixed(2) ?? "—"} />
+                  <Info label="SoLV" value={m?.solv != null ? `${m.solv.toFixed(0)}%` : "—"} />
+                  <span className="grid place-items-center px-2 text-muted" title={`${kwName} · ${listLabel}\nCoverage ${fmtDist(cfg.radiusM * 2, unit)} edge to edge · ${cfg.points.length} points\nScan created ${fmtDate(s.created_at)}\nAGR: average rank where found. ATGR: average over all points (not found = 21). SoLV: share of points in the top 3.\nMap: Google Maps JavaScript API · Rankings: DataForSEO API`}><InfoIcon className="size-3.5" /></span>
+                </div>
+              )}
+            </div>
+
+            {/* runs */}
+            {doneRuns.length > 0 && (
+              <div className="rounded-xl border border-border bg-surface p-2">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 pb-2 text-[12px] text-secondary">
+                  <select value={list} onChange={(e) => { setList(e.target.value as List); setRunId(null); setCmpId(undefined); }} className="h-7 rounded-md border border-border bg-surface px-1.5 text-[12px] font-medium" aria-label="Result set">
+                    {LISTS.map((l) => <option key={l.id} value={l.id} disabled={!s.lists.includes(l.id) && !d.results.some((r) => r.list === l.id)}>{l.label}</option>)}
+                  </select>
+                  <label className="inline-flex items-center gap-1.5">Compare with
+                    <select value={cmp?.id ?? ""} onChange={(e) => setCmpId(e.target.value || null)} className="h-7 rounded-md border border-border bg-surface px-1.5 text-[12px]" aria-label="Compare with">
+                      <option value="">No comparison</option>
+                      {runsFor.filter((r) => r.id !== run?.id).map((r) => <option key={r.id} value={r.id}>{fmtDate(r.at, true)}</option>)}
+                    </select>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={showDelta} disabled={!cmp} onChange={(e) => setShowDelta(e.target.checked)} className="accent-foreground" />Show change per point</label>
+                  <span className="ml-auto">{picked.length ? `${picked.length} selected` : "Tick runs to compare them side by side"}</span>
+                  <Link href={`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}&runs=${(picked.length >= 2 ? picked : run && cmp ? [cmp.id, run.id] : []).join(",")}`} aria-disabled={picked.length === 1} className={cn("inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 font-medium text-foreground hover:bg-surface-muted", picked.length === 1 && "pointer-events-none opacity-40")}><Columns2 className="size-3.5" />Compare</Link>
+                </div>
+                <div className="flex snap-x gap-2 overflow-x-auto pb-1">
+                  {runsFor.slice(0, 36).reverse().map((r) => {
+                    const x = res(r.id), on = picked.includes(r.id);
+                    return (
+                      <div key={r.id} className={cn("relative w-[84px] shrink-0 snap-start rounded-lg border p-1", run?.id === r.id ? "border-[#2563eb] ring-1 ring-[#2563eb]/40" : "border-border hover:border-foreground/30")}>
+                        <button type="button" onClick={() => { setRunId(r.id); setCmpId(undefined); }} className="block w-full text-center" title={`AGR ${x?.agr?.toFixed(2) ?? "—"} · SoLV ${x?.solv?.toFixed(0) ?? 0}%`}>
+                          {x && <PointMap points={r.config.points} ranks={x.ranks} labels={false} className="rounded" />}
+                          <p className="mt-1 text-[11px] font-medium">{fmtShort(r.at)}</p>
+                          <p className="text-[10px] text-muted">{new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</p>
+                        </button>
+                        <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-1.5 top-1.5 size-3.5 accent-[#2563eb]" />
+                      </div>
+                    );
+                  })}
+                </div>
+                <DotLegend className="mt-2 px-1" />
               </div>
             )}
           </section>
@@ -308,7 +358,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
             {(["overview", "competitors", "keywords", "spot", "history"] as Tab[]).map((t) => (
               <button key={t} role="tab" aria-selected={tab === t} type="button" onClick={() => setTab(t)} className={cn("-mb-px border-b-2 px-3 py-3 text-sm font-medium capitalize", tab === t ? "border-foreground text-foreground" : "border-transparent text-secondary hover:text-foreground")}>{t}</button>
             ))}
-            <span className="ml-auto hidden items-center text-xs text-muted md:flex">{LISTS.find((l) => l.id === list)!.label} · {kwName}{run ? ` · ${fmtShort(run.at)}` : ""}{cmp ? ` vs ${fmtShort(cmp.at)}` : ""}</span>
+            <span className="ml-auto hidden items-center text-xs text-muted md:flex">{listLabel} · {kwName}{run ? ` · ${fmtShort(run.at)}` : ""}{cmp ? ` vs ${fmtShort(cmp.at)}` : ""}</span>
           </div>
           <div className="p-4">
             {tab === "overview" && <OverviewTab c={ctx} />}
@@ -323,6 +373,69 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   );
 }
 
+/** A date and time with its UTC offset, in the scan's time zone when it has one (e.g. "Nov 4, 2026 7:21 AM -06:00"). */
+function fmtZoned(iso: string, tz?: string) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz || undefined, month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "longOffset" }).formatToParts(new Date(iso));
+    const v = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+    const off = v("timeZoneName").replace("GMT", "") || "+00:00";
+    return `${v("month")} ${v("day")}, ${v("year")} ${v("hour")}:${v("minute")} ${v("dayPeriod")} ${off}`;
+  } catch { return fmtDate(iso, true); }
+}
+
+type Metric = "agr" | "atgr" | "solv";
+type KwRow = { k: { id: string; keyword: string; tracking: boolean }; last: ResultInfo | null; before: ResultInfo | null; at: string | null; hist: ResultInfo[]; cfg: RunInfo["config"] | null };
+
+/** One search term: date, keyword, AGR / ATGR / SOLV switch, the value with its change and average, and its trend. */
+function TermCard({ row, on, metric, setMetric, onPick }: { row: KwRow; on: boolean; metric: Metric; setMetric: (m: Metric) => void; onPick: () => void }) {
+  const { k, last, before, at, hist, cfg } = row;
+  const val = last?.[metric] ?? null, was = before?.[metric] ?? null;
+  const vals = hist.map((h) => h[metric]).filter((v): v is number => v != null);
+  const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  const diff = val != null && was != null ? val - was : null;
+  const better = diff == null ? null : metric === "solv" ? diff > 0 : diff < 0;
+  const fmt = (v: number) => (metric === "solv" ? `${v.toFixed(0)}%` : v.toFixed(2));
+  return (
+    <li>
+      <div role="button" tabIndex={0} onClick={onPick} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(); } }}
+        className={cn("cursor-pointer rounded-lg border p-3 transition-colors", on ? "border-[#2563eb]/60 bg-[#2563eb]/[0.04] ring-1 ring-[#2563eb]/25" : "border-border hover:border-foreground/30")}>
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] text-muted">{at ? fmtDate(at, true) : "Not run yet"}{!k.tracking && <span className="ml-1 rounded bg-warn-soft px-1 text-[10px] font-medium text-warn">Paused</span>}</p>
+            <p className="mt-0.5 truncate text-[13px] font-semibold">{k.keyword}</p>
+          </div>
+          {last && cfg && <PointMap points={cfg.points} ranks={last.ranks} labels={false} dot={9} className="size-10 shrink-0 rounded" />}
+        </div>
+        <div className="mt-2 flex gap-1 text-[10px] font-semibold">
+          {(["agr", "atgr", "solv"] as const).map((x) => <button key={x} type="button" onClick={(e) => { e.stopPropagation(); setMetric(x); }} className={cn("rounded border px-1.5 py-px uppercase", metric === x ? "border-positive/50 bg-positive-soft text-positive" : "border-border text-secondary hover:text-foreground")}>{x}</button>)}
+        </div>
+        <p className="mt-1.5 flex items-baseline gap-1.5">
+          <span className="text-[22px] font-semibold leading-none tabular-nums">{val != null ? fmt(val) : "N/A"}</span>
+          {diff != null && Math.abs(diff) >= 0.005 && <span className={cn("text-[11px] font-medium tabular-nums", better ? "text-positive" : "text-negative")}>{diff > 0 ? "▲" : "▼"}{metric === "solv" ? `${Math.abs(diff).toFixed(0)}%` : Math.abs(diff).toFixed(2)}</span>}
+          {avg != null && <span className="text-[11px] text-muted">avg {fmt(avg)}</span>}
+        </p>
+        <AreaSpark values={hist.map((h) => h[metric])} invert={metric !== "solv"} />
+      </div>
+    </li>
+  );
+}
+
+/** The filled trend under a search term (lower ranks drawn higher). */
+function AreaSpark({ values, invert }: { values: (number | null)[]; invert: boolean }) {
+  const v = values.map((x, i) => [i, x] as const).filter((p): p is readonly [number, number] => p[1] != null);
+  const W = 260, H = 34;
+  if (v.length < 2) return <p className="mt-1.5 h-[34px] text-[11px] leading-[34px] text-faint">{v.length ? "1 run so far" : ""}</p>;
+  const ys = v.map((p) => p[1]), min = Math.min(...ys), max = Math.max(...ys), span = max - min || 1, n = values.length - 1 || 1;
+  const xy = v.map(([i, y]) => [(i / n) * W, invert ? 3 + ((y - min) / span) * (H - 6) : H - 3 - ((y - min) / span) * (H - 6)] as const);
+  const line = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="mt-1.5 h-[34px] w-full" aria-hidden>
+      <polygon points={`${xy[0][0]},${H} ${line} ${xy[xy.length - 1][0]},${H}`} fill="#14b8a6" fillOpacity={0.15} />
+      <polyline points={line} fill="none" stroke="#14b8a6" strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 function Info({ label, value }: { label: string; value: string }) {
-  return <span className="whitespace-nowrap"><span className="text-muted">{label} </span><b className="font-semibold tabular-nums">{value}</b></span>;
+  return <span className="whitespace-nowrap px-2.5 py-1.5"><span className="block text-muted">{label}:</span><b className="font-semibold tabular-nums">{value}</b></span>;
 }
