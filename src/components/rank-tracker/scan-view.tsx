@@ -108,7 +108,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
     start(async () => { const r = await fn(); if (!r.ok) setMsg({ ok: false, text: r.error ?? "Failed." }); else { if (r.message) setMsg({ ok: true, text: r.message }); router.refresh(); } });
   }
   function runNow(opts: Parameters<typeof runAction>[1] = {}) {
-    setMsg(null);
+    setMsg({ ok: true, text: "Starting the run: sending the searches to DataForSEO. A large grid takes about 10–20 seconds to start, then usually 1–3 minutes to finish." });
     start(async () => {
       const r = await runAction(s.id, opts);
       if (!r.ok) return setMsg({ ok: false, text: r.error });
