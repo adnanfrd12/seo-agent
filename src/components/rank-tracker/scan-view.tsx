@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore, useTransition } from "react";
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Link2, Loader2, MapPin, Play, Repeat, Search, Settings2, Share2, Table2, Trash2, Users } from "lucide-react";
+import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Columns2, Copy, Download, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Layers, Link2, ListChecks, Loader2, MapPin, MoreHorizontal, Play, Plus, Repeat, Search, Settings2, Share2, Table2, Target, Trash2, Trophy, Users } from "lucide-react";
 import { addKeywordsAction, cancelRunAction, competitorsAction, deleteRunsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, spotAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote, SourceScope } from "@/components/dashboard/source";
 import type { Detail, ResultInfo, RunInfo } from "@/lib/rank-tracker/load";
@@ -14,8 +14,9 @@ import { GMap, type MapDot } from "./gmap";
 import { DotLegend, PointMap } from "./point-map";
 import { KeywordPicker } from "./keyword-picker";
 import { KeywordChooser } from "./progress";
+import { AreaTrend } from "./tracker-home";
 import { CompetitorsTab, HistoryTab, KeywordsTab, OverviewTab, SpotTab } from "./scan-tabs";
-import { downloadCsv, fmtDate, fmtShort, fmtZoned, Menu, MenuItem, RunProgress } from "./ui";
+import { Delta, downloadCsv, fmtDate, fmtShort, fmtZoned, Menu, MenuItem, RunProgress } from "./ui";
 
 export type Tab = "overview" | "competitors" | "keywords" | "spot" | "history";
 const DONE = ["complete", "partial"];
@@ -36,7 +37,9 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const index = useMemo(() => new Map(d.results.map((r) => [`${r.runId}|${r.keywordId}|${r.list}`, r])), [d.results]);
   const res = (runId: string | null | undefined, kwId?: string | null, l?: List) => (runId ? index.get(`${runId}|${kwId ?? kw}|${l ?? list}`) ?? null : null);
 
-  const firstKw = d.keywords.find((k) => d.results.some((r) => r.keywordId === k.id))?.id ?? d.keywords[0]?.id ?? null;
+  const sp = useSearchParams();
+  const askedKw = sp.get("kw");
+  const firstKw = (askedKw && d.keywords.some((k) => k.id === askedKw) ? askedKw : null) ?? d.keywords.find((k) => d.results.some((r) => r.keywordId === k.id))?.id ?? d.keywords[0]?.id ?? null;
   const [kw, setKw] = useState<string | null>(firstKw);
   const [list, setList] = useState<List>("maps");
   const runsFor = useMemo(() => doneRuns.filter((r) => index.has(`${r.id}|${kw}|${list}`)), [doneRuns, index, kw, list]);
@@ -45,15 +48,19 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   const run = runsFor.find((r) => r.id === runId) ?? runsFor[0] ?? null;
   const cmp = cmpId === null ? null : runsFor.find((r) => r.id === cmpId) ?? runsFor[runsFor.indexOf(run!) + 1] ?? null;
   const [delRuns, setDelRuns] = useState<string[] | null>(null);
-  const [tab, setTab] = useState<Tab>("overview");
-  const [hmode, setHmode] = useState<"every" | "month" | "trend">("every");
+  const [below, setBelow] = useState<"history" | "compare">("history");
+  const [adding, setAdding] = useState(false);
+  const [addText, setAddText] = useState("");
+  const progressLink = sp.get("view") === "progress";
+  const [tab, setTab] = useState<Tab>(progressLink ? "history" : "overview");
+  const [hmode, setHmode] = useState<"every" | "month" | "trend">(progressLink ? "month" : "every");
   const [chooseRun, setChooseRun] = useState(false);
   const [point, setPoint] = useState<number | null>(null);
   const [showing, setShowing] = useState<{ name: string; ranks: (number | null)[] } | null>(null);
   const [showDelta, setShowDelta] = useState(false);
   const [kwQ, setKwQ] = useState("");
   const [kwSort, setKwSort] = useState<"worst" | "best" | "name">("worst");
-  const notice = useSearchParams().get("notice");
+  const notice = sp.get("notice");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(notice ? { ok: false, text: notice.slice(0, 300) } : null);
   const [busy, start] = useTransition();
   const [confirmRun, setConfirmRun] = useState<{ opts: Parameters<typeof runAction>[1]; estimate: number; searches: number } | null>(null);
@@ -196,6 +203,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
     const url = `${window.location.origin}/rank-tracker/${s.id}`;
     navigator.clipboard?.writeText(url).then(() => setMsg({ ok: true, text: "Link copied. Anyone on your team with access to this client can open it." }), () => setMsg({ ok: false, text: url }));
   };
+  const hbtn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-muted";
   const tbtn = "inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-1.5 @5xl:px-1 text-[12px] font-medium text-foreground hover:bg-surface-muted disabled:opacity-40";
   const icon = "grid size-8 place-items-center rounded-md border border-border text-secondary hover:bg-surface-muted hover:text-foreground";
 
@@ -225,53 +233,71 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
           </div>
         )}
 
-        {/* top bar: where you are, what this scan is, the run on screen and the main actions */}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 rounded-xl border border-border bg-surface px-3 py-2 text-[13px]">
-          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1">
-            <Link href="/rank-tracker" className="shrink-0 text-secondary hover:text-foreground">GMB Rank Tracker</Link>
-            <span className="text-muted">/</span>
-            <Menu label="Switch scan" align="left" className="inline-flex h-8 min-w-0 items-center gap-1 rounded-md px-1.5 font-semibold hover:bg-surface-muted" trigger={<><span className="max-w-[14rem] truncate">{s.name}</span><ChevronDown className="size-3.5 shrink-0 text-secondary" /></>}>
-              {(close) => <div className="max-h-80 w-72 overflow-y-auto">{scans.map((x) => <MenuItem key={x.id} onClick={() => { close(); router.push(`/rank-tracker/${x.id}`); }}><span className="min-w-0 flex-1 truncate">{x.id === s.id ? <b>{x.name}</b> : x.name}</span></MenuItem>)}</div>}
+        {/* page header: title, source, the main actions */}
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-bold tracking-tight">GMB Rank Tracker</h1>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft px-2.5 py-0.5 text-[12px] font-medium text-accent"><Layers className="size-3.5" />Source: Google Places API + DataForSEO</span>
+            </div>
+            <p className="mt-1 text-[13px] text-secondary">Track your Google Business Profile rankings on Google Maps, Local Pack and Local Finder with geo-grid precision.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href={`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}&runs=${(run && cmp ? [cmp.id, run.id] : []).join(",")}`} className={hbtn}><Columns2 className="size-4" />Compare</Link>
+            <Menu label="Export" className={hbtn} trigger={<><Download className="size-4" />Export<ChevronDown className="size-3.5 text-muted" /></>}>
+              {(close) => <>
+                <MenuItem disabled={!cur} onClick={() => { close(); mapPng(); }}><FileImage className="size-3.5" />Map picture (PNG)</MenuItem>
+                <MenuItem disabled={!cur} onClick={() => { close(); mapCsv(); }}><FileSpreadsheet className="size-3.5" />This map&apos;s points (CSV)</MenuItem>
+                <MenuItem disabled={runsFor.length < 2} onClick={() => { close(); gif(runsFor.length); }}><Film className="size-3.5" />Animated GIF of the runs</MenuItem>
+                <MenuItem onClick={() => { close(); allCsv(); }}><Table2 className="size-3.5" />All results (CSV)</MenuItem>
+                <MenuItem onClick={() => { close(); setTab("history"); setHmode("month"); }}><FileText className="size-3.5" />Progress report (PDF)…</MenuItem>
+                <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/report`); }}><FileText className="size-3.5" />Monthly report (table)</MenuItem>
+              </>}
             </Menu>
-          </nav>
-          <button type="button" onClick={() => setTab("keywords")} title="Show the keywords" className="inline-flex h-7 items-center rounded-full border border-border px-2.5 text-secondary hover:text-foreground">{d.keywords.length} keyword{d.keywords.length === 1 ? "" : "s"}</button>
-          {canEdit ? <Link href={`/rank-tracker/${s.id}/edit`} title="Change the schedule" className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-2.5 text-secondary hover:text-foreground"><Repeat className="size-3" />{freqLabel(s.schedule?.freq)}</Link>
-            : <span className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-2.5 text-secondary"><Repeat className="size-3" />{freqLabel(s.schedule?.freq)}</span>}
-          <Menu label="More" align="left" className="inline-flex h-8 items-center gap-1 rounded-md px-2 font-medium text-secondary hover:bg-surface-muted hover:text-foreground" trigger={<>More<ChevronDown className="size-3.5" /></>}>
-            {(close) => <>
-              {canEdit && <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}>Edit config</MenuItem>}
-              <MenuItem onClick={() => { close(); setTab("keywords"); }}>Manage keywords</MenuItem>
-              <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}&runs=${(run && cmp ? [cmp.id, run.id] : []).join(",")}`); }}>Compare</MenuItem>
-              <MenuItem onClick={() => { close(); setTab("history"); setHmode("month"); }}>Progress view</MenuItem>
-              {canEdit && <MenuItem onClick={() => { close(); setChooseRun(true); }}>Run chosen keywords…</MenuItem>}
-              {canEdit && <MenuItem onClick={() => { close(); act(() => duplicateScanAction(s.id)); }}>Duplicate as a new scan</MenuItem>}
-              <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/report`); }}>Monthly report (table)</MenuItem>
-              <MenuItem onClick={() => { close(); share(); }}>Copy link</MenuItem>
-              <MenuItem onClick={() => { close(); allCsv(); }}>Download all results (CSV)</MenuItem>
-              {canEdit && <MenuItem danger onClick={() => { close(); setConfirmDel(true); }}>Delete scan</MenuItem>}
-            </>}
-          </Menu>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            {active ? (
-              <span className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5"><Loader2 className="size-3.5 animate-spin text-[#2563eb]" />Running · {live?.done ?? active.done}/{live?.total ?? active.total}</span>
-            ) : (
-              <Menu label="Run on the map" align="right" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 hover:bg-surface-muted" trigger={<><span className={cn("size-1.5 rounded-full", run ? "bg-positive" : "bg-border-strong")} /><b className="font-medium">{run ? fmtShort(run.at) : "No runs"}</b>{run && <span className="text-muted">· {run.status === "complete" ? "complete" : run.status}</span>}<ChevronDown className="size-3.5 text-secondary" /></>}>
-                {(close) => <div className="max-h-80 w-64 overflow-y-auto">
-                  {!runsFor.length && <p className="px-3 py-2 text-sm text-muted">No finished runs for this keyword yet.</p>}
-                  {runsFor.map((r, i) => <MenuItem key={r.id} onClick={() => { close(); setRunId(r.id); setCmpId(undefined); }}><span className="min-w-0 flex-1">{r.id === run?.id ? <b>{fmtDate(r.at, true)}</b> : fmtDate(r.at, true)}</span><span className="text-xs text-muted">{i === 0 ? "latest" : `${i} ago`}</span></MenuItem>)}
-                </div>}
-              </Menu>
-            )}
-            <Link href={`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}&runs=${(run && cmp ? [cmp.id, run.id] : []).join(",")}`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 font-medium hover:bg-surface-muted"><Columns2 className="size-3.5" />Compare</Link>
+            <button type="button" onClick={share} className={hbtn}><Share2 className="size-4" />Share</button>
+            <Menu label="More actions" className={cn(hbtn, "w-9 justify-center px-0")} trigger={<MoreHorizontal className="size-4" />}>
+              {(close) => <>
+                {canEdit && <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}><Settings2 className="size-3.5" />Edit config</MenuItem>}
+                <MenuItem onClick={() => { close(); setTab("keywords"); }}><ListChecks className="size-3.5" />Manage keywords</MenuItem>
+                <MenuItem onClick={() => { close(); setTab("history"); setHmode("month"); }}><Eye className="size-3.5" />Progress view</MenuItem>
+                {canEdit && <MenuItem onClick={() => { close(); act(() => duplicateScanAction(s.id)); }}><Copy className="size-3.5" />Duplicate as a new scan</MenuItem>}
+                {canEdit && <MenuItem danger onClick={() => { close(); setConfirmDel(true); }}><Trash2 className="size-3.5" />Delete scan</MenuItem>}
+              </>}
+            </Menu>
             {canEdit && (
-              <div className="inline-flex h-8 overflow-hidden rounded-md bg-foreground text-surface">
-                <button type="button" disabled={busy || !!active} onClick={() => runNow()} title={`Run every active keyword (${d.keywords.filter((k) => k.tracking).length}); paused keywords are skipped`} className="inline-flex items-center gap-1.5 px-3 font-medium hover:opacity-90 disabled:opacity-40">{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5 fill-current" />}Run now</button>
-                <button type="button" disabled={busy || !!active} onClick={() => setChooseRun(true)} title="Choose which keywords to run" aria-label="Choose which keywords to run" className="grid w-7 place-items-center border-l border-surface/20 hover:opacity-90 disabled:opacity-40"><ChevronDown className="size-3.5" /></button>
+              <div className="inline-flex h-9 overflow-hidden rounded-lg bg-accent text-accent-foreground shadow-sm">
+                <button type="button" disabled={busy || !!active} onClick={() => runNow()} title={`Run every active keyword (${d.keywords.filter((k) => k.tracking).length}); paused keywords are skipped`} className="inline-flex items-center gap-1.5 px-3.5 text-sm font-medium hover:bg-black/10 disabled:opacity-50">{busy || active ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-3.5 fill-current" />}{active ? `Running ${live?.done ?? active.done}/${live?.total ?? active.total}` : "Run now"}</button>
+                <button type="button" disabled={busy || !!active} onClick={() => setChooseRun(true)} title="Choose which keywords to run" aria-label="Choose which keywords to run" className="grid w-8 place-items-center border-l border-white/25 hover:bg-black/10 disabled:opacity-50"><ChevronDown className="size-4" /></button>
               </div>
             )}
             {chooseRun && <KeywordChooser keywords={d.keywords} title="Run keywords" desc="Choose the keywords to search in this run. Keywords you leave out are not searched and cost nothing. To leave a keyword out of every future run, pause it in Keywords."
               initial={d.keywords.filter((k) => k.tracking).map((k) => k.id)} max={1000} confirm="Run selected" note={(n) => (pts.length ? `${n} keyword${n === 1 ? "" : "s"} × ${pts.length} points × ${s.lists.length} list${s.lists.length === 1 ? "" : "s"} ≈ $${(n * pts.length * 0.0006 * s.lists.length).toFixed(2)}` : null)}
               onClose={() => setChooseRun(false)} onConfirm={(ids) => { setChooseRun(false); runNow({ keywordIds: ids }); }} />}
+          </div>
+        </div>
+
+        {/* the report on screen and its headline numbers */}
+        <div className="grid gap-3 xl:grid-cols-[300px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
+          <Menu label="Switch report" align="left" className="flex h-full min-h-[68px] w-full items-center gap-3 rounded-2xl border border-border bg-surface px-4 text-left hover:border-foreground/25" trigger={<>
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent"><MapPin className="size-5" /></span>
+            <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-semibold">{s.name}</span><span className="block truncate text-[12px] text-secondary">{d.keywords.length} keyword{d.keywords.length === 1 ? "" : "s"} · {freqLabel(s.schedule?.freq)}</span></span>
+            <ChevronDown className="size-4 shrink-0 text-muted" /></>}>
+            {(close) => <div className="max-h-80 w-80 overflow-y-auto">{scans.map((x) => <MenuItem key={x.id} onClick={() => { close(); router.push(`/rank-tracker/${x.id}`); }}><span className="min-w-0 flex-1 truncate">{x.id === s.id ? <b>{x.name}</b> : x.name}</span></MenuItem>)}</div>}
+          </Menu>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-6">
+            {([
+              [Target, "bg-accent-soft text-accent", cur?.agr != null ? cur.agr.toFixed(2) : "—", "Avg rank (AGR)", <Delta key="a" now={cur?.agr ?? null} was={prev?.agr ?? null} />, "Average position where the business was found in the top 20, for this keyword and run"],
+              [Layers, "bg-[#e8f0fe] text-[#1a56db]", cur?.atgr != null ? cur.atgr.toFixed(2) : "—", "Avg rank (ATGR)", <Delta key="b" now={cur?.atgr ?? null} was={prev?.atgr ?? null} />, "Average over every point; not in the top 20 counts as 21"],
+              [Eye, "bg-positive-soft text-positive", cur?.solv != null ? `${cur.solv.toFixed(0)}%` : "—", "SoLV (visibility)", <Delta key="c" now={cur?.solv ?? null} was={prev?.solv ?? null} pct />, "Share of grid points where the business is in the top 3"],
+              [Trophy, "bg-warn-soft text-warn", cfg ? `${cfg.size}×${cfg.size}` : `${s.grid_size}×${s.grid_size}`, `${pts.length || s.points?.length || 0} grid points`, null, null],
+              [MapPin, "bg-negative-soft text-negative", fmtDist(cfg?.radiusM ?? s.radius_m, unit), "Search radius", null, null],
+              [CalendarDays, "bg-surface-muted text-secondary", run ? fmtDate(run.at) : "—", run ? `Last run · ${freqLabel(s.schedule?.freq)}` : "Not run yet", null, null],
+            ] as const).map(([I, tone, v, l, dl, tip]) => (
+              <div key={l} title={tip ?? undefined} className="flex min-w-0 items-center gap-3 rounded-2xl border border-border bg-surface p-3">
+                <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", tone)}><I className="size-5" /></span>
+                <span className="min-w-0"><span className="flex items-baseline gap-1.5 text-lg font-semibold leading-tight tabular-nums">{v}{dl}</span><span className="block truncate text-[12px] text-secondary">{l}</span></span>
+              </div>
+            ))}
           </div>
         </div>
 
@@ -330,6 +356,19 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                 })}
               </div>
             )}
+            <div className="mt-auto space-y-2 border-t border-hairline p-3">
+              {adding && canEdit && (
+                <form onSubmit={(e) => { e.preventDefault(); const t = addText; addKeywords(t).then((ok) => { if (ok) { setAddText(""); setAdding(false); } }); }} className="space-y-2">
+                  <textarea autoFocus value={addText} onChange={(e) => setAddText(e.target.value)} rows={3} placeholder={"One keyword per line\nroof repair near me"} className="w-full rounded-lg border border-border p-2 text-sm" aria-label="New keywords" />
+                  <p className="text-[11px] text-muted">New keywords are searched right away over the whole grid (you confirm the cost first when it is above $1).</p>
+                  <div className="flex gap-2"><button disabled={!addText.trim() || busy} className="h-8 flex-1 rounded-lg bg-accent text-xs font-medium text-accent-foreground disabled:opacity-40">Add and run</button><button type="button" onClick={() => setAdding(false)} className="h-8 rounded-lg border border-border px-3 text-xs">Cancel</button></div>
+                </form>
+              )}
+              <div className="flex gap-2">
+                {canEdit && !adding && <button type="button" onClick={() => setAdding(true)} className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-2 text-[13px] font-medium text-accent-foreground hover:opacity-90"><Plus className="size-4 shrink-0" />Add keyword</button>}
+                <button type="button" onClick={() => { setTab("keywords"); document.getElementById("rt-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-2 text-[13px] font-medium hover:bg-surface-muted"><Settings2 className="size-4 shrink-0" />Manage</button>
+              </div>
+            </div>
           </aside>
 
           {/* right: the map with its toolbar and info box, then the runs */}
@@ -355,7 +394,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                   {run && runsFor[0] && runsFor[0].id !== run.id && <button type="button" onClick={() => { setRunId(runsFor[0].id); setCmpId(undefined); }} className="ml-0.5 h-7 rounded-md border border-border px-2 text-[12px] font-medium hover:bg-surface-muted">Latest</button>}
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-surface/95 p-0.5 shadow-sm backdrop-blur">
-                  {canEdit && <button type="button" title="Run now" disabled={busy || !!active} onClick={() => runNow()} className={tbtn}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}<span className="hidden @5xl:inline">Run now</span></button>}
+                  {canEdit && <button type="button" title="Run now" disabled={busy || !!active} onClick={() => runNow()} className={cn(tbtn, "bg-accent-soft text-accent hover:bg-accent-soft")}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}<span className="hidden @5xl:inline">Run now</span></button>}
                   <button type="button" title="PNG" disabled={!cur} onClick={mapPng} className={tbtn}><FileImage className="size-3.5" /><span className="hidden @5xl:inline">PNG</span></button>
                   <button type="button" title="CSV" disabled={!cur} onClick={mapCsv} className={tbtn}><FileSpreadsheet className="size-3.5" /><span className="hidden @5xl:inline">CSV</span></button>
                   <Menu label="GIF" align="left" className={tbtn} trigger={<><Film className="size-3.5" /><span className="hidden @5xl:inline">GIF</span><ChevronDown className="size-3" /></>}>
@@ -395,9 +434,14 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                   <button type="button" onClick={() => setShowing(null)} className="font-medium text-accent">Back to you</button>
                 </div>
               )}
+              {cur && !delta && (
+                <div className="absolute bottom-2 right-14 z-10 hidden items-center gap-2.5 rounded-lg border border-border bg-surface/95 px-2.5 py-1.5 text-[11px] text-secondary shadow-sm backdrop-blur @5xl:flex">
+                  {([["1", 1], ["2", 2], ["3", 3], ["4", 4], ["5–8", 5], ["9–10", 9], ["11–20", 11], ["21+", null]] as const).map(([l, r]) => <span key={l} className="inline-flex items-center gap-1"><span className="size-2.5 rounded-full" style={{ background: dotColor(r).bg }} />{l}</span>)}
+                </div>
+              )}
               {/* info box */}
               {cfg && (
-                <div className="absolute bottom-2 left-2 z-10 hidden sm:flex max-w-[calc(100%-5rem)] flex-wrap items-stretch divide-x divide-hairline rounded-lg border border-border bg-surface/95 text-[11px] shadow-sm backdrop-blur">
+                <div className="absolute bottom-2 left-2 z-10 hidden sm:flex max-w-[calc(100%-5rem)] @5xl:max-w-[calc(100%-30rem)] flex-wrap items-stretch divide-x divide-hairline rounded-lg border border-border bg-surface/95 text-[11px] shadow-sm backdrop-blur">
                   <Info label="Created" value={run ? fmtZoned(run.at, tz) : "—"} />
                   <Info label="Google region" value={region} />
                   <Info label="Grid" value={`${cfg.size}×${cfg.size}, ${fmtDist(cfg.spacingM, unit)}`} />
@@ -420,48 +464,70 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
               </div>
             )}
 
-            {/* runs: every run of this keyword, oldest to newest; click one to show it on the map, tick up to 4 to compare */}
+            {/* below the map: the runs of this keyword (scan history) or the comparison tools, and the rank trend */}
             {doneRuns.length > 0 && (
               <div className="rounded-b-xl border border-t-0 border-border bg-surface">
-                <div className="flex snap-x gap-2 overflow-x-auto p-2">
-                  {!runsFor.length && <p className="px-2 py-6 text-sm text-muted">This keyword hasn&apos;t been searched in a run yet.</p>}
-                  {[...runsFor].reverse().map((r) => {
-                    const x = res(r.id), on = picked.includes(r.id), cur = run?.id === r.id;
-                    return (
-                      <div key={r.id} className={cn("group relative w-[104px] shrink-0 snap-start rounded-lg border p-1.5 sm:w-[124px] transition-colors", cur ? "border-[#2563eb] bg-[#2563eb]/[0.06] ring-1 ring-[#2563eb]/30" : "border-border hover:border-foreground/30")}>
-                        <button type="button" onClick={() => { setRunId(r.id); setCmpId(undefined); }} aria-current={cur} className="block w-full text-center" title={`${fmtDate(r.at, true)} · AGR ${x?.agr?.toFixed(2) ?? "—"} · ATGR ${x?.atgr?.toFixed(2) ?? "—"} · SoLV ${x?.solv?.toFixed(0) ?? 0}%`}>
-                          {x ? <PointMap points={r.config.points} ranks={x.ranks} labels={false} dot={Math.min(18, 88 / Math.max(2, Math.sqrt(r.config.points.length) - 1))} className="aspect-square rounded" /> : <span className="grid aspect-square place-items-center rounded bg-surface-muted text-[10px] text-muted">—</span>}
-                          <p className="mt-1.5 text-[12px] font-semibold leading-tight">{fmtShort(r.at)}</p>
-                          <p className="text-[11px] leading-tight text-muted">{new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</p>
-                        </button>
-                        <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-2 top-2 size-4 rounded-sm bg-surface accent-[#2563eb]" />
-                        {canEdit && <button type="button" onClick={() => setDelRuns([r.id])} title="Delete this run" aria-label={`Delete the run of ${fmtDate(r.at, true)}`} className="absolute left-2 top-2 grid size-6 place-items-center rounded-md border border-border bg-surface/95 text-secondary opacity-0 shadow-sm transition-opacity hover:text-negative focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"><Trash2 className="size-3.5" /></button>}
-                      </div>
-                    );
-                  })}
+                <div className="flex flex-wrap items-center gap-2 border-b border-hairline px-3 pt-2">
+                  {(["history", "compare"] as const).map((t) => <button key={t} type="button" onClick={() => setBelow(t)} className={cn("-mb-px border-b-2 px-2.5 pb-2 pt-1 text-[13px] font-medium", below === t ? "border-accent text-accent" : "border-transparent text-secondary hover:text-foreground")}>{t === "history" ? "Scan history" : <>Comparison{picked.length > 0 && <span className="ml-1 rounded bg-accent-soft px-1 text-[11px] text-accent">{picked.length}</span>}</>}</button>)}
+                  <select value={list} onChange={(e) => { setList(e.target.value as List); setRunId(null); setCmpId(undefined); }} className="mb-1.5 ml-auto h-7 rounded-md border border-border bg-surface px-1.5 text-[12px] font-medium" aria-label="Result set">
+                    {LISTS.map((l) => <option key={l.id} value={l.id} disabled={!s.lists.includes(l.id) && !d.results.some((r) => r.list === l.id)}>{l.label}</option>)}
+                  </select>
                 </div>
                 {delRuns && (
-                  <div className="flex flex-wrap items-center gap-2 border-t border-hairline bg-negative-soft px-3 py-2 text-[13px]">
+                  <div className="flex flex-wrap items-center gap-2 border-b border-hairline bg-negative-soft px-3 py-2 text-[13px]">
                     <span>Delete {delRuns.length === 1 ? `the run of ${fmtDate(d.runs.find((r) => r.id === delRuns[0])?.at, true)}` : `${delRuns.length} runs`} for every keyword? Its map, ranks and competitors are removed for good. This can&apos;t be undone.</span>
                     <button type="button" className="h-7 rounded-md bg-negative px-3 text-xs font-medium text-white" onClick={() => { const ids = delRuns; setDelRuns(null); setPicked(picked.filter((x) => !ids.includes(x))); if (run && ids.includes(run.id)) setRunId(null); setCmpId(undefined); act(() => deleteRunsAction(ids)); }}>Delete</button>
                     <button type="button" className="h-7 rounded-md border border-border bg-surface px-3 text-xs" onClick={() => setDelRuns(null)}>Cancel</button>
                   </div>
                 )}
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-hairline px-3 py-2 text-[12px] text-secondary">
-                  {canEdit && picked.length > 0 && <button type="button" onClick={() => setDelRuns(picked)} className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 font-medium text-negative hover:bg-negative-soft"><Trash2 className="size-3.5" />Delete {picked.length}</button>}
-                  <select value={list} onChange={(e) => { setList(e.target.value as List); setRunId(null); setCmpId(undefined); }} className="h-7 rounded-md border border-border bg-surface px-1.5 text-[12px] font-medium" aria-label="Result set">
-                    {LISTS.map((l) => <option key={l.id} value={l.id} disabled={!s.lists.includes(l.id) && !d.results.some((r) => r.list === l.id)}>{l.label}</option>)}
-                  </select>
-                  <label className="inline-flex items-center gap-1.5">Compare with
-                    <select value={cmp?.id ?? ""} onChange={(e) => setCmpId(e.target.value || null)} className="h-7 max-w-40 rounded-md border border-border bg-surface px-1.5 text-[12px]" aria-label="Compare with">
-                      <option value="">No comparison</option>
-                      {runsFor.filter((r) => r.id !== run?.id).map((r) => <option key={r.id} value={r.id}>{fmtDate(r.at, true)}</option>)}
-                    </select>
-                  </label>
-                  <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={showDelta} disabled={!cmp} onChange={(e) => setShowDelta(e.target.checked)} className="accent-foreground" />Show change per point</label>
-                  <DotLegend className="hidden xl:flex" />
-                  <span className="ml-auto">{picked.length ? `${picked.length} selected` : "Tick runs to compare them side by side"}</span>
-                  <Link href={`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}&runs=${(picked.length >= 2 ? picked : run && cmp ? [cmp.id, run.id] : []).join(",")}`} aria-disabled={picked.length === 1} className={cn("inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 font-medium text-foreground hover:bg-surface-muted", picked.length === 1 && "pointer-events-none opacity-40")}><Columns2 className="size-3.5" />Compare</Link>
+                <div className="grid gap-3 p-3 xl:grid-cols-[minmax(0,1fr)_340px]">
+                  {below === "history" ? (
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <button type="button" aria-label="Scroll to older runs" onClick={() => document.getElementById("rt-strip")?.scrollBy({ left: -280, behavior: "smooth" })} className="hidden size-8 shrink-0 place-items-center rounded-full border border-border text-secondary hover:bg-surface-muted sm:grid"><ChevronLeft className="size-4" /></button>
+                      <div id="rt-strip" className="flex min-w-0 flex-1 snap-x gap-2.5 overflow-x-auto scroll-smooth pb-1">
+                        {!runsFor.length && <p className="px-2 py-6 text-sm text-muted">This keyword hasn&apos;t been searched in a run yet.</p>}
+                        {runsFor.map((r) => {
+                          const x = res(r.id), on = picked.includes(r.id), here = run?.id === r.id;
+                          return (
+                            <div key={r.id} className={cn("group relative w-[112px] shrink-0 snap-start rounded-xl border p-1.5 transition-colors sm:w-[128px]", here ? "border-accent bg-accent-soft/60 ring-1 ring-accent/30" : "border-border hover:border-foreground/30")}>
+                              <button type="button" onClick={() => { setRunId(r.id); setCmpId(undefined); }} aria-current={here} className="block w-full text-center" title={`${fmtDate(r.at, true)} · AGR ${x?.agr?.toFixed(2) ?? "—"} · ATGR ${x?.atgr?.toFixed(2) ?? "—"} · SoLV ${x?.solv?.toFixed(0) ?? 0}%`}>
+                                {x ? <PointMap points={r.config.points} ranks={x.ranks} labels={false} dot={Math.min(18, 88 / Math.max(2, Math.sqrt(r.config.points.length) - 1))} className="aspect-square rounded-lg" /> : <span className="grid aspect-square place-items-center rounded-lg bg-surface-muted text-[10px] text-muted">—</span>}
+                                <p className="mt-1.5 text-[12px] font-semibold leading-tight">{fmtShort(r.at)} <span className="font-normal text-muted">{new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span></p>
+                                <p className="text-[11px] leading-tight text-secondary">Avg: {x?.agr?.toFixed(2) ?? "—"}</p>
+                              </button>
+                              <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-2.5 top-2.5 size-4 rounded-sm bg-surface accent-[var(--accent)]" />
+                              {canEdit && <button type="button" onClick={() => setDelRuns([r.id])} title="Delete this run" aria-label={`Delete the run of ${fmtDate(r.at, true)}`} className="absolute left-2.5 top-2.5 grid size-6 place-items-center rounded-md border border-border bg-surface/95 text-secondary opacity-0 shadow-sm transition-opacity hover:text-negative focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"><Trash2 className="size-3.5" /></button>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <button type="button" aria-label="Scroll to newer runs" onClick={() => document.getElementById("rt-strip")?.scrollBy({ left: 280, behavior: "smooth" })} className="hidden size-8 shrink-0 place-items-center rounded-full border border-border text-secondary hover:bg-surface-muted sm:grid"><ChevronRight className="size-4" /></button>
+                    </div>
+                  ) : (
+                    <div className="flex min-w-0 flex-col gap-3 text-[13px] text-secondary">
+                      <p>Tick runs in Scan history (up to 4) to compare them side by side, or compare the run on the map with another one.</p>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <label className="inline-flex items-center gap-1.5">Compare with
+                          <select value={cmp?.id ?? ""} onChange={(e) => setCmpId(e.target.value || null)} className="h-8 max-w-48 rounded-md border border-border bg-surface px-1.5 text-[12px]" aria-label="Compare with">
+                            <option value="">No comparison</option>
+                            {runsFor.filter((r) => r.id !== run?.id).map((r) => <option key={r.id} value={r.id}>{fmtDate(r.at, true)}</option>)}
+                          </select>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={showDelta} disabled={!cmp} onChange={(e) => setShowDelta(e.target.checked)} className="accent-[var(--accent)]" />Show change per point on the map</label>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{picked.length ? `${picked.length} run${picked.length === 1 ? "" : "s"} ticked` : "No runs ticked"}</span>
+                        <Link href={`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}&runs=${(picked.length >= 2 ? picked : run && cmp ? [cmp.id, run.id] : []).join(",")}`} aria-disabled={picked.length === 1} className={cn("inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 font-medium text-accent-foreground hover:opacity-90", picked.length === 1 && "pointer-events-none opacity-40")}><Columns2 className="size-3.5" />Open comparison</Link>
+                        {canEdit && picked.length > 0 && <button type="button" onClick={() => setDelRuns(picked)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-2.5 font-medium text-negative hover:bg-negative-soft"><Trash2 className="size-3.5" />Delete {picked.length}</button>}
+                        {picked.length > 0 && <button type="button" onClick={() => setPicked([])} className="h-8 px-1 text-[12px] hover:text-foreground">Clear</button>}
+                      </div>
+                      <DotLegend />
+                    </div>
+                  )}
+                  <div className="min-w-0 rounded-xl border border-border p-3">
+                    <p className="mb-1 text-[13px] font-semibold">Rank trend <span className="font-normal text-muted">(last {Math.min(6, runsFor.length)} run{Math.min(6, runsFor.length) === 1 ? "" : "s"})</span></p>
+                    <AreaTrend width={340} height={160} points={runsFor.slice(0, 6).reverse().map((r) => ({ at: r.at, v: res(r.id)?.agr ?? null })).filter((p): p is { at: string; v: number } => p.v != null)} />
+                  </div>
                 </div>
               </div>
             )}
@@ -469,7 +535,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
         </div>
 
         {/* tabs */}
-        <div className="rounded-xl border border-border bg-surface">
+        <div id="rt-tabs" className="scroll-mt-4 rounded-xl border border-border bg-surface">
           <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-border px-3">
             {(["overview", "competitors", "keywords", "spot", "history"] as Tab[]).map((t) => (
               <button key={t} role="tab" aria-selected={tab === t} type="button" onClick={() => setTab(t)} className={cn("-mb-px border-b-2 px-3 py-3 text-sm font-medium capitalize", tab === t ? "border-foreground text-foreground" : "border-transparent text-secondary hover:text-foreground")}>{t}</button>

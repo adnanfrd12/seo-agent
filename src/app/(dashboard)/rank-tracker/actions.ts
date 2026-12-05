@@ -417,3 +417,26 @@ export async function deleteReportAction(id: string): Promise<R<{ message: strin
   revalidatePath(PATH);
   return { ok: true, message: "Report deleted." };
 }
+
+/* ------------------------------------------------------------------ overview snapshot (stored results, free) */
+export interface Snapshot {
+  runs: { id: string; at: string; points: { lat: number; lng: number }[]; center: { lat: number; lng: number }; size: number; radiusM: number; unit: string }[];
+  results: { runId: string; keywordId: string | null; list: List; ranks: (number | null)[] }[];
+}
+/** The two latest finished runs of a scan with their per-point ranks, for the overview map, distribution and changes. */
+export async function snapshotAction(scanId: string): Promise<R<{ snap: Snapshot }>> {
+  const g = await member(); if ("error" in g) return { ok: false, error: g.error! };
+  if (!uuid(scanId)) return { ok: false, error: "Scan not found." };
+  const db = await createClient();
+  const { data: runs, error } = await db.from("rt_runs").select("id, created_at, config").eq("client_id", g.client.id).eq("scan_id", scanId).in("status", ["complete", "partial"]).order("created_at", { ascending: false }).limit(2);
+  if (error) return fail(error);
+  if (!runs?.length) return { ok: true, snap: { runs: [], results: [] } };
+  const { data: res } = await db.from("rt_results").select("run_id, keyword_id, list, ranks").eq("client_id", g.client.id).in("run_id", runs.map((r) => r.id)).limit(2000);
+  return {
+    ok: true,
+    snap: {
+      runs: runs.map((r) => { const c = r.config as RunConfig; return { id: r.id, at: r.created_at, points: c.points.map((p) => ({ lat: p.lat, lng: p.lng })), center: c.center, size: c.size, radiusM: c.radiusM, unit: c.unit }; }),
+      results: (res ?? []).map((x) => ({ runId: x.run_id, keywordId: x.keyword_id, list: x.list as List, ranks: (x.ranks ?? []) as (number | null)[] })),
+    },
+  };
+}

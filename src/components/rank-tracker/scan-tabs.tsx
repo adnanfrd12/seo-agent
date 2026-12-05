@@ -46,7 +46,7 @@ export function OverviewTab({ c }: { c: ViewCtx }) {
   const band = [["1–3", cur.top3, prev?.top3, "#22c55e"], ["4–10", cur.top10 - cur.top3, prev ? prev.top10 - prev.top3 : undefined, "#eab308"], ["11–20", cur.top20 - cur.top10, prev ? prev.top20 - prev.top10 : undefined, "#ef4444"], ["Not in top 20", cur.searched - cur.top20, prev ? prev.searched - prev.top20 : undefined, "#475569"]] as const;
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {kpis.slice(0, 4).map(([l, v, now, was, higher, tip]) => (
           <div key={l} className={card} title={tip}>
             <p className="text-xs text-muted">{l}</p>
@@ -56,7 +56,7 @@ export function OverviewTab({ c }: { c: ViewCtx }) {
           </div>
         ))}
       </div>
-      <div className="grid gap-4 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className={card}>
           <p className={h3}>{cur.searched} spots by rank{c.cmp && <span className="font-normal text-muted"> · vs {fmtShort(c.cmp.at)}</span>}</p>
           <div className="mt-3 flex h-3 overflow-hidden rounded-full">{band.map(([l, v, , col]) => <span key={l} style={{ width: `${(v / n) * 100}%`, background: col }} />)}</div>
@@ -83,7 +83,7 @@ export function OverviewTab({ c }: { c: ViewCtx }) {
           <SourceNote src="dfs" kind="calc" />
         </div>
       </div>
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <div className={card}>
           <p className={h3}>Share of local voice and top-3 / 10 / 20 over the runs</p>
           <LineChart series={[{ name: "SoLV", color: "#16a34a", values: hist.map((h) => h.solv) }, { name: "Top 10 %", color: "#eab308", values: hist.map((h) => (h.searched ? (h.top10 / h.searched) * 100 : null)) }, { name: "Top 20 %", color: "#f97316", values: hist.map((h) => (h.searched ? (h.top20 / h.searched) * 100 : null)) }]} labels={labels} unit="%" max={100} height={190} />
@@ -286,7 +286,7 @@ export function SpotTab({ c, spot }: { c: ViewCtx; spot: Spot | null }) {
   const was = cmpIdx >= 0 ? prevRes?.ranks[cmpIdx] : undefined;
   const history = [...c.doneRuns].reverse().map((r) => { const i = r.config.points.findIndex((q) => Math.abs(q.lat - p.lat) < 1e-4 && Math.abs(q.lng - p.lng) < 1e-4); const x = c.res(r.id); return i >= 0 && x ? { at: r.at, rank: x.ranks[i] } : null; }).filter(Boolean) as { at: string; rank: number | null }[];
   return (
-    <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
       <div className="space-y-3">
         <div className="flex items-center gap-2">
           <button type="button" disabled={c.point <= 0} onClick={() => c.setPoint(c.point! - 1)} className="h-8 rounded-md border border-border px-2 text-sm disabled:opacity-30">‹</button>

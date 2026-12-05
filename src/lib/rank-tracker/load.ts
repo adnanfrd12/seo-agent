@@ -23,23 +23,40 @@ const avg = (xs: (number | null)[]) => { const v = xs.filter((x): x is number =>
 const num = (v: unknown) => (v == null ? null : Number(v));
 export const DONE: RunStatus[] = ["complete", "partial"];
 
-export async function loadList(db: SupabaseClient, clientId: string): Promise<{ ready: boolean; scans: ScanSummary[]; groups: { id: string; name: string }[] }> {
+export interface ListKeyword { id: string; scanId: string; keyword: string; tags: string[]; tracking: boolean; maps: number | null; prev: number | null; at: string | null }
+export interface ListRun { id: string; scanId: string; status: RunStatus; at: string; total: number; done: number; failed: number; cost: number; maps: number | null }
+export interface ListReport { id: string; scanId: string; name: string; updatedAt: string; progress: boolean }
+export interface ListData { ready: boolean; scans: ScanSummary[]; groups: { id: string; name: string }[]; keywords: ListKeyword[]; runs: ListRun[]; reports: ListReport[] }
+
+export async function loadList(db: SupabaseClient, clientId: string): Promise<ListData> {
   const [scans, groups, kws, runs] = await Promise.all([
     db.from("rt_scans").select("id, name, business, shape, grid_size, unit, mode, radius_m, spacing_m, points, lists, priority, schedule, next_run_at, tags, group_id, created_at").eq("client_id", clientId).order("created_at", { ascending: false }),
     db.from("rt_groups").select("id, name").eq("client_id", clientId).order("name"),
-    db.from("rt_keywords").select("scan_id, tracking").eq("client_id", clientId).limit(20_000),
+    db.from("rt_keywords").select("id, scan_id, keyword, tags, tracking").eq("client_id", clientId).limit(20_000),
     db.from("rt_runs").select("id, scan_id, status, created_at, total, done, failed, cost").eq("client_id", clientId).order("created_at", { ascending: false }).limit(3000),
   ]);
-  if (scans.error) return { ready: false, scans: [], groups: [] };
+  if (scans.error) return { ready: false, scans: [], groups: [], keywords: [], runs: [], reports: [] };
+  const reps = await db.from("rt_report_configs").select("id, scan_id, name, config, updated_at").eq("client_id", clientId).order("updated_at", { ascending: false }).limit(500);
   const doneRuns = (runs.data ?? []).filter((r) => DONE.includes(r.status as RunStatus));
   const res = doneRuns.length
-    ? await db.from("rt_results").select("run_id, list, agr, solv").eq("client_id", clientId).in("run_id", doneRuns.slice(0, 600).map((r) => r.id)).limit(50_000)
-    : { data: [] as { run_id: string; list: List; agr: number | null; solv: number | null }[] };
+    ? await db.from("rt_results").select("run_id, keyword_id, list, agr, solv").eq("client_id", clientId).in("run_id", doneRuns.slice(0, 600).map((r) => r.id)).limit(50_000)
+    : { data: [] as { run_id: string; keyword_id: string | null; list: List; agr: number | null; solv: number | null }[] };
   const byRun = new Map<string, { list: List; agr: number | null; solv: number | null }[]>();
   for (const r of res.data ?? []) byRun.set(r.run_id, [...(byRun.get(r.run_id) ?? []), { list: r.list as List, agr: num(r.agr), solv: num(r.solv) }]);
 
+  // per keyword: the Maps AGR of its latest two runs (runs are newest first)
+  const runAt = new Map(doneRuns.map((r) => [r.id, r.created_at as string]));
+  const kwHist = new Map<string, { at: string; agr: number | null }[]>();
+  for (const r of res.data ?? []) if (r.list === "maps" && r.keyword_id && runAt.has(r.run_id)) kwHist.set(r.keyword_id, [...(kwHist.get(r.keyword_id) ?? []), { at: runAt.get(r.run_id)!, agr: num(r.agr) }]);
+  const keywords: ListKeyword[] = (kws.data ?? []).map((k) => {
+    const h = (kwHist.get(k.id) ?? []).sort((a, b) => b.at.localeCompare(a.at));
+    return { id: k.id, scanId: k.scan_id, keyword: k.keyword, tags: k.tags ?? [], tracking: k.tracking, maps: h[0]?.agr ?? null, prev: h[1]?.agr ?? null, at: h[0]?.at ?? null };
+  });
+  const listRuns: ListRun[] = (runs.data ?? []).slice(0, 300).map((r) => ({ id: r.id, scanId: r.scan_id, status: r.status as RunStatus, at: r.created_at, total: r.total, done: r.done, failed: r.failed, cost: Number(r.cost), maps: avg((byRun.get(r.id) ?? []).filter((x) => x.list === "maps").map((x) => x.agr)) }));
+  const reports: ListReport[] = (reps.data ?? []).map((r) => ({ id: r.id, scanId: r.scan_id, name: r.name, updatedAt: r.updated_at, progress: (r.config as Record<string, unknown> | null)?.type === "progress" }));
+
   return {
-    ready: true,
+    ready: true, keywords, runs: listRuns, reports,
     groups: groups.data ?? [],
     scans: (scans.data ?? []).map((s) => {
       const k = (kws.data ?? []).filter((x) => x.scan_id === s.id);
