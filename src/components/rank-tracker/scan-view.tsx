@@ -303,7 +303,9 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
 
         <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
           {/* left: business, search terms / metric charts */}
-          <aside className="flex min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface lg:max-h-[calc(100dvh-140px)]">
+          {/* the sidebar fills the height of the map and history beside it; its list scrolls inside */}
+          <div className="min-w-0 lg:relative">
+          <aside className="flex min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface lg:absolute lg:inset-0">
             <div className="p-4 pb-3">
               <div className="flex items-center justify-between gap-2">
                 <Link href="/rank-tracker" className="inline-flex items-center gap-1.5 text-sm text-secondary hover:text-foreground"><ArrowLeft className="size-4" />Back to scans</Link>
@@ -370,6 +372,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
               </div>
             </div>
           </aside>
+          </div>
 
           {/* right: the map with its toolbar and info box, then the runs */}
           <section className="min-w-0">
