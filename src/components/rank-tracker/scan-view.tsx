@@ -14,7 +14,6 @@ import { GMap, type MapDot } from "./gmap";
 import { DotLegend, PointMap } from "./point-map";
 import { KeywordPicker } from "./keyword-picker";
 import { KeywordChooser } from "./progress";
-import { AreaTrend } from "./area-trend";
 import { CompetitorsTab, HistoryTab, KeywordsTab, OverviewTab, SpotTab } from "./scan-tabs";
 import { Delta, downloadCsv, fmtDate, fmtShort, fmtZoned, Menu, MenuItem, RunProgress } from "./ui";
 
@@ -483,7 +482,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                     <button type="button" className="h-7 rounded-md border border-border bg-surface px-3 text-xs" onClick={() => setDelRuns(null)}>Cancel</button>
                   </div>
                 )}
-                <div className="grid gap-3 p-3 xl:grid-cols-[minmax(0,1fr)_340px]">
+                <div className="p-3">
                   {below === "history" ? (
                     <div className="flex min-w-0 items-center gap-1.5">
                       <button type="button" aria-label="Scroll to older runs" onClick={() => document.getElementById("rt-strip")?.scrollBy({ left: -280, behavior: "smooth" })} className="hidden size-8 shrink-0 place-items-center rounded-full border border-border text-secondary hover:bg-surface-muted sm:grid"><ChevronLeft className="size-4" /></button>
@@ -492,14 +491,14 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                         {runsFor.map((r) => {
                           const x = res(r.id), on = picked.includes(r.id), here = run?.id === r.id;
                           return (
-                            <div key={r.id} className={cn("group relative w-[112px] shrink-0 snap-start rounded-xl border p-1.5 transition-colors sm:w-[128px]", here ? "border-accent bg-accent-soft/60 ring-1 ring-accent/30" : "border-border hover:border-foreground/30")}>
+                            <div key={r.id} className={cn("group relative w-[88px] shrink-0 snap-start rounded-lg border p-1 transition-colors sm:w-[96px]", here ? "border-accent bg-accent-soft/60 ring-1 ring-accent/30" : "border-border hover:border-foreground/30")}>
                               <button type="button" onClick={() => { setRunId(r.id); setCmpId(undefined); }} aria-current={here} className="block w-full text-center" title={`${fmtDate(r.at, true)} · AGR ${x?.agr?.toFixed(2) ?? "—"} · ATGR ${x?.atgr?.toFixed(2) ?? "—"} · SoLV ${x?.solv?.toFixed(0) ?? 0}%`}>
-                                {x ? <PointMap points={r.config.points} ranks={x.ranks} labels={false} dot={Math.min(18, 88 / Math.max(2, Math.sqrt(r.config.points.length) - 1))} className="aspect-square rounded-lg" /> : <span className="grid aspect-square place-items-center rounded-lg bg-surface-muted text-[10px] text-muted">—</span>}
-                                <p className="mt-1.5 text-[12px] font-semibold leading-tight">{fmtShort(r.at)} <span className="font-normal text-muted">{new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span></p>
-                                <p className="text-[11px] leading-tight text-secondary">Avg: {x?.agr?.toFixed(2) ?? "—"}</p>
+                                {x ? <PointMap points={r.config.points} ranks={x.ranks} labels={false} dot={Math.min(14, 66 / Math.max(2, Math.sqrt(r.config.points.length) - 1))} className="aspect-square rounded-md" /> : <span className="grid aspect-square place-items-center rounded-md bg-surface-muted text-[10px] text-muted">—</span>}
+                                <p className="mt-1 truncate text-[11px] font-semibold leading-tight">{fmtShort(r.at)} <span className="font-normal text-muted">{new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span></p>
+                                <p className="text-[10.5px] leading-tight text-secondary">Avg: {x?.agr?.toFixed(2) ?? "—"}</p>
                               </button>
-                              <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-2.5 top-2.5 size-4 rounded-sm bg-surface accent-[var(--accent)]" />
-                              {canEdit && <button type="button" onClick={() => setDelRuns([r.id])} title="Delete this run" aria-label={`Delete the run of ${fmtDate(r.at, true)}`} className="absolute left-2.5 top-2.5 grid size-6 place-items-center rounded-md border border-border bg-surface/95 text-secondary opacity-0 shadow-sm transition-opacity hover:text-negative focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"><Trash2 className="size-3.5" /></button>}
+                              <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-1.5 top-1.5 size-3.5 rounded-sm bg-surface accent-[var(--accent)]" />
+                              {canEdit && <button type="button" onClick={() => setDelRuns([r.id])} title="Delete this run" aria-label={`Delete the run of ${fmtDate(r.at, true)}`} className="absolute left-1.5 top-1.5 grid size-5 place-items-center rounded-md border border-border bg-surface/95 text-secondary opacity-0 shadow-sm transition-opacity hover:text-negative focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"><Trash2 className="size-3.5" /></button>}
                             </div>
                           );
                         })}
@@ -527,10 +526,6 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                       <DotLegend />
                     </div>
                   )}
-                  <div className="min-w-0 rounded-xl border border-border p-3">
-                    <p className="mb-1 text-[13px] font-semibold">Rank trend <span className="font-normal text-muted">(last {Math.min(6, runsFor.length)} run{Math.min(6, runsFor.length) === 1 ? "" : "s"})</span></p>
-                    <AreaTrend width={340} height={160} points={runsFor.slice(0, 6).reverse().map((r) => ({ at: r.at, v: res(r.id)?.agr ?? null })).filter((p): p is { at: string; v: number } => p.v != null)} />
-                  </div>
                 </div>
               </div>
             )}
