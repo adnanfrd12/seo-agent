@@ -5,7 +5,7 @@ import { mapsKey } from "@/lib/google/places";
 import { loadDetail } from "@/lib/rank-tracker/load";
 import { createClient } from "@/lib/supabase/server";
 
-export const maxDuration = 60;
+export const maxDuration = 120; // a Local Brand Manager sync step waits on slow API pages
 
 export default async function ScanPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

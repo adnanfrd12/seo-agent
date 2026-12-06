@@ -280,7 +280,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
               </>}
             </Menu>
             {canEdit && lbm && (
-              <button type="button" disabled={busy} onClick={() => runNow()} title={`Brings in this report's new scans from Local Brand Manager (read-only, no credits used)${s.synced_at ? `. Last synced ${fmtDate(s.synced_at, true)}` : ""}`} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[13px] font-medium text-accent-foreground shadow-sm hover:opacity-90 disabled:opacity-50"><RefreshCw className={cn("size-3.5", busy && "animate-spin")} />Sync</button>
+              <button type="button" disabled={busy} onClick={() => runNow()} title={`Brings in this report's new scans from Local Brand Manager (read-only, no credits used)${s.synced_at ? `. Last synced ${fmtDate(s.synced_at, true)}` : ""}`} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[13px] font-medium text-accent-foreground shadow-sm hover:opacity-90 disabled:opacity-50"><RefreshCw className={cn("size-3.5", busy && "animate-spin")} />Sync LBM report data</button>
             )}
             {canEdit && !lbm && (
               <div className="inline-flex h-8 overflow-hidden rounded-lg bg-accent text-accent-foreground shadow-sm">

@@ -127,7 +127,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
         </div>
         {canEdit && <div className="flex flex-wrap items-center gap-2">
           <button type="button" disabled={pending} onClick={() => syncAll()} title={lbmSynced ? `Brings in the rank scans of the connected Local Brand Manager locations. Last synced ${fmtDate(lbmSynced, true)}.` : "Brings in the rank scans of the connected Local Brand Manager locations (read-only, no credits used)."}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3.5 text-sm font-medium hover:bg-surface-muted disabled:opacity-60"><RefreshCw className={cn("size-4", pending && "animate-spin")} />Sync Local Brand Manager</button>
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#7c3aed]/30 bg-[#7c3aed]/10 px-3.5 text-sm font-medium text-[#6d28d9] hover:bg-[#7c3aed]/15 disabled:opacity-60"><RefreshCw className={cn("size-4", pending && "animate-spin")} />Sync LBM report data</button>
           <Link href="/rank-tracker/new" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-sm font-medium text-surface hover:opacity-90"><Plus className="size-4" /> New report</Link>
         </div>}
       </div>
@@ -214,6 +214,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                 <tr>
                   <th className="w-10 px-3 py-3"><input type="checkbox" aria-label="Select all" checked={shown.length > 0 && shown.every((s) => sel.includes(s.id))} onChange={(e) => setSel(e.target.checked ? [...new Set([...sel, ...shown.map((s) => s.id)])] : sel.filter((id) => !shown.some((s) => s.id === id)))} className="accent-foreground" /></th>
                   <th className="px-3 py-3 font-medium">Report</th>
+                  <th className="whitespace-nowrap px-3 py-3 font-medium">Platform</th>
                   {COLS.filter((c) => show(c.id)).map((c) => <th key={c.id} className="whitespace-nowrap px-3 py-3 font-medium">{c.label}</th>)}
                   <th className="w-10" />
                 </tr>
@@ -230,7 +231,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                           <form onSubmit={(e) => { e.preventDefault(); const n = renaming.name; setRenaming(null); act(() => updateScansAction([s.id], { name: n })); }} className="flex gap-1">
                             <input autoFocus value={renaming.name} onChange={(e) => setRenaming({ id: s.id, name: e.target.value })} onBlur={() => setRenaming(null)} className="h-8 flex-1 rounded-md border border-border px-2 text-sm" />
                           </form>
-                        ) : <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><Link href={`/rank-tracker/${s.id}`} className="font-semibold underline-offset-2 hover:underline">{s.name}</Link><SourceBadge source={s.source} /></div>}
+                        ) : <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><Link href={`/rank-tracker/${s.id}`} className="font-semibold underline-offset-2 hover:underline">{s.name}</Link></div>}
                         <p className="mt-0.5 truncate text-xs text-secondary">{s.business.address ?? s.business.name}</p>
                         <div className="mt-1.5 flex flex-wrap gap-1">
                           <Chip><Grid3x3 className="size-3" />{s.shape === "circle" ? "Circle" : s.shape === "area" ? "Area" : "Square"} {s.size}×{s.size}</Chip>
@@ -238,6 +239,10 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                           {s.active !== s.points && <Chip>{s.active}/{s.points} points</Chip>}
                           {s.tags.map((t) => <Chip key={t}><Tag className="size-3" />{t}</Chip>)}
                         </div>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-4">
+                        <SourceBadge source={s.source} />
+                        <p className="mt-1 text-[11px] text-muted">{s.source === "lbm" ? (s.syncedAt ? `Synced ${fmtDate(s.syncedAt)}` : "Imported") : "Scanned here"}</p>
                       </td>
                       {show("maps") && <td className="px-3 py-4"><div className="flex items-center gap-1.5"><RankPill value={l?.maps ?? null} /><Delta now={l?.maps ?? null} was={p?.maps ?? null} /></div></td>}
                       {show("pack") && <td className="px-3 py-4 tabular-nums">{s.lists.includes("pack") && l?.pack != null ? <span>{l.pack.toFixed(0)}% <Delta now={l.pack} was={p?.pack ?? null} pct /></span> : <span className="text-faint">—</span>}</td>}
@@ -254,7 +259,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                             <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}`); }}>Open</MenuItem>
                             {canEdit && <>
                               {s.source === "lbm"
-                                ? <MenuItem onClick={() => { close(); syncAll(s.id); }}><RefreshCw className="size-3.5" />Sync from Local Brand Manager</MenuItem>
+                                ? <MenuItem onClick={() => { close(); syncAll(s.id); }}><RefreshCw className="size-3.5" />Sync LBM report data</MenuItem>
                                 : <MenuItem onClick={() => { close(); runScans([s.id]); }}><Play className="size-3.5" />Run now</MenuItem>}
                               <MenuItem onClick={() => { close(); setRenaming({ id: s.id, name: s.name }); }}><Pencil className="size-3.5" />Rename</MenuItem>
                               {s.source !== "lbm" && <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}>Edit configuration</MenuItem>}

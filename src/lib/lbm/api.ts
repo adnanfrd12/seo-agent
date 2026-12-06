@@ -39,10 +39,11 @@ async function call<T>(token: string, path: string, timeoutMs = 30_000): Promise
         cache: "no-store",
       });
     } catch (e) {
-      // a slow page (large geogrids carry every competitor) is tried again before giving up
-      if (e instanceof Error && e.name === "TimeoutError" && attempt < 2) continue;
-      if (e instanceof Error && e.name === "TimeoutError") throw new LbmError("Local Brand Manager took too long to answer. Try Sync again.", "other");
-      throw e;
+      // a slow page (large geogrids carry every competitor) or a dropped connection is tried again before giving up
+      const slow = e instanceof Error && e.name === "TimeoutError";
+      if (attempt < 2) { if (!slow) await new Promise((r) => setTimeout(r, 2000 * (attempt + 1))); continue; }
+      if (slow) throw new LbmError("Local Brand Manager took too long to answer. Try Sync again.", "other");
+      throw new LbmError("Couldn't reach Local Brand Manager. Check the connection and try Sync again.", "other");
     }
     if (res.ok) return { body: (await res.json()) as T, headers: res.headers };
     if ((res.status === 429 || res.status >= 500) && attempt < 2) {
@@ -156,6 +157,12 @@ export type LbmScanConfig = LbmGeogridConfig & LbmGrid & { created_at: string; u
 export type LbmScan = LbmGrid & {
   id: string; state: string; search_term: string; geogrid_config_id: string | null; created_at: string; finished_at: string | null;
   agr: number | null; atgr: number | null; solv: number | null; ranks: (number | string | null)[][] | null; public_url: string | null;
+  competitors?: LbmCompetitor[] | null;
+};
+/** A business LBM found in a geogrid, with its own rank at every grid point (`your_company` = the tracked business). */
+export type LbmCompetitor = {
+  name: string; rating: number | null; reviews_count: number | null; place_id: string | null; maps_url: string | null; categories: string[] | null;
+  address: string | null; your_company: boolean | null; geogrid: { agr?: number | null; atgr?: number | null; solv?: number | null; ranks?: (number | string | null)[][] | null } | null;
 };
 /** Every geogrid config (scan setup with its search terms) of one location. */
 export async function scanConfigs(token: string, locationId: string): Promise<LbmScanConfig[]> {
@@ -168,6 +175,12 @@ export async function scanConfigs(token: string, locationId: string): Promise<Lb
   }
   return out;
 }
+/** One geogrid with its competitors (the list endpoint leaves them out): each business found, with its rank at every point. */
+export async function scanDetail(token: string, id: string): Promise<LbmScan> {
+  const { body } = await call<LbmScan>(token, `/geogrids/${encodeURIComponent(id)}`, 20_000);
+  return body;
+}
+
 /** One page (20, newest first) of a config's finished geogrids; `since` limits to newer ones. Each geogrid carries its competitors' grids, so pages are kept small. */
 export async function scanPage(token: string, configId: string, page: number, since?: string): Promise<{ items: LbmScan[]; hasMore: boolean }> {
   const q = `by_geogrid_config_id=${encodeURIComponent(configId)}&by_state=finished&per_page=20&page=${page}${since ? `&since=${encodeURIComponent(since)}` : ""}`;

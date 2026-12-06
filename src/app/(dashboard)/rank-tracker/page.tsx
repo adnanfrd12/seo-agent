@@ -4,7 +4,7 @@ import { getSession } from "@/lib/analytics/client-context";
 import { loadList } from "@/lib/rank-tracker/load";
 import { createClient } from "@/lib/supabase/server";
 
-export const maxDuration = 60;
+export const maxDuration = 120; // a Local Brand Manager sync step waits on slow API pages
 
 export default async function RankTrackerPage() {
   const { client } = await getSession();
