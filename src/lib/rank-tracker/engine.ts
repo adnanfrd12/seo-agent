@@ -23,6 +23,8 @@ export interface ScanRow {
   unit: Unit; mode: Mode; radius_m: number; spacing_m: number; polygon: [number, number][] | null; points: GridPoint[]; lists: List[];
   language_code: string; location_code: number | null; device: "desktop" | "mobile"; priority: Priority; zoom: number;
   schedule: Schedule; next_run_at: string | null; tags: string[]; group_id: string | null; config_version: number; created_at: string; updated_at: string;
+  /** "lbm" = imported from Local Brand Manager (read-only: never runs our searches); missing before migration 43 */
+  source?: "dfs" | "lbm"; external_id?: string | null; synced_at?: string | null;
 }
 export interface RunConfig {
   points: { idx: number; lat: number; lng: number; row: number | null; col: number | null }[];
@@ -66,6 +68,7 @@ export async function startRun(admin: SupabaseClient, input: {
   const { data: scan } = await admin.from("rt_scans").select("*").eq("id", input.scanId).eq("client_id", input.clientId).maybeSingle();
   if (!scan) throw new RunError("Scan not found.");
   const s = scan as ScanRow;
+  if (s.source === "lbm") throw new RunError("This report comes from Local Brand Manager: use Sync to bring in its latest scans.");
   if (!s.business?.name) throw new RunError("Choose the business first (Edit configuration).");
   let q = admin.from("rt_keywords").select("id, keyword").eq("scan_id", s.id);
   q = input.keywordIds?.length ? q.in("id", input.keywordIds) : q.eq("tracking", true);

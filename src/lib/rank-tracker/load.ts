@@ -14,6 +14,8 @@ export interface ScanSummary {
   id: string; name: string; business: Business; shape: string; size: number; unit: string; mode: string; radiusM: number; spacingM: number;
   points: number; active: number; lists: List[]; priority: Priority; schedule: Schedule; nextRunAt: string | null; tags: string[]; groupId: string | null;
   keywords: number; tracking: number; createdAt: string;
+  /** "lbm" = imported from Local Brand Manager */
+  source: "dfs" | "lbm"; syncedAt: string | null;
   lastRun: { id: string; status: RunStatus; at: string; total: number; done: number; failed: number; cost: number } | null;
   /** per completed run, oldest first: average AGR per list and the Maps SoLV */
   history: { at: string; maps: number | null; pack: number | null; finder: number | null; solv: number | null }[];
@@ -24,8 +26,14 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 export const DONE: RunStatus[] = ["complete", "partial"];
 
 export async function loadList(db: SupabaseClient, clientId: string): Promise<{ ready: boolean; scans: ScanSummary[]; groups: { id: string; name: string }[] }> {
+  const cols = "id, name, business, shape, grid_size, unit, mode, radius_m, spacing_m, points, lists, priority, schedule, next_run_at, tags, group_id, created_at";
+  const scanQuery = async () => {
+    // source / synced_at arrive with migration 20261206000043; without it every scan is our own
+    const withSource = await db.from("rt_scans").select(`${cols}, source, synced_at`).eq("client_id", clientId).order("created_at", { ascending: false });
+    return withSource.error ? db.from("rt_scans").select(cols).eq("client_id", clientId).order("created_at", { ascending: false }) : withSource;
+  };
   const [scans, groups, kws, runs] = await Promise.all([
-    db.from("rt_scans").select("id, name, business, shape, grid_size, unit, mode, radius_m, spacing_m, points, lists, priority, schedule, next_run_at, tags, group_id, created_at").eq("client_id", clientId).order("created_at", { ascending: false }),
+    scanQuery(),
     db.from("rt_groups").select("id, name").eq("client_id", clientId).order("name"),
     db.from("rt_keywords").select("scan_id, tracking").eq("client_id", clientId).limit(20_000),
     db.from("rt_runs").select("id, scan_id, status, created_at, total, done, failed, cost").eq("client_id", clientId).order("created_at", { ascending: false }).limit(3000),
@@ -51,6 +59,7 @@ export async function loadList(db: SupabaseClient, clientId: string): Promise<{ 
         radiusM: Number(s.radius_m), spacingM: Number(s.spacing_m), points: pts.length, active: pts.filter((p) => p.on).length,
         lists: s.lists as List[], priority: s.priority as Priority, schedule: s.schedule as Schedule, nextRunAt: s.next_run_at, tags: s.tags ?? [], groupId: s.group_id,
         keywords: k.length, tracking: k.filter((x) => x.tracking).length, createdAt: s.created_at,
+        source: ((s as { source?: string }).source === "lbm" ? "lbm" : "dfs") as "dfs" | "lbm", syncedAt: (s as { synced_at?: string | null }).synced_at ?? null,
         lastRun: last ? { id: last.id, status: last.status as RunStatus, at: last.created_at, total: last.total, done: last.done, failed: last.failed, cost: Number(last.cost) } : null,
         history: mine.filter((r) => DONE.includes(r.status as RunStatus)).reverse().map((r) => {
           const rs = byRun.get(r.id) ?? [];

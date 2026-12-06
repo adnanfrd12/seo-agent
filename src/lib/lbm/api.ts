@@ -136,3 +136,38 @@ export async function legacyInsights(token: string, gbpId: string): Promise<Reco
   const { body } = await call<Record<string, unknown>[]>(token, `/gmb/locations/${encodeURIComponent(gbpId)}/insights`);
   return body.filter((r) => Object.entries(r).some(([k, v]) => k !== "timestamp" && v != null));
 }
+
+/* ------------------------------------------------------------------ rank tracking (GMB Rank Tracker import) */
+/** Grid fields shared by a geogrid config and each geogrid it produced. `grid_point_distance` is between neighbouring points. */
+export type LbmGrid = {
+  business_name: string | null; business_address: string | null; business_place_id: string | null; business_country: string | null;
+  gbp_id: string | null; location_id: string | null; grid_center_lat: number | null; grid_center_lng: number | null; grid_size: number | null;
+  grid_point_distance: number | null; grid_distance_measure: "meters" | "miles" | null; grid_mask: string | null;
+};
+export type LbmScanConfig = LbmGeogridConfig & LbmGrid & { created_at: string; updated_at: string | null; week_number: number | null };
+export type LbmScan = LbmGrid & {
+  id: string; state: string; search_term: string; geogrid_config_id: string | null; created_at: string; finished_at: string | null;
+  agr: number | null; atgr: number | null; solv: number | null; ranks: (number | string | null)[][] | null; public_url: string | null;
+};
+/** Every geogrid config (scan setup with its search terms) of one location. */
+export async function scanConfigs(token: string, locationId: string): Promise<LbmScanConfig[]> {
+  const out: LbmScanConfig[] = [];
+  for (let page = 1; page <= 20; page++) {
+    const { body, headers } = await call<LbmScanConfig[]>(token, `/geogrid_configs?by_location_id=${encodeURIComponent(locationId)}&per_page=100&page=${page}`);
+    out.push(...body);
+    const pages = Number(headers.get("total-pages") ?? 0);
+    if (!pages || page >= pages || body.length === 0) break;
+  }
+  return out;
+}
+/** Finished geogrids of one config, newest first; `since` limits to newer ones. */
+export async function scansOfConfig(token: string, configId: string, since?: string, maxPages = 100): Promise<LbmScan[]> {
+  const out: LbmScan[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const q = `by_geogrid_config_id=${encodeURIComponent(configId)}&by_state=finished&per_page=100&page=${page}${since ? `&since=${encodeURIComponent(since)}` : ""}`;
+    const { body, headers } = await call<LbmScan[]>(token, `/geogrids?${q}`);
+    out.push(...body);
+    if (headers.get("has-more") !== "true" || body.length === 0) break;
+  }
+  return out;
+}

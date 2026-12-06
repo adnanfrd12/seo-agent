@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore, useTransition } from "react";
-import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Columns2, Copy, Download, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Layers, Link2, ListChecks, Loader2, MapPin, MoreHorizontal, Play, Plus, Repeat, Search, Settings2, Share2, Table2, Target, Trash2, Trophy, Users } from "lucide-react";
-import { addKeywordsAction, cancelRunAction, competitorsAction, deleteRunsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, spotAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
+import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Columns2, Copy, Download, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Layers, Link2, ListChecks, Loader2, MapPin, MoreHorizontal, Play, Plus, RefreshCw, Repeat, Search, Settings2, Share2, Table2, Target, Trash2, Trophy, Users } from "lucide-react";
+import { addKeywordsAction, cancelRunAction, competitorsAction, deleteRunsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, spotAction, syncLbmAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote, SourceScope } from "@/components/dashboard/source";
 import type { Detail, ResultInfo, RunInfo } from "@/lib/rank-tracker/load";
 import { distanceM, dotColor, dotText, fmtDist, freqLabel, LISTS, pointDelta, pointMetrics, type List, type Unit } from "@/lib/rank-tracker/shared";
@@ -32,6 +32,8 @@ export interface ViewCtx {
 export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: boolean; apiKey: string | null; scans: { id: string; name: string }[] }) {
   const router = useRouter();
   const s = d.scan;
+  /** imported from Local Brand Manager: read-only here, "run" means sync its latest scans */
+  const lbm = s.source === "lbm";
   const doneRuns = useMemo(() => d.runs.filter((r) => DONE.includes(r.status)), [d.runs]);
   const index = useMemo(() => new Map(d.results.map((r) => [`${r.runId}|${r.keywordId}|${r.list}`, r])), [d.results]);
   const res = (runId: string | null | undefined, kwId?: string | null, l?: List) => (runId ? index.get(`${runId}|${kwId ?? kw}|${l ?? list}`) ?? null : null);
@@ -148,6 +150,11 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
     }));
   }
   function runNow(opts: Parameters<typeof runAction>[1] = {}) {
+    if (lbm) {
+      setMsg({ ok: true, text: "Syncing the latest scans from Local Brand Manager…" });
+      start(async () => { const r = await syncLbmAction(s.id); setMsg(r.ok ? { ok: true, text: r.message } : { ok: false, text: r.error }); if (r.ok) router.refresh(); });
+      return;
+    }
     setMsg({ ok: true, text: "Starting the run: sending the searches to DataForSEO. A large grid takes about 10–20 seconds to start, then usually 1–3 minutes to finish." });
     start(async () => {
       const r = await runAction(s.id, opts);
@@ -237,7 +244,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-bold tracking-tight">GMB Rank Tracker</h1>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent"><Layers className="size-3" />Source: Google Places API + DataForSEO</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent"><Layers className="size-3" />Source: {lbm ? "Local Brand Manager" : "Google Places API + DataForSEO"}</span>
             </div>
             <p className="mt-0.5 text-[12px] text-secondary">Track your Google Business Profile rankings on Google Maps, Local Pack and Local Finder with geo-grid precision.</p>
           </div>
@@ -256,14 +263,17 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
             <button type="button" onClick={share} className={hbtn}><Share2 className="size-4" />Share</button>
             <Menu label="More actions" className={cn(hbtn, "w-9 justify-center px-0")} trigger={<MoreHorizontal className="size-4" />}>
               {(close) => <>
-                {canEdit && <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}><Settings2 className="size-3.5" />Edit config</MenuItem>}
+                {canEdit && !lbm && <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}><Settings2 className="size-3.5" />Edit config</MenuItem>}
                 <MenuItem onClick={() => { close(); setTab("keywords"); }}><ListChecks className="size-3.5" />Manage keywords</MenuItem>
                 <MenuItem onClick={() => { close(); setTab("history"); setHmode("month"); }}><Eye className="size-3.5" />Progress view</MenuItem>
                 {canEdit && <MenuItem onClick={() => { close(); act(() => duplicateScanAction(s.id)); }}><Copy className="size-3.5" />Duplicate as a new scan</MenuItem>}
                 {canEdit && <MenuItem danger onClick={() => { close(); setConfirmDel(true); }}><Trash2 className="size-3.5" />Delete scan</MenuItem>}
               </>}
             </Menu>
-            {canEdit && (
+            {canEdit && lbm && (
+              <button type="button" disabled={busy} onClick={() => runNow()} title={`Brings in this report's new scans from Local Brand Manager (read-only, no credits used)${s.synced_at ? `. Last synced ${fmtDate(s.synced_at, true)}` : ""}`} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-[13px] font-medium text-accent-foreground shadow-sm hover:opacity-90 disabled:opacity-50"><RefreshCw className={cn("size-3.5", busy && "animate-spin")} />Sync</button>
+            )}
+            {canEdit && !lbm && (
               <div className="inline-flex h-8 overflow-hidden rounded-lg bg-accent text-accent-foreground shadow-sm">
                 <button type="button" disabled={busy || !!active} onClick={() => runNow()} title={`Run every active keyword (${d.keywords.filter((k) => k.tracking).length}); paused keywords are skipped`} className="inline-flex items-center gap-1.5 px-3 text-[13px] font-medium hover:bg-black/10 disabled:opacity-50">{busy || active ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-3.5 fill-current" />}{active ? `Running ${live?.done ?? active.done}/${live?.total ?? active.total}` : "Run now"}</button>
                 <button type="button" disabled={busy || !!active} onClick={() => setChooseRun(true)} title="Choose which keywords to run" aria-label="Choose which keywords to run" className="grid w-8 place-items-center border-l border-white/25 hover:bg-black/10 disabled:opacity-50"><ChevronDown className="size-4" /></button>
@@ -308,7 +318,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
             <div className="p-4 pb-3">
               <div className="flex items-center justify-between gap-2">
                 <Link href="/rank-tracker" className="inline-flex items-center gap-1.5 text-sm text-secondary hover:text-foreground"><ArrowLeft className="size-4" />Back to scans</Link>
-                {canEdit && <Link href={`/rank-tracker/${s.id}/edit`} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#2563eb]/10 px-2.5 text-[13px] font-medium text-[#1d4ed8] hover:bg-[#2563eb]/15"><Settings2 className="size-3.5" />Edit config</Link>}
+                {canEdit && !lbm && <Link href={`/rank-tracker/${s.id}/edit`} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#2563eb]/10 px-2.5 text-[13px] font-medium text-[#1d4ed8] hover:bg-[#2563eb]/15"><Settings2 className="size-3.5" />Edit config</Link>}
               </div>
               <h1 className="mt-2.5 text-[17px] font-bold leading-tight">{s.business.name}{s.business.maps_url && <a href={s.business.maps_url} target="_blank" rel="noreferrer" className="ml-1.5 inline-block align-[-1px] text-secondary hover:text-foreground" aria-label="Open on Google Maps"><ExternalLink className="size-4" /></a>}</h1>
               <p className="mt-1 text-[13px] text-secondary">{s.business.address}</p>
@@ -366,7 +376,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                 </form>
               )}
               <div className="flex gap-2">
-                {canEdit && !adding && <button type="button" onClick={() => setAdding(true)} className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-2 text-[13px] font-medium text-accent-foreground hover:opacity-90"><Plus className="size-4 shrink-0" />Add keyword</button>}
+                {canEdit && !lbm && !adding && <button type="button" onClick={() => setAdding(true)} className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-2 text-[13px] font-medium text-accent-foreground hover:opacity-90"><Plus className="size-4 shrink-0" />Add keyword</button>}
                 <button type="button" onClick={() => { setTab("keywords"); document.getElementById("rt-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-2 text-[13px] font-medium hover:bg-surface-muted"><Settings2 className="size-4 shrink-0" />Manage</button>
               </div>
             </div>
@@ -406,7 +416,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                       <MenuItem disabled={runsFor.length < 2} onClick={() => { close(); gif(12); }}>Last 12 runs</MenuItem>
                     </>}
                   </Menu>
-                  {canEdit && (
+                  {canEdit && !lbm && (
                     <Menu label="Repeat" align="left" className={tbtn} trigger={<><Repeat className="size-3.5" /><span className="hidden @5xl:inline">Repeat</span></>}>
                       {(close) => <>
                         <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}>Change schedule ({freqLabel(s.schedule?.freq)})</MenuItem>

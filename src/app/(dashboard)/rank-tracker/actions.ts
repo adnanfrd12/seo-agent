@@ -6,6 +6,7 @@ import { BudgetError } from "@/lib/dataforseo/budget";
 import { DfsError } from "@/lib/dataforseo/client";
 import { localIdentity } from "@/lib/dataforseo/local";
 import { autocomplete, placeDetails, PlacesError, resolveMapsUrl, textSearch, type Place, type Suggestion } from "@/lib/google/places";
+import { LbmSyncError, syncLbmScans } from "@/lib/rank-tracker/lbm";
 import { cancelRun, pump, RunError, startRun, type Business, type RunConfig, type TopEntry } from "@/lib/rank-tracker/engine";
 import {
   distanceM, GRID_SIZES, MAX_KEYWORDS, MAX_POINTS, NOT_FOUND, nextRun, normName,
@@ -30,8 +31,9 @@ async function editor() {
   return g;
 }
 function fail(e: unknown): Fail {
-  if (e instanceof BudgetError || e instanceof DfsError || e instanceof RunError || e instanceof PlacesError) return { ok: false, error: e.message };
-  const msg = e instanceof Error ? e.message : "";
+  if (e instanceof BudgetError || e instanceof DfsError || e instanceof RunError || e instanceof PlacesError || e instanceof LbmSyncError) return { ok: false, error: e.message };
+  const msg = e instanceof Error ? e.message : String((e as { message?: string })?.message ?? "");
+  if (/(source|external_id|synced_at).*(does not exist|schema cache)|rt_scans_external|rt_results_external/.test(msg)) return { ok: false, error: "Local Brand Manager import isn't set up yet: apply migration 20261206000043_rank_tracker_lbm.sql in Supabase." };
   if (/rt_[a-z_]+|relation .* does not exist/.test(msg)) return { ok: false, error: "Rank Tracker storage isn't set up yet: apply migration 20261205000042_rank_tracker.sql in Supabase." };
   console.error("rank-tracker", e);
   return { ok: false, error: "Something went wrong. Try again." };
@@ -91,6 +93,7 @@ export async function saveScanAction(input: ScanInput, opts: { run?: boolean; co
   const err = validate(input);
   if (err) return { ok: false, error: err };
   const kws = keywordList(input.keywords);
+  if (input.id && (await isLbm(input.id, g.client.id))) return { ok: false, error: "This report comes from Local Brand Manager: change its grid and keywords there, then Sync." };
   if (!input.id && !kws.length) return { ok: false, error: "Add at least one keyword." };
   if (kws.length > MAX_KEYWORDS) return { ok: false, error: `At most ${MAX_KEYWORDS} keywords per scan.` };
   const admin = createAdminClient();
@@ -228,7 +231,7 @@ export async function updateScansAction(scanIds: string[], change: { name?: stri
         u.tags = change.tagMode === "remove" ? cur.filter((x) => !t.includes(x)) : change.tagMode === "set" ? t : [...new Set([...cur, ...t])].slice(0, 20);
       }
       if (change.groupId !== undefined) u.group_id = uuid(change.groupId) ? change.groupId : null;
-      if (change.schedule) {
+      if (change.schedule && !(await isLbm(r.id, g.client.id))) { // imported reports run on Local Brand Manager's schedule, never ours
         const sch = { ...(r.schedule as Schedule), ...change.schedule } as Schedule;
         u.schedule = sch; u.next_run_at = nextRun(sch, new Date())?.toISOString() ?? null;
       }
@@ -244,8 +247,9 @@ export async function duplicateScanAction(scanId: string): Promise<R<{ id: strin
   const admin = createAdminClient();
   const { data: s } = await admin.from("rt_scans").select("*").eq("id", scanId).eq("client_id", g.client.id).maybeSingle();
   if (!s) return { ok: false, error: "Scan not found." };
-  const { id: _id, created_at: _c, updated_at: _u, next_run_at: _n, config_version: _v, ...rest } = s;
-  void _id; void _c; void _u; void _n; void _v;
+  const { id: _id, created_at: _c, updated_at: _u, next_run_at: _n, config_version: _v, source: _s, external_id: _e, synced_at: _y, ...rest } = s;
+  void _id; void _c; void _u; void _n; void _v; void _s; void _e; void _y;
+  // a copy of an imported report is our own scan (it runs DataForSEO searches when run)
   const { data, error } = await admin.from("rt_scans").insert({ ...rest, name: `${s.name} (copy)`.slice(0, 160), schedule: { ...s.schedule, freq: "once" }, created_by: g.user?.id ?? null }).select("id").single();
   if (error) return fail(error);
   const { data: kws } = await admin.from("rt_keywords").select("keyword, tags, tracking").eq("scan_id", scanId);
@@ -287,6 +291,7 @@ export async function addKeywordsAction(scanId: string, text: string, tags: stri
   const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
   const admin = createAdminClient();
   if (!(await owned(admin, g.client.id, [scanId])).length) return { ok: false, error: "Scan not found." };
+  if (await isLbm(scanId, g.client.id)) return { ok: false, error: "This report comes from Local Brand Manager: add search terms there, then Sync." };
   const { data: cur } = await admin.from("rt_keywords").select("keyword").eq("scan_id", scanId);
   const have = new Set((cur ?? []).map((k) => k.keyword.toLowerCase()));
   const add = keywordList(text).filter((k) => !have.has(k.toLowerCase()));
@@ -416,4 +421,24 @@ export async function deleteReportAction(id: string): Promise<R<{ message: strin
   if (error) return fail(error);
   revalidatePath(PATH);
   return { ok: true, message: "Report deleted." };
+}
+
+/* ------------------------------------------------------------------ Local Brand Manager import (read-only, free) */
+async function isLbm(scanId: string, clientId: string) {
+  const { data, error } = await createAdminClient().from("rt_scans").select("source").eq("id", scanId).eq("client_id", clientId).maybeSingle();
+  return !error && (data as { source?: string } | null)?.source === "lbm";
+}
+/** Imports the scans of the client's connected Local Brand Manager locations (or refreshes one imported report). */
+export async function syncLbmAction(scanId?: string): Promise<R<{ message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  if (scanId && !uuid(scanId)) return { ok: false, error: "Scan not found." };
+  try {
+    const r = await syncLbmScans(createAdminClient(), g.client.id, scanId);
+    revalidatePath(PATH);
+    const parts = [
+      scanId ? null : `${r.scans} report${r.scans === 1 ? "" : "s"} from Local Brand Manager${r.newScans ? ` (${r.newScans} new)` : ""}`,
+      r.results ? `${r.results} new scan result${r.results === 1 ? "" : "s"} in ${r.runs} new run${r.runs === 1 ? "" : "s"}` : "no new scans since the last sync",
+    ].filter(Boolean);
+    return { ok: true, message: r.scans ? `Synced: ${parts.join(", ")}.` : "Local Brand Manager has no rank scans for the connected locations yet." };
+  } catch (e) { return fail(e); }
 }

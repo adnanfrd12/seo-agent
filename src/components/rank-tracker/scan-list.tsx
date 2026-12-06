@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleHelp, Columns3, Copy, Download, Folder, FolderInput, Grid3x3, LayoutGrid, ListFilter, MoreHorizontal, Pause, Pencil, Play, Plus, PlusCircle, Ruler, Search, Tag, Table2, Trash2, X } from "lucide-react";
-import { bulkRunAction, deleteScansAction, duplicateScanAction, groupAction, progressAction, runAction, updateScansAction, type Progress } from "@/app/(dashboard)/rank-tracker/actions";
+import { ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleHelp, Columns3, Copy, Download, Folder, FolderInput, Grid3x3, LayoutGrid, ListFilter, MoreHorizontal, Pause, Pencil, Play, Plus, PlusCircle, RefreshCw, Ruler, Search, Tag, Table2, Trash2, X } from "lucide-react";
+import { bulkRunAction, deleteScansAction, duplicateScanAction, groupAction, progressAction, runAction, syncLbmAction, updateScansAction, type Progress } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote } from "@/components/dashboard/source";
 import type { ScanSummary } from "@/lib/rank-tracker/load";
 import { fmtDist, freqLabel, type List, type Unit } from "@/lib/rank-tracker/shared";
@@ -36,6 +36,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
   const [live, setLive] = useState<Record<string, Progress>>({});
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
+  const lbmSynced = initial.filter((x) => x.source === "lbm" && x.syncedAt).map((x) => x.syncedAt!).sort().pop() ?? null;
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
   const [confirmRun, setConfirmRun] = useState<{ ids: string[]; estimate: number; searches: number } | null>(null);
@@ -109,7 +110,11 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
         <div className="inline-flex rounded-lg bg-surface-muted p-1">
           {(["reports", "groups"] as const).map((t) => <button key={t} type="button" onClick={() => setTab(t)} className={cn("rounded-md px-3 py-1.5 text-sm font-medium", tab === t ? "bg-surface shadow-sm" : "text-secondary")}>{t === "reports" ? <>Reports <span className="ml-1 text-muted">{scans.length}</span></> : <>Groups <span className="ml-1 text-muted">{groups.length}</span></>}</button>)}
         </div>
-        {canEdit && <Link href="/rank-tracker/new" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-sm font-medium text-surface hover:opacity-90"><Plus className="size-4" /> New report</Link>}
+        {canEdit && <div className="flex flex-wrap items-center gap-2">
+          <button type="button" disabled={pending} onClick={() => act(() => syncLbmAction())} title={lbmSynced ? `Brings in the rank scans of the connected Local Brand Manager locations. Last synced ${fmtDate(lbmSynced, true)}.` : "Brings in the rank scans of the connected Local Brand Manager locations (read-only, no credits used)."}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3.5 text-sm font-medium hover:bg-surface-muted disabled:opacity-60"><RefreshCw className={cn("size-4", pending && "animate-spin")} />Sync Local Brand Manager</button>
+          <Link href="/rank-tracker/new" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-sm font-medium text-surface hover:opacity-90"><Plus className="size-4" /> New report</Link>
+        </div>}
       </div>
 
       {msg && <p className={cn("rounded-lg px-3 py-2 text-sm", msg.ok ? "bg-positive-soft text-positive" : "bg-negative-soft text-negative")}>{msg.text}</p>}
@@ -181,7 +186,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {shown.map((s) => { const l = last(s), p = prev(s), lv = live[s.id]; return (
               <Link key={s.id} href={`/rank-tracker/${s.id}`} className="rounded-xl border border-border bg-surface p-4 hover:border-foreground/30">
-                <p className="truncate font-semibold">{s.name}</p><p className="truncate text-xs text-muted">{s.business.address}</p>
+                <div className="flex items-center gap-2"><p className="min-w-0 truncate font-semibold">{s.name}</p><SourceBadge source={s.source} /></div><p className="truncate text-xs text-muted">{s.business.address}</p>
                 <div className="mt-3 flex items-center gap-3"><RankPill value={l?.maps ?? null} /><Delta now={l?.maps ?? null} was={p?.maps ?? null} /><Spark values={s.history.slice(-12).map((h) => h.maps)} className="ml-auto" /></div>
                 <div className="mt-3 text-xs text-secondary">{lv || s.lastRun ? <RunProgress status={lv?.status ?? s.lastRun!.status} done={lv?.done ?? s.lastRun!.done} failed={lv?.failed ?? s.lastRun!.failed} total={lv?.total ?? s.lastRun!.total} /> : "Never run"}</div>
               </Link>
@@ -210,7 +215,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                           <form onSubmit={(e) => { e.preventDefault(); const n = renaming.name; setRenaming(null); act(() => updateScansAction([s.id], { name: n })); }} className="flex gap-1">
                             <input autoFocus value={renaming.name} onChange={(e) => setRenaming({ id: s.id, name: e.target.value })} onBlur={() => setRenaming(null)} className="h-8 flex-1 rounded-md border border-border px-2 text-sm" />
                           </form>
-                        ) : <Link href={`/rank-tracker/${s.id}`} className="font-semibold underline-offset-2 hover:underline">{s.name}</Link>}
+                        ) : <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><Link href={`/rank-tracker/${s.id}`} className="font-semibold underline-offset-2 hover:underline">{s.name}</Link><SourceBadge source={s.source} /></div>}
                         <p className="mt-0.5 truncate text-xs text-secondary">{s.business.address ?? s.business.name}</p>
                         <div className="mt-1.5 flex flex-wrap gap-1">
                           <Chip><Grid3x3 className="size-3" />{s.shape === "circle" ? "Circle" : s.shape === "area" ? "Area" : "Square"} {s.size}×{s.size}</Chip>
@@ -233,11 +238,13 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                           {(close) => <>
                             <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}`); }}>Open</MenuItem>
                             {canEdit && <>
-                              <MenuItem onClick={() => { close(); runScans([s.id]); }}><Play className="size-3.5" />Run now</MenuItem>
+                              {s.source === "lbm"
+                                ? <MenuItem onClick={() => { close(); act(() => syncLbmAction(s.id)); }}><RefreshCw className="size-3.5" />Sync from Local Brand Manager</MenuItem>
+                                : <MenuItem onClick={() => { close(); runScans([s.id]); }}><Play className="size-3.5" />Run now</MenuItem>}
                               <MenuItem onClick={() => { close(); setRenaming({ id: s.id, name: s.name }); }}><Pencil className="size-3.5" />Rename</MenuItem>
-                              <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}>Edit configuration</MenuItem>
+                              {s.source !== "lbm" && <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}>Edit configuration</MenuItem>}
                               <MenuItem onClick={() => { close(); act(() => duplicateScanAction(s.id)); }}><Copy className="size-3.5" />Duplicate</MenuItem>
-                              {s.schedule?.freq !== "once" && <MenuItem onClick={() => { close(); act(() => updateScansAction([s.id], { schedule: { enabled: s.schedule?.enabled === false } })); }}><Pause className="size-3.5" />{s.schedule?.enabled === false ? "Resume schedule" : "Pause schedule"}</MenuItem>}
+                              {s.schedule?.freq !== "once" && s.source !== "lbm" && <MenuItem onClick={() => { close(); act(() => updateScansAction([s.id], { schedule: { enabled: s.schedule?.enabled === false } })); }}><Pause className="size-3.5" />{s.schedule?.enabled === false ? "Resume schedule" : "Pause schedule"}</MenuItem>}
                             </>}
                             <MenuItem onClick={() => { close(); exportCsv(s); }}><Download className="size-3.5" />Export runs (CSV)</MenuItem>
                             {canEdit && <MenuItem danger onClick={() => { close(); setConfirmDelete([s.id]); }}><Trash2 className="size-3.5" />Delete</MenuItem>}
@@ -311,4 +318,11 @@ function Pick({ icon, label, value, onChange, options, empty, always }: { icon: 
       </div>}
     </Menu>
   );
+}
+
+/** Where a report's rankings come from: our own searches or a Local Brand Manager import. */
+export function SourceBadge({ source }: { source: "dfs" | "lbm" }) {
+  return source === "lbm"
+    ? <span title="Imported from Local Brand Manager (read-only: sync to bring in new scans)" className="inline-flex shrink-0 items-center rounded-full border border-[#7c3aed]/25 bg-[#7c3aed]/10 px-2 py-0.5 text-[11px] font-medium text-[#6d28d9]">Local Brand Manager</span>
+    : <span title="Scanned by SEO Insights (DataForSEO searches)" className="inline-flex shrink-0 items-center rounded-full border border-accent/25 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">SEO Insights</span>;
 }
