@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { ArrowUpDown, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleHelp, Columns3, Copy, Download, Folder, FolderInput, Grid3x3, LayoutGrid, ListFilter, MapPin, MoreHorizontal, Pause, Pencil, Play, Plus, PlusCircle, Ruler, Search, Tag, Table2, Trash2, X } from "lucide-react";
+import { ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleHelp, Columns3, Copy, Download, Folder, FolderInput, Grid3x3, LayoutGrid, ListFilter, MoreHorizontal, Pause, Pencil, Play, Plus, PlusCircle, Ruler, Search, Tag, Table2, Trash2, X } from "lucide-react";
 import { bulkRunAction, deleteScansAction, duplicateScanAction, groupAction, progressAction, runAction, updateScansAction, type Progress } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote } from "@/components/dashboard/source";
 import type { ScanSummary } from "@/lib/rank-tracker/load";
@@ -11,14 +11,13 @@ import { fmtDist, freqLabel, type List, type Unit } from "@/lib/rank-tracker/sha
 import { cn } from "@/lib/utils";
 import { Chip, Delta, downloadCsv, fmtDate, Menu, MenuItem, RankPill, RunProgress, Spark, Switch } from "./ui";
 
-type Col = "maps" | "pack" | "finder" | "solv" | "trend" | "keywords" | "schedule" | "last" | "next" | "status";
+type Col = "maps" | "pack" | "finder" | "solv" | "trend" | "keywords" | "schedule" | "last" | "next";
 const COLS: { id: Col; label: string }[] = [
   { id: "maps", label: "Maps avg" }, { id: "pack", label: "In the pack" }, { id: "finder", label: "Finder avg" }, { id: "solv", label: "SoLV" },
-  { id: "trend", label: "Trend (30d)" }, { id: "keywords", label: "Keywords" }, { id: "schedule", label: "Schedule" }, { id: "last", label: "Last run" }, { id: "next", label: "Next run" }, { id: "status", label: "Status" },
+  { id: "trend", label: "Last runs" }, { id: "keywords", label: "Keywords" }, { id: "schedule", label: "Schedule" }, { id: "last", label: "Last run" }, { id: "next", label: "Next run" },
 ];
 const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-muted disabled:opacity-40";
-const chipBtn = (on: boolean) => cn("inline-flex h-8 items-center rounded-lg px-3 text-[13px] font-medium transition-colors", on ? "bg-accent-soft text-accent ring-1 ring-accent/25" : "text-secondary hover:bg-surface-muted");
-const STATUS: Record<string, [string, string]> = { complete: ["Completed", "bg-positive-soft text-positive"], partial: ["Partly complete", "bg-warn-soft text-warn"], failed: ["Failed", "bg-negative-soft text-negative"], cancelled: ["Cancelled", "bg-surface-muted text-secondary"], queued: ["Queued", "bg-accent-soft text-accent"], running: ["Running", "bg-accent-soft text-accent"] };
+const chipBtn = (on: boolean) => cn("inline-flex h-8 items-center rounded-md px-2.5 text-[13px] font-medium", on ? "bg-surface-muted text-foreground ring-1 ring-border" : "text-secondary hover:bg-surface-muted");
 
 export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: ScanSummary[]; groups: { id: string; name: string }[]; canEdit: boolean; ready: boolean }) {
   const router = useRouter();
@@ -41,9 +40,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
   const [confirmRun, setConfirmRun] = useState<{ ids: string[]; estimate: number; searches: number } | null>(null);
   const [page, setPage] = useState(0);
-  const [PER, setPer] = useState(25);
-  const [now] = useState(() => Date.now());
-  const trend30 = (s: ScanSummary) => s.history.filter((h) => new Date(h.at).getTime() >= now - 30 * 86_400_000).map((h) => h.maps);
+  const PER = 25;
 
   const scans = initial;
   const running = scans.filter((s) => s.lastRun && ["queued", "running"].includes(s.lastRun.status)).map((s) => s.id);
@@ -112,6 +109,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
         <div className="inline-flex rounded-lg bg-surface-muted p-1">
           {(["reports", "groups"] as const).map((t) => <button key={t} type="button" onClick={() => setTab(t)} className={cn("rounded-md px-3 py-1.5 text-sm font-medium", tab === t ? "bg-surface shadow-sm" : "text-secondary")}>{t === "reports" ? <>Reports <span className="ml-1 text-muted">{scans.length}</span></> : <>Groups <span className="ml-1 text-muted">{groups.length}</span></>}</button>)}
         </div>
+        {canEdit && <Link href="/rank-tracker/new" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-sm font-medium text-surface hover:opacity-90"><Plus className="size-4" /> New report</Link>}
       </div>
 
       {msg && <p className={cn("rounded-lg px-3 py-2 text-sm", msg.ok ? "bg-positive-soft text-positive" : "bg-negative-soft text-negative")}>{msg.text}</p>}
@@ -190,9 +188,9 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
             ); })}
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
-            <table className="w-full min-w-[1080px] text-sm">
-              <thead className="border-b border-border bg-surface-muted/40 text-left text-xs text-secondary">
+          <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+            <table className="w-full min-w-[980px] text-sm">
+              <thead className="border-b border-border text-left text-xs text-secondary">
                 <tr>
                   <th className="w-10 px-3 py-3"><input type="checkbox" aria-label="Select all" checked={shown.length > 0 && shown.every((s) => sel.includes(s.id))} onChange={(e) => setSel(e.target.checked ? [...new Set([...sel, ...shown.map((s) => s.id)])] : sel.filter((id) => !shown.some((s) => s.id === id)))} className="accent-foreground" /></th>
                   <th className="px-3 py-3 font-medium">Report</th>
@@ -207,8 +205,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                   return (
                     <tr key={s.id} className="align-middle hover:bg-surface-muted/40">
                       <td className="px-3 py-4"><input type="checkbox" aria-label={`Select ${s.name}`} checked={sel.includes(s.id)} onChange={(e) => setSel(e.target.checked ? [...sel, s.id] : sel.filter((x) => x !== s.id))} className="accent-foreground" /></td>
-                      <td className="max-w-[360px] px-3 py-4">
-                        <div className="flex gap-3"><span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent"><MapPin className="size-4" /></span><div className="min-w-0">
+                      <td className="max-w-[340px] px-3 py-4">
                         {renaming?.id === s.id ? (
                           <form onSubmit={(e) => { e.preventDefault(); const n = renaming.name; setRenaming(null); act(() => updateScansAction([s.id], { name: n })); }} className="flex gap-1">
                             <input autoFocus value={renaming.name} onChange={(e) => setRenaming({ id: s.id, name: e.target.value })} onBlur={() => setRenaming(null)} className="h-8 flex-1 rounded-md border border-border px-2 text-sm" />
@@ -219,20 +216,18 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                           <Chip><Grid3x3 className="size-3" />{s.shape === "circle" ? "Circle" : s.shape === "area" ? "Area" : "Square"} {s.size}×{s.size}</Chip>
                           <Chip><Ruler className="size-3" />{fmtDist(s.radiusM * 2, s.unit as Unit)}</Chip>
                           {s.active !== s.points && <Chip>{s.active}/{s.points} points</Chip>}
-                          {s.tags.map((t) => <Chip key={t} className="border-accent/25 bg-accent-soft text-accent"><Tag className="size-3" />{t}</Chip>)}
+                          {s.tags.map((t) => <Chip key={t}><Tag className="size-3" />{t}</Chip>)}
                         </div>
-                        </div></div>
                       </td>
                       {show("maps") && <td className="px-3 py-4"><div className="flex items-center gap-1.5"><RankPill value={l?.maps ?? null} /><Delta now={l?.maps ?? null} was={p?.maps ?? null} /></div></td>}
                       {show("pack") && <td className="px-3 py-4 tabular-nums">{s.lists.includes("pack") && l?.pack != null ? <span>{l.pack.toFixed(0)}% <Delta now={l.pack} was={p?.pack ?? null} pct /></span> : <span className="text-faint">—</span>}</td>}
                       {show("finder") && <td className="px-3 py-4">{s.lists.includes("finder") ? <div className="flex items-center gap-1.5"><RankPill value={l?.finder ?? null} /><Delta now={l?.finder ?? null} was={p?.finder ?? null} /></div> : <span className="text-faint">—</span>}</td>}
                       {show("solv") && <td className="px-3 py-4 tabular-nums">{l?.solv != null ? `${l.solv.toFixed(0)}%` : <span className="text-faint">—</span>}</td>}
-                      {show("trend") && <td className="px-3 py-4">{(() => { const v = trend30(s); const f = v.filter((x): x is number => x != null); const up = f.length > 1 && f[f.length - 1] < f[0], down = f.length > 1 && f[f.length - 1] > f[0]; return <Spark values={v} w={84} h={26} color={up ? "var(--positive)" : down ? "var(--negative)" : "currentColor"} />; })()}</td>}
+                      {show("trend") && <td className="px-3 py-4"><Spark values={s.history.slice(-12).map((h) => h.maps)} /></td>}
                       {show("keywords") && <td className="px-3 py-4 tabular-nums">{s.tracking}{s.tracking !== s.keywords && <span className="text-muted">/{s.keywords}</span>}</td>}
-                      {show("schedule") && <td className="whitespace-nowrap px-3 py-4"><CalendarDays className="mr-1.5 inline size-3.5 align-[-2px] text-muted" />{freqLabel(s.schedule?.freq)}{s.schedule?.freq !== "once" && s.schedule?.enabled === false && <span className="ml-1 text-xs text-warn">paused</span>}</td>}
+                      {show("schedule") && <td className="whitespace-nowrap px-3 py-4">{freqLabel(s.schedule?.freq)}{s.schedule?.freq !== "once" && s.schedule?.enabled === false && <span className="ml-1 text-xs text-warn">paused</span>}</td>}
                       {show("last") && <td className="whitespace-nowrap px-3 py-4">{st && ["queued", "running"].includes(st) ? <RunProgress status={st} done={lv?.done ?? s.lastRun!.done} failed={lv?.failed ?? s.lastRun!.failed} total={lv?.total ?? s.lastRun!.total} /> : s.lastRun ? <div>{fmtDate(s.lastRun.at)}{s.lastRun.status !== "complete" && <div><RunProgress status={s.lastRun.status} done={s.lastRun.done} failed={s.lastRun.failed} total={s.lastRun.total} /></div>}</div> : <span className="text-faint">Not run yet</span>}</td>}
                       {show("next") && <td className="whitespace-nowrap px-3 py-4 text-secondary">{s.nextRunAt ? fmtDate(s.nextRunAt) : "—"}</td>}
-                      {show("status") && <td className="whitespace-nowrap px-3 py-4">{st ? <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium", STATUS[st]?.[1])}><span className="size-1.5 rounded-full bg-current" />{STATUS[st]?.[0] ?? st}</span> : <span className="text-[12px] text-faint">Not run</span>}</td>}
                       <td className="px-2 py-3">
                         <Menu label={`Actions for ${s.name}`} className="grid size-8 place-items-center rounded-md hover:bg-surface-muted" trigger={<MoreHorizontal className="size-4" />}>
                           {(close) => <>
@@ -259,7 +254,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
         )}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-secondary">
           <span>Showing {rows.length ? page * PER + 1 : 0} to {Math.min(rows.length, page * PER + PER)} of {rows.length} results</span>
-          <span className="flex items-center gap-1"><label className="mr-3 inline-flex items-center gap-2">Rows per page<select value={PER} onChange={(e) => { setPer(Number(e.target.value)); setPage(0); }} className="h-8 rounded-lg border border-border bg-surface px-1.5">{[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>Page {page + 1} of {pages}
+          <span className="flex items-center gap-1">Page {page + 1} of {pages}
             {([[ChevronsLeft, 0, "First page"], [ChevronLeft, page - 1, "Previous page"], [ChevronRight, page + 1, "Next page"], [ChevronsRight, pages - 1, "Last page"]] as const).map(([I, to, l], i) => (
               <button key={l} type="button" aria-label={l} className={cn("grid size-8 place-items-center rounded-md border border-border bg-surface text-secondary hover:bg-surface-muted disabled:opacity-40", i === 0 && "ml-2")} disabled={i < 2 ? page === 0 : page >= pages - 1} onClick={() => setPage(to)}><I className="size-4" /></button>
             ))}

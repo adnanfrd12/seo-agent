@@ -14,7 +14,7 @@ import { GMap, type MapDot } from "./gmap";
 import { DotLegend, PointMap } from "./point-map";
 import { KeywordPicker } from "./keyword-picker";
 import { KeywordChooser } from "./progress";
-import { AreaTrend } from "./tracker-home";
+import { AreaTrend } from "./area-trend";
 import { CompetitorsTab, HistoryTab, KeywordsTab, OverviewTab, SpotTab } from "./scan-tabs";
 import { Delta, downloadCsv, fmtDate, fmtShort, fmtZoned, Menu, MenuItem, RunProgress } from "./ui";
 
