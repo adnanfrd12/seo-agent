@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptSecret } from "@/lib/crypto";
-import { cleanToken, getLocation, LbmError, lbmOrgToken, scanConfigs, scansOfConfig, type LbmGrid, type LbmScan, type LbmScanConfig } from "@/lib/lbm/api";
+import { cleanToken, getLocation, LbmError, lbmOrgToken, scanConfigs, scanPage, type LbmGrid, type LbmScan, type LbmScanConfig } from "@/lib/lbm/api";
 import type { Business, RunConfig } from "./engine";
 import { buildGrid, pointMetrics, type Freq, type Schedule, type Unit } from "./shared";
 
@@ -58,12 +58,20 @@ function runConfigOf(g: LbmGrid, business: Business): RunConfig {
   };
 }
 
-export interface LbmSyncResult { scans: number; newScans: number; runs: number; results: number; skipped: number }
+export interface LbmSyncResult { scans: number; newScans: number; runs: number; results: number; skipped: number; more: boolean }
 
-/** Imports (or refreshes) every LBM scan of the client's connected locations; `scanId` limits it to one imported scan. */
-export async function syncLbmScans(admin: SupabaseClient, clientId: string, scanId?: string): Promise<LbmSyncResult> {
+/** Import progress kept on the imported scan's schedule (jsonb): the next page of the first full import, and whether it finished. */
+type Progress = { lbm_period?: string | null; lbm_page?: number; lbm_backfilled?: boolean };
+
+/**
+ * Imports (or refreshes) every LBM scan of the client's connected locations; `scanId` limits it to one imported report.
+ * Works in steps of about `budgetMs`: everything read is saved as it goes, and `more` says to call again to continue
+ * (the first import of a long history takes several steps; later syncs read only the last weeks).
+ */
+export async function syncLbmScans(admin: SupabaseClient, clientId: string, scanId?: string, budgetMs = 45_000): Promise<LbmSyncResult> {
+  const deadline = Date.now() + budgetMs;
   const { token, locations } = await access(admin, clientId);
-  const out: LbmSyncResult = { scans: 0, newScans: 0, runs: 0, results: 0, skipped: 0 };
+  const out: LbmSyncResult = { scans: 0, newScans: 0, runs: 0, results: 0, skipped: 0, more: false };
   let only: string | null = null;
   if (scanId) {
     const { data } = await admin.from("rt_scans").select("external_id, source").eq("id", scanId).eq("client_id", clientId).maybeSingle();
@@ -76,8 +84,9 @@ export async function syncLbmScans(admin: SupabaseClient, clientId: string, scan
       if (!configs.length) continue;
       const place = await getLocation(token, loc).catch(() => null);
       for (const c of configs) {
-        const r = await syncConfig(admin, clientId, token, c, place);
+        const r = await syncConfig(admin, clientId, token, c, place, deadline);
         out.scans++; if (r.created) out.newScans++; out.runs += r.runs; out.results += r.results; out.skipped += r.skipped;
+        if (r.more) out.more = true;
       }
     }
   } catch (e) {
@@ -89,22 +98,23 @@ export async function syncLbmScans(admin: SupabaseClient, clientId: string, scan
 
 async function syncConfig(
   admin: SupabaseClient, clientId: string, token: string, c: LbmScanConfig,
-  place: Awaited<ReturnType<typeof getLocation>> | null,
-): Promise<{ created: boolean; runs: number; results: number; skipped: number }> {
+  place: Awaited<ReturnType<typeof getLocation>> | null, deadline: number,
+): Promise<{ created: boolean; runs: number; results: number; skipped: number; more: boolean }> {
   const geo = geometry(c);
   const business: Business = {
     name: c.business_name ?? place?.name ?? "Business", address: c.business_address ?? place?.address ?? null, place_id: c.business_place_id ?? place?.place_id ?? null,
     category: place?.primary_category ?? null, maps_url: place?.gmb_url ?? null, phone: place?.phone_number ?? null, website: place?.website_url ?? null,
   };
   const dist = geo.unit === "mi" ? `${+(geo.radiusM / MI).toFixed(2)} mi` : geo.unit === "km" ? `${+(geo.radiusM / 1000).toFixed(2)} km` : `${Math.round(geo.radiusM)} m`;
-  const schedule = { freq: FREQ[c.period ?? ""] ?? "custom", enabled: false, lbm_period: c.period } as Schedule;
-  const fields = {
-    business, center_lat: Number(c.grid_center_lat), center_lng: Number(c.grid_center_lng), shape: "square", grid_size: geo.size, unit: geo.unit, mode: "spacing",
-    radius_m: geo.radiusM, spacing_m: geo.spacingM, points: geo.points, lists: ["maps"], schedule, next_run_at: null, synced_at: new Date().toISOString(),
-  };
 
   // the scan: created on the first import, its grid and business refreshed afterwards (a name the user changed is kept)
-  const { data: existing } = await admin.from("rt_scans").select("id").eq("client_id", clientId).eq("source", "lbm").eq("external_id", c.id).maybeSingle();
+  const { data: existing } = await admin.from("rt_scans").select("id, schedule").eq("client_id", clientId).eq("source", "lbm").eq("external_id", c.id).maybeSingle();
+  const prog: Progress = { ...((existing?.schedule ?? {}) as Progress) };
+  const schedule = () => ({ freq: FREQ[c.period ?? ""] ?? "custom", enabled: false, lbm_period: c.period, lbm_page: prog.lbm_page, lbm_backfilled: prog.lbm_backfilled }) as Schedule;
+  const fields = {
+    business, center_lat: Number(c.grid_center_lat), center_lng: Number(c.grid_center_lng), shape: "square", grid_size: geo.size, unit: geo.unit, mode: "spacing",
+    radius_m: geo.radiusM, spacing_m: geo.spacingM, points: geo.points, lists: ["maps"], schedule: schedule(), next_run_at: null, synced_at: new Date().toISOString(),
+  };
   let scanId = existing?.id as string | undefined;
   if (scanId) {
     const { error } = await admin.from("rt_scans").update(fields).eq("id", scanId);
@@ -117,36 +127,73 @@ async function syncConfig(
     if (error) throw new Error(error.message);
     scanId = data.id as string;
   }
+  const sid = scanId;
+  const saveProgress = async () => { await admin.from("rt_scans").update({ schedule: schedule() }).eq("id", sid); };
 
-  // keywords: LBM search terms (an inactive term is a paused keyword); terms only seen in older geogrids are added paused below
-  const { data: kwRows } = await admin.from("rt_keywords").select("id, keyword, tracking").eq("scan_id", scanId);
+  // keywords: LBM search terms (an inactive term is a paused keyword); terms only seen in older geogrids are added paused
+  const { data: kwRows } = await admin.from("rt_keywords").select("id, keyword, tracking").eq("scan_id", sid);
   const kw = new Map((kwRows ?? []).map((k) => [k.keyword.toLowerCase(), k as { id: string; keyword: string; tracking: boolean }]));
   const ensure = async (text: string, tracking: boolean) => {
     const t = text.trim().slice(0, 200); if (!t) return null;
     const have = kw.get(t.toLowerCase());
     if (have) { if (have.tracking !== tracking) { await admin.from("rt_keywords").update({ tracking }).eq("id", have.id); have.tracking = tracking; } return have.id; }
-    const { data, error } = await admin.from("rt_keywords").insert({ scan_id: scanId, client_id: clientId, keyword: t, tracking }).select("id, keyword, tracking").single();
+    const { data, error } = await admin.from("rt_keywords").insert({ scan_id: sid, client_id: clientId, keyword: t, tracking }).select("id, keyword, tracking").single();
     if (error) throw new Error(error.message);
     kw.set(t.toLowerCase(), data as { id: string; keyword: string; tracking: boolean });
     return data.id as string;
   };
   for (const st of c.search_terms ?? []) await ensure(st.text, st.active);
 
-  // geogrids not imported yet (after the first import only the last weeks are read again)
-  const { data: lastRes } = await admin.from("rt_results").select("created_at").eq("scan_id", scanId).not("external_id", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  const since = lastRes?.created_at ? new Date(Date.parse(lastRes.created_at) - 14 * 86_400_000).toISOString() : undefined;
-  const grids = (await scansOfConfig(token, c.id, since)).filter((g) => g.state === "finished" && Array.isArray(g.ranks));
-  if (!grids.length) return { created: !existing, runs: 0, results: 0, skipped: 0 };
+  const tally = { created: !existing, runs: 0, results: 0, skipped: 0, more: false };
+  const importPage = async (grids: LbmScan[]) => {
+    const r = await store(admin, clientId, sid, business, grids.filter((g) => g.state === "finished" && Array.isArray(g.ranks)), ensure, (t) => kw.get(t)?.tracking ?? false);
+    tally.runs += r.runs; tally.results += r.results; tally.skipped += r.skipped;
+  };
+
+  if (!prog.lbm_backfilled) {
+    // first import: every geogrid, newest first, a page at a time; the next page is saved so a later step continues there
+    for (let page = prog.lbm_page ?? 1; ; page++) {
+      if (Date.now() > deadline) { tally.more = true; break; }
+      const { items, hasMore } = await scanPage(token, c.id, page);
+      await importPage(items);
+      prog.lbm_page = page + 1;
+      if (!hasMore || !items.length) { prog.lbm_backfilled = true; prog.lbm_page = undefined; }
+      await saveProgress();
+      if (prog.lbm_backfilled) break;
+    }
+  } else {
+    // later syncs: geogrids of the last weeks (ones already imported are skipped)
+    const { data: lastRes } = await admin.from("rt_results").select("created_at").eq("scan_id", sid).not("external_id", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const since = lastRes?.created_at ? new Date(Date.parse(lastRes.created_at) - 14 * 86_400_000).toISOString() : undefined;
+    for (let page = 1; page <= 50; page++) {
+      if (Date.now() > deadline) { tally.more = true; break; }
+      const { items, hasMore } = await scanPage(token, c.id, page, since);
+      await importPage(items);
+      if (!hasMore || !items.length) break;
+    }
+  }
+  return tally;
+}
+
+/** Saves geogrids not imported yet: grouped into runs (a batch = same grid, created within a few hours, one per search term). */
+async function store(
+  admin: SupabaseClient, clientId: string, scanId: string, business: Business, grids: LbmScan[],
+  ensure: (text: string, tracking: boolean) => Promise<string | null>, tracking: (term: string) => boolean,
+): Promise<{ runs: number; results: number; skipped: number }> {
+  if (!grids.length) return { runs: 0, results: 0, skipped: 0 };
   const { data: known } = await admin.from("rt_results").select("external_id").eq("client_id", clientId).in("external_id", grids.map((g) => g.id));
   const seen = new Set((known ?? []).map((k) => k.external_id));
   const fresh = grids.filter((g) => !seen.has(g.id)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  if (!fresh.length) return { runs: 0, results: 0, skipped: 0 };
 
-  // batches: geogrids created within a few hours of each other, on the same grid, one per search term
   const { data: runRows } = await admin.from("rt_runs").select("id, created_at, finished_at, config, total").eq("scan_id", scanId).order("created_at");
   type Batch = { id?: string; start: number; end: number; sig: string; grids: LbmScan[]; terms: Set<string>; total: number };
   const batches: Batch[] = (runRows ?? []).map((r) => ({ id: r.id, start: Date.parse(r.created_at), end: Date.parse(r.finished_at ?? r.created_at), sig: (r.config as RunConfig & { lbm_sig?: string }).lbm_sig ?? "", grids: [], terms: new Set<string>(), total: r.total }));
-  const { data: prior } = await admin.from("rt_results").select("run_id, keyword").eq("scan_id", scanId);
-  for (const p of prior ?? []) batches.find((b) => b.id === p.run_id)?.terms.add(p.keyword.toLowerCase());
+  const near = batches.filter((b) => fresh.some((g) => Math.abs(Date.parse(g.created_at) - b.start) <= BATCH_MS)).map((b) => b.id).filter((x): x is string => !!x);
+  if (near.length) {
+    const { data: prior } = await admin.from("rt_results").select("run_id, keyword").in("run_id", near);
+    for (const p of prior ?? []) batches.find((b) => b.id === p.run_id)?.terms.add(p.keyword.toLowerCase());
+  }
   let skipped = 0;
   for (const g of fresh) {
     const at = Date.parse(g.created_at), s = sig(g), term = g.search_term.trim().toLowerCase();
@@ -162,7 +209,7 @@ async function syncConfig(
     const per = cfg.points.length;
     const rows: Record<string, unknown>[] = [];
     for (const g of b.grids) {
-      const keywordId = await ensure(g.search_term, kw.get(g.search_term.trim().toLowerCase())?.tracking ?? false);
+      const keywordId = await ensure(g.search_term, tracking(g.search_term.trim().toLowerCase()));
       if (!keywordId) continue;
       const flat = (g.ranks ?? []).flat();
       const ranks = cfg.points.map((p) => rank(flat[p.idx]));
@@ -175,13 +222,12 @@ async function syncConfig(
     if (!rows.length) continue;
     let runId = b.id;
     const total = (b.total || 0) + rows.length * per;
-    const window = { started_at: new Date(b.start).toISOString(), finished_at: new Date(b.end).toISOString(), total, done: total };
+    const window = { created_at: new Date(b.start).toISOString(), started_at: new Date(b.start).toISOString(), finished_at: new Date(b.end).toISOString(), total, done: total };
     if (runId) {
-      await admin.from("rt_runs").update({ ...window, created_at: new Date(b.start).toISOString() }).eq("id", runId);
+      await admin.from("rt_runs").update(window).eq("id", runId);
     } else {
       const { data, error } = await admin.from("rt_runs").insert({
-        scan_id: scanId, client_id: clientId, status: "complete", trigger: "schedule", config: cfg, created_at: new Date(b.start).toISOString(),
-        failed: 0, est_cost: 0, cost: 0, note: "Imported from Local Brand Manager", ...window,
+        scan_id: scanId, client_id: clientId, status: "complete", trigger: "schedule", config: cfg, failed: 0, est_cost: 0, cost: 0, note: "Imported from Local Brand Manager", ...window,
       }).select("id").single();
       if (error) throw new Error(error.message);
       runId = data.id as string; runs++;
@@ -190,5 +236,5 @@ async function syncConfig(
     if (error) throw new Error(error.message);
     results += rows.length;
   }
-  return { created: !existing, runs, results, skipped };
+  return { runs, results, skipped };
 }

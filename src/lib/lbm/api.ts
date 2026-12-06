@@ -29,13 +29,21 @@ export async function lbmOrgToken(clientId: string): Promise<string | null> {
   return t ? cleanToken(t) : null;
 }
 
-async function call<T>(token: string, path: string): Promise<{ body: T; headers: Headers }> {
+async function call<T>(token: string, path: string, timeoutMs = 30_000): Promise<{ body: T; headers: Headers }> {
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(`${BASE}${path}`, {
-      headers: { Authorization: `Token ${cleanToken(token)}`, Accept: "application/json" },
-      signal: AbortSignal.timeout(30_000),
-      cache: "no-store",
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${BASE}${path}`, {
+        headers: { Authorization: `Token ${cleanToken(token)}`, Accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+        cache: "no-store",
+      });
+    } catch (e) {
+      // a slow page (large geogrids carry every competitor) is tried again before giving up
+      if (e instanceof Error && e.name === "TimeoutError" && attempt < 2) continue;
+      if (e instanceof Error && e.name === "TimeoutError") throw new LbmError("Local Brand Manager took too long to answer. Try Sync again.", "other");
+      throw e;
+    }
     if (res.ok) return { body: (await res.json()) as T, headers: res.headers };
     if ((res.status === 429 || res.status >= 500) && attempt < 2) {
       await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
@@ -160,14 +168,11 @@ export async function scanConfigs(token: string, locationId: string): Promise<Lb
   }
   return out;
 }
-/** Finished geogrids of one config, newest first; `since` limits to newer ones. */
-export async function scansOfConfig(token: string, configId: string, since?: string, maxPages = 100): Promise<LbmScan[]> {
-  const out: LbmScan[] = [];
-  for (let page = 1; page <= maxPages; page++) {
-    const q = `by_geogrid_config_id=${encodeURIComponent(configId)}&by_state=finished&per_page=100&page=${page}${since ? `&since=${encodeURIComponent(since)}` : ""}`;
-    const { body, headers } = await call<LbmScan[]>(token, `/geogrids?${q}`);
-    out.push(...body);
-    if (headers.get("has-more") !== "true" || body.length === 0) break;
-  }
-  return out;
+/** One page (20, newest first) of a config's finished geogrids; `since` limits to newer ones. Each geogrid carries its competitors' grids, so pages are kept small. */
+export async function scanPage(token: string, configId: string, page: number, since?: string): Promise<{ items: LbmScan[]; hasMore: boolean }> {
+  const q = `by_geogrid_config_id=${encodeURIComponent(configId)}&by_state=finished&per_page=20&page=${page}${since ? `&since=${encodeURIComponent(since)}` : ""}`;
+  const t0 = Date.now();
+  const { body, headers } = await call<LbmScan[]>(token, `/geogrids?${q}`, 60_000);
+  if (process.env.NODE_ENV !== "production") console.info(`lbm geogrids config=${configId} page=${page} items=${body.length} ${Date.now() - t0}ms`);
+  return { items: body, hasMore: headers.get("has-more") === "true" };
 }

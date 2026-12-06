@@ -428,8 +428,11 @@ async function isLbm(scanId: string, clientId: string) {
   const { data, error } = await createAdminClient().from("rt_scans").select("source").eq("id", scanId).eq("client_id", clientId).maybeSingle();
   return !error && (data as { source?: string } | null)?.source === "lbm";
 }
-/** Imports the scans of the client's connected Local Brand Manager locations (or refreshes one imported report). */
-export async function syncLbmAction(scanId?: string): Promise<R<{ message: string }>> {
+/**
+ * Imports the scans of the client's connected Local Brand Manager locations (or refreshes one imported report), one step
+ * of about 45 seconds: `more` = call again to continue (a first import of a long history takes several steps).
+ */
+export async function syncLbmAction(scanId?: string): Promise<R<{ message: string; more: boolean; results: number; runs: number; scans: number }>> {
   const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
   if (scanId && !uuid(scanId)) return { ok: false, error: "Scan not found." };
   try {
@@ -439,6 +442,7 @@ export async function syncLbmAction(scanId?: string): Promise<R<{ message: strin
       scanId ? null : `${r.scans} report${r.scans === 1 ? "" : "s"} from Local Brand Manager${r.newScans ? ` (${r.newScans} new)` : ""}`,
       r.results ? `${r.results} new scan result${r.results === 1 ? "" : "s"} in ${r.runs} new run${r.runs === 1 ? "" : "s"}` : "no new scans since the last sync",
     ].filter(Boolean);
-    return { ok: true, message: r.scans ? `Synced: ${parts.join(", ")}.` : "Local Brand Manager has no rank scans for the connected locations yet." };
+    const base = { more: r.more, results: r.results, runs: r.runs, scans: r.scans };
+    return { ok: true, ...base, message: r.scans ? `Synced: ${parts.join(", ")}.` : "Local Brand Manager has no rank scans for the connected locations yet." };
   } catch (e) { return fail(e); }
 }

@@ -71,7 +71,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
     const t = q.trim().toLowerCase();
     let r = scans.filter((s) => (!t || [s.name, s.business.name, s.business.address ?? "", ...s.tags].join(" ").toLowerCase().includes(t))
       && (list === "all" || s.lists.includes(list)) && (!tag || s.tags.includes(tag)) && (!group || s.groupId === group)
-      && (!sched || (sched === "paused" ? s.schedule?.freq !== "once" && s.schedule?.enabled === false : (s.schedule?.freq ?? "once") === sched))
+      && (!sched || (sched === "paused" ? s.schedule?.freq !== "once" && s.schedule?.enabled === false && s.source !== "lbm" : (s.schedule?.freq ?? "once") === sched))
       && (!status || (status === "never" ? !s.lastRun : s.lastRun?.status === status || (status === "running" && s.lastRun?.status === "queued")))
       && (!dropped || ((last(s)?.maps ?? 0) > (prev(s)?.maps ?? Infinity))));
     r = [...r].sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) : sort === "maps" ? (last(a)?.maps ?? 99) - (last(b)?.maps ?? 99) : (b.lastRun?.at ?? b.createdAt).localeCompare(a.lastRun?.at ?? a.createdAt));
@@ -87,6 +87,21 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
       const r = await fn();
       if (!r.ok) setMsg({ ok: false, text: r.error ?? "Failed." });
       else { if (r.message) setMsg({ ok: true, text: r.message }); after?.(); router.refresh(); }
+    });
+  }
+  /** Local Brand Manager import in steps (each ~45 s) until everything is in; the page refreshes after each step. */
+  function syncAll(scanId?: string) {
+    setMsg({ ok: true, text: "Syncing from Local Brand Manager…" });
+    start(async () => {
+      let results = 0, runs = 0;
+      for (let step = 0; step < 80; step++) {
+        const r = await syncLbmAction(scanId);
+        if (!r.ok) return setMsg({ ok: false, text: results ? `Imported ${results} scan results in ${runs} runs, then: ${r.error}` : r.error });
+        results += r.results; runs += r.runs;
+        router.refresh();
+        if (!r.more) return setMsg({ ok: true, text: results ? `Synced from Local Brand Manager: ${r.scans} report${r.scans === 1 ? "" : "s"}, ${results} new scan results in ${runs} new runs.` : r.message });
+        setMsg({ ok: true, text: `Importing from Local Brand Manager… ${results} scan results in ${runs} runs so far. Keep this page open.` });
+      }
     });
   }
   function runScans(ids: string[], confirmed = false) {
@@ -111,7 +126,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
           {(["reports", "groups"] as const).map((t) => <button key={t} type="button" onClick={() => setTab(t)} className={cn("rounded-md px-3 py-1.5 text-sm font-medium", tab === t ? "bg-surface shadow-sm" : "text-secondary")}>{t === "reports" ? <>Reports <span className="ml-1 text-muted">{scans.length}</span></> : <>Groups <span className="ml-1 text-muted">{groups.length}</span></>}</button>)}
         </div>
         {canEdit && <div className="flex flex-wrap items-center gap-2">
-          <button type="button" disabled={pending} onClick={() => act(() => syncLbmAction())} title={lbmSynced ? `Brings in the rank scans of the connected Local Brand Manager locations. Last synced ${fmtDate(lbmSynced, true)}.` : "Brings in the rank scans of the connected Local Brand Manager locations (read-only, no credits used)."}
+          <button type="button" disabled={pending} onClick={() => syncAll()} title={lbmSynced ? `Brings in the rank scans of the connected Local Brand Manager locations. Last synced ${fmtDate(lbmSynced, true)}.` : "Brings in the rank scans of the connected Local Brand Manager locations (read-only, no credits used)."}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3.5 text-sm font-medium hover:bg-surface-muted disabled:opacity-60"><RefreshCw className={cn("size-4", pending && "animate-spin")} />Sync Local Brand Manager</button>
           <Link href="/rank-tracker/new" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-sm font-medium text-surface hover:opacity-90"><Plus className="size-4" /> New report</Link>
         </div>}
@@ -230,7 +245,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                       {show("solv") && <td className="px-3 py-4 tabular-nums">{l?.solv != null ? `${l.solv.toFixed(0)}%` : <span className="text-faint">—</span>}</td>}
                       {show("trend") && <td className="px-3 py-4"><Spark values={s.history.slice(-12).map((h) => h.maps)} /></td>}
                       {show("keywords") && <td className="px-3 py-4 tabular-nums">{s.tracking}{s.tracking !== s.keywords && <span className="text-muted">/{s.keywords}</span>}</td>}
-                      {show("schedule") && <td className="whitespace-nowrap px-3 py-4">{freqLabel(s.schedule?.freq)}{s.schedule?.freq !== "once" && s.schedule?.enabled === false && <span className="ml-1 text-xs text-warn">paused</span>}</td>}
+                      {show("schedule") && <td className="whitespace-nowrap px-3 py-4">{freqLabel(s.schedule?.freq)}{s.schedule?.freq !== "once" && s.schedule?.enabled === false && s.source !== "lbm" && <span className="ml-1 text-xs text-warn">paused</span>}</td>}
                       {show("last") && <td className="whitespace-nowrap px-3 py-4">{st && ["queued", "running"].includes(st) ? <RunProgress status={st} done={lv?.done ?? s.lastRun!.done} failed={lv?.failed ?? s.lastRun!.failed} total={lv?.total ?? s.lastRun!.total} /> : s.lastRun ? <div>{fmtDate(s.lastRun.at)}{s.lastRun.status !== "complete" && <div><RunProgress status={s.lastRun.status} done={s.lastRun.done} failed={s.lastRun.failed} total={s.lastRun.total} /></div>}</div> : <span className="text-faint">Not run yet</span>}</td>}
                       {show("next") && <td className="whitespace-nowrap px-3 py-4 text-secondary">{s.nextRunAt ? fmtDate(s.nextRunAt) : "—"}</td>}
                       <td className="px-2 py-3">
@@ -239,7 +254,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                             <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}`); }}>Open</MenuItem>
                             {canEdit && <>
                               {s.source === "lbm"
-                                ? <MenuItem onClick={() => { close(); act(() => syncLbmAction(s.id)); }}><RefreshCw className="size-3.5" />Sync from Local Brand Manager</MenuItem>
+                                ? <MenuItem onClick={() => { close(); syncAll(s.id); }}><RefreshCw className="size-3.5" />Sync from Local Brand Manager</MenuItem>
                                 : <MenuItem onClick={() => { close(); runScans([s.id]); }}><Play className="size-3.5" />Run now</MenuItem>}
                               <MenuItem onClick={() => { close(); setRenaming({ id: s.id, name: s.name }); }}><Pencil className="size-3.5" />Rename</MenuItem>
                               {s.source !== "lbm" && <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}>Edit configuration</MenuItem>}

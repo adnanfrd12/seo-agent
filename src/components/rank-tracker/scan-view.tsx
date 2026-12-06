@@ -152,7 +152,16 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
   function runNow(opts: Parameters<typeof runAction>[1] = {}) {
     if (lbm) {
       setMsg({ ok: true, text: "Syncing the latest scans from Local Brand Manager…" });
-      start(async () => { const r = await syncLbmAction(s.id); setMsg(r.ok ? { ok: true, text: r.message } : { ok: false, text: r.error }); if (r.ok) router.refresh(); });
+      start(async () => {
+        let results = 0;
+        for (let step = 0; step < 80; step++) {
+          const r = await syncLbmAction(s.id);
+          if (!r.ok) return setMsg({ ok: false, text: r.error });
+          results += r.results; router.refresh();
+          if (!r.more) return setMsg({ ok: true, text: results ? `Synced: ${results} new scan results from Local Brand Manager.` : r.message });
+          setMsg({ ok: true, text: `Importing from Local Brand Manager… ${results} scan results so far. Keep this page open.` });
+        }
+      });
       return;
     }
     setMsg({ ok: true, text: "Starting the run: sending the searches to DataForSEO. A large grid takes about 10–20 seconds to start, then usually 1–3 minutes to finish." });
