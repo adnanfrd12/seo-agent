@@ -66,7 +66,7 @@ function runConfigOf(g: LbmGrid, business: Business): RunConfig {
 export interface LbmSyncResult { scans: number; newScans: number; runs: number; results: number; skipped: number; more: boolean }
 
 /** Import progress kept on the imported scan's schedule (jsonb): the next page of the first full import, and whether it finished. */
-type Progress = { lbm_period?: string | null; lbm_page?: number; lbm_backfilled?: boolean; lbm_rivals?: boolean; lbm_rivals_page?: number };
+type Progress = { lbm_period?: string | null; lbm_page?: number; lbm_backfilled?: boolean; lbm_rivals?: boolean; lbm_rivals_page?: number; lbm_rivals_done?: string[] };
 
 /** Competitors come one API call per geogrid, so they are fetched for the newest pages of a report's history (and every new scan). */
 const RIVAL_PAGES = 3;
@@ -118,7 +118,7 @@ async function syncConfig(
   // the scan: created on the first import, its grid and business refreshed afterwards (a name the user changed is kept)
   const { data: existing } = await admin.from("rt_scans").select("id, schedule").eq("client_id", clientId).eq("source", "lbm").eq("external_id", c.id).maybeSingle();
   const prog: Progress = { ...((existing?.schedule ?? {}) as Progress) };
-  const schedule = () => ({ freq: FREQ[c.period ?? ""] ?? "custom", enabled: false, lbm_period: c.period, lbm_page: prog.lbm_page, lbm_backfilled: prog.lbm_backfilled, lbm_rivals: prog.lbm_rivals, lbm_rivals_page: prog.lbm_rivals_page }) as Schedule;
+  const schedule = () => ({ freq: FREQ[c.period ?? ""] ?? "custom", enabled: false, lbm_period: c.period, lbm_page: prog.lbm_page, lbm_backfilled: prog.lbm_backfilled, lbm_rivals: prog.lbm_rivals, lbm_rivals_page: prog.lbm_rivals_page, lbm_rivals_done: prog.lbm_rivals_done }) as Schedule;
   const fields = {
     business, center_lat: Number(c.grid_center_lat), center_lng: Number(c.grid_center_lng), shape: "square", grid_size: geo.size, unit: geo.unit, mode: "spacing",
     radius_m: geo.radiusM, spacing_m: geo.spacingM, points: geo.points, lists: ["maps"], schedule: schedule(), next_run_at: null, synced_at: new Date().toISOString(),
@@ -156,13 +156,15 @@ async function syncConfig(
   // competitors of the given geogrids, fetched a few at a time (LBM answers each in seconds)
   const detail = async (gs: LbmScan[]) => {
     for (let i = 0; i < gs.length; i += 5) {
-      if (Date.now() > deadline + 30_000) throw new OutOfTime();
+      if (Date.now() > deadline) throw new OutOfTime();
       // a geogrid LBM can't return now keeps its ranks, without competitors
       await Promise.all(gs.slice(i, i + 5).map(async (g) => { g.competitors = (await scanDetail(token, g.id).catch(() => null))?.competitors ?? []; }));
     }
   };
   const importPage = async (grids: LbmScan[], rivals: boolean, fillKnown = false) => {
-    const r = await store(admin, clientId, sid, business, grids.filter((g) => g.state === "finished" && Array.isArray(g.ranks)), ensure, (t) => kw.get(t)?.tracking ?? false, { rivals, fillKnown, detail });
+    const done = new Set(prog.lbm_rivals_done ?? []);
+    const markDone = async (ids: string[]) => { prog.lbm_rivals_done = [...new Set([...(prog.lbm_rivals_done ?? []), ...ids])]; await saveProgress(); };
+    const r = await store(admin, clientId, sid, business, grids.filter((g) => g.state === "finished" && Array.isArray(g.ranks)), ensure, (t) => kw.get(t)?.tracking ?? false, { rivals, fillKnown, detail, done, markDone });
     tally.runs += r.runs; tally.results += r.results; tally.skipped += r.skipped;
   };
 
@@ -187,7 +189,7 @@ async function syncConfig(
       const { items, hasMore } = await scanPage(token, c.id, page);
       await importPage(items, true, true);
       prog.lbm_rivals_page = page + 1;
-      if (!hasMore || !items.length || page >= RIVAL_PAGES) { prog.lbm_rivals = true; prog.lbm_rivals_page = undefined; }
+      if (!hasMore || !items.length || page >= RIVAL_PAGES) { prog.lbm_rivals = true; prog.lbm_rivals_page = undefined; prog.lbm_rivals_done = undefined; }
       await saveProgress();
       if (prog.lbm_rivals) break;
     }
@@ -211,24 +213,31 @@ async function syncConfig(
 async function store(
   admin: SupabaseClient, clientId: string, scanId: string, business: Business, grids: LbmScan[],
   ensure: (text: string, tracking: boolean) => Promise<string | null>, tracking: (term: string) => boolean,
-  opts: { rivals: boolean; fillKnown: boolean; detail: (gs: LbmScan[]) => Promise<void> },
+  opts: { rivals: boolean; fillKnown: boolean; detail: (gs: LbmScan[]) => Promise<void>; done: Set<string>; markDone: (ids: string[]) => Promise<void> },
 ): Promise<{ runs: number; results: number; skipped: number }> {
   if (!grids.length) return { runs: 0, results: 0, skipped: 0 };
   const { data: known } = await admin.from("rt_results").select("external_id, run_id, keyword_id").eq("client_id", clientId).in("external_id", grids.map((g) => g.id));
   const seen = new Set((known ?? []).map((k) => k.external_id));
   const pending: Record<string, unknown>[] = [];
   const fillKnown = opts.rivals && opts.fillKnown && !!known?.length;
-  if (opts.rivals) await opts.detail(grids.filter((g) => !seen.has(g.id) || fillKnown));
+  if (opts.rivals) await opts.detail(grids.filter((g) => !seen.has(g.id)));
   if (fillKnown && known) {
-    // geogrids imported before competitors were: add their per-point competitors now
+    // geogrids imported before competitors were: add their per-point competitors, five at a time, each batch saved
+    // and remembered so a step that runs out of time continues where it stopped
     const { data: rr } = await admin.from("rt_runs").select("id, config").in("id", [...new Set(known.map((k) => k.run_id as string))]);
     const cfgOf = new Map((rr ?? []).map((r) => [r.id as string, r.config as RunConfig]));
     const byId = new Map(grids.map((g) => [g.id, g]));
-    for (const k of known) {
-      const g = byId.get(k.external_id as string), cfg = cfgOf.get(k.run_id as string);
-      if (g && cfg) pending.push(...spotRows(clientId, k.run_id as string, k.keyword_id as string, g, cfg));
+    const todo = known.filter((k) => !opts.done.has(k.external_id as string));
+    for (let i = 0; i < todo.length; i += 5) {
+      const part = todo.slice(i, i + 5);
+      await opts.detail(part.map((k) => byId.get(k.external_id as string)).filter((g): g is LbmScan => !!g));
+      for (const k of part) {
+        const g = byId.get(k.external_id as string), cfg = cfgOf.get(k.run_id as string);
+        if (g && cfg) pending.push(...spotRows(clientId, k.run_id as string, k.keyword_id as string, g, cfg));
+      }
+      await saveSpots(admin, pending.splice(0));
+      await opts.markDone(part.map((k) => k.external_id as string));
     }
-    await saveSpots(admin, pending.splice(0));
   }
   const fresh = grids.filter((g) => !seen.has(g.id)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   if (!fresh.length) return { runs: 0, results: 0, skipped: 0 };
