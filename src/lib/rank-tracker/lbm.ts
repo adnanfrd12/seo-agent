@@ -154,9 +154,10 @@ async function syncConfig(
 
   const tally = { created: !existing, runs: 0, results: 0, skipped: 0, more: false };
   // competitors of the given geogrids, fetched a few at a time (LBM answers each in seconds)
+  let detailed = 0; // every step gets at least one batch of competitors in, however slow LBM is
   const detail = async (gs: LbmScan[]) => {
-    for (let i = 0; i < gs.length; i += 5) {
-      if (Date.now() > deadline) throw new OutOfTime();
+    for (let i = 0; i < gs.length; i += 5, detailed++) {
+      if (detailed > 0 && Date.now() > deadline) throw new OutOfTime();
       // a geogrid LBM can't return now keeps its ranks, without competitors
       await Promise.all(gs.slice(i, i + 5).map(async (g) => { g.competitors = (await scanDetail(token, g.id).catch(() => null))?.competitors ?? []; }));
     }
