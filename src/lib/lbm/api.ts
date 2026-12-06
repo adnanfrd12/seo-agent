@@ -32,12 +32,15 @@ export async function lbmOrgToken(clientId: string): Promise<string | null> {
 async function call<T>(token: string, path: string, timeoutMs = 30_000): Promise<{ body: T; headers: Headers }> {
   for (let attempt = 0; ; attempt++) {
     let res: Response;
+    let body: unknown = null;
     try {
       res = await fetch(`${BASE}${path}`, {
         headers: { Authorization: `Token ${cleanToken(token)}`, Accept: "application/json" },
         signal: AbortSignal.timeout(timeoutMs),
         cache: "no-store",
       });
+      // the time limit covers reading the body too (large geogrid pages), so it is read inside the retry
+      if (res.ok) body = await res.json();
     } catch (e) {
       // a slow page (large geogrids carry every competitor) or a dropped connection is tried again before giving up
       const slow = e instanceof Error && e.name === "TimeoutError";
@@ -45,7 +48,7 @@ async function call<T>(token: string, path: string, timeoutMs = 30_000): Promise
       if (slow) throw new LbmError("Local Brand Manager took too long to answer. Try Sync again.", "other");
       throw new LbmError("Couldn't reach Local Brand Manager. Check the connection and try Sync again.", "other");
     }
-    if (res.ok) return { body: (await res.json()) as T, headers: res.headers };
+    if (res.ok) return { body: body as T, headers: res.headers };
     if ((res.status === 429 || res.status >= 500) && attempt < 2) {
       await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
       continue;
