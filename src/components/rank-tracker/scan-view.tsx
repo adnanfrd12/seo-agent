@@ -203,7 +203,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
     const url = `${window.location.origin}/rank-tracker/${s.id}`;
     navigator.clipboard?.writeText(url).then(() => setMsg({ ok: true, text: "Link copied. Anyone on your team with access to this client can open it." }), () => setMsg({ ok: false, text: url }));
   };
-  const hbtn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-muted";
+  const hbtn = "inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[13px] font-medium hover:bg-surface-muted";
   const tbtn = "inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-1.5 @5xl:px-1 text-[12px] font-medium text-foreground hover:bg-surface-muted disabled:opacity-40";
   const icon = "grid size-8 place-items-center rounded-md border border-border text-secondary hover:bg-surface-muted hover:text-foreground";
 
@@ -237,10 +237,10 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
         <div className="flex flex-wrap items-start gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold tracking-tight">GMB Rank Tracker</h1>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft px-2.5 py-0.5 text-[12px] font-medium text-accent"><Layers className="size-3.5" />Source: Google Places API + DataForSEO</span>
+              <h1 className="text-xl font-bold tracking-tight">GMB Rank Tracker</h1>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent"><Layers className="size-3" />Source: Google Places API + DataForSEO</span>
             </div>
-            <p className="mt-1 text-[13px] text-secondary">Track your Google Business Profile rankings on Google Maps, Local Pack and Local Finder with geo-grid precision.</p>
+            <p className="mt-0.5 text-[12px] text-secondary">Track your Google Business Profile rankings on Google Maps, Local Pack and Local Finder with geo-grid precision.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Link href={`/rank-tracker/${s.id}/compare?kw=${kw ?? ""}&list=${list}&runs=${(run && cmp ? [cmp.id, run.id] : []).join(",")}`} className={hbtn}><Columns2 className="size-4" />Compare</Link>
@@ -265,8 +265,8 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
               </>}
             </Menu>
             {canEdit && (
-              <div className="inline-flex h-9 overflow-hidden rounded-lg bg-accent text-accent-foreground shadow-sm">
-                <button type="button" disabled={busy || !!active} onClick={() => runNow()} title={`Run every active keyword (${d.keywords.filter((k) => k.tracking).length}); paused keywords are skipped`} className="inline-flex items-center gap-1.5 px-3.5 text-sm font-medium hover:bg-black/10 disabled:opacity-50">{busy || active ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-3.5 fill-current" />}{active ? `Running ${live?.done ?? active.done}/${live?.total ?? active.total}` : "Run now"}</button>
+              <div className="inline-flex h-8 overflow-hidden rounded-lg bg-accent text-accent-foreground shadow-sm">
+                <button type="button" disabled={busy || !!active} onClick={() => runNow()} title={`Run every active keyword (${d.keywords.filter((k) => k.tracking).length}); paused keywords are skipped`} className="inline-flex items-center gap-1.5 px-3 text-[13px] font-medium hover:bg-black/10 disabled:opacity-50">{busy || active ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-3.5 fill-current" />}{active ? `Running ${live?.done ?? active.done}/${live?.total ?? active.total}` : "Run now"}</button>
                 <button type="button" disabled={busy || !!active} onClick={() => setChooseRun(true)} title="Choose which keywords to run" aria-label="Choose which keywords to run" className="grid w-8 place-items-center border-l border-white/25 hover:bg-black/10 disabled:opacity-50"><ChevronDown className="size-4" /></button>
               </div>
             )}
@@ -277,14 +277,14 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
         </div>
 
         {/* the report on screen and its headline numbers */}
-        <div className="grid gap-3 xl:grid-cols-[300px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
-          <Menu label="Switch report" align="left" className="flex h-full min-h-[68px] w-full items-center gap-3 rounded-2xl border border-border bg-surface px-4 text-left hover:border-foreground/25" trigger={<>
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent"><MapPin className="size-5" /></span>
-            <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-semibold">{s.name}</span><span className="block truncate text-[12px] text-secondary">{d.keywords.length} keyword{d.keywords.length === 1 ? "" : "s"} · {freqLabel(s.schedule?.freq)}</span></span>
+        <div className="grid gap-2.5 2xl:grid-cols-[280px_minmax(0,1fr)]">
+          <Menu label="Switch report" align="left" className="flex h-full min-h-[48px] w-full items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-1.5 text-left hover:border-foreground/25" trigger={<>
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent"><MapPin className="size-4" /></span>
+            <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-semibold">{s.name}</span><span className="block truncate text-[11px] text-secondary">{d.keywords.length} keyword{d.keywords.length === 1 ? "" : "s"} · {freqLabel(s.schedule?.freq)}</span></span>
             <ChevronDown className="size-4 shrink-0 text-muted" /></>}>
             {(close) => <div className="max-h-80 w-80 overflow-y-auto">{scans.map((x) => <MenuItem key={x.id} onClick={() => { close(); router.push(`/rank-tracker/${x.id}`); }}><span className="min-w-0 flex-1 truncate">{x.id === s.id ? <b>{x.name}</b> : x.name}</span></MenuItem>)}</div>}
           </Menu>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-6">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
             {([
               [Target, "bg-accent-soft text-accent", cur?.agr != null ? cur.agr.toFixed(2) : "—", "Avg rank (AGR)", <Delta key="a" now={cur?.agr ?? null} was={prev?.agr ?? null} />, "Average position where the business was found in the top 20, for this keyword and run"],
               [Layers, "bg-[#e8f0fe] text-[#1a56db]", cur?.atgr != null ? cur.atgr.toFixed(2) : "—", "Avg rank (ATGR)", <Delta key="b" now={cur?.atgr ?? null} was={prev?.atgr ?? null} />, "Average over every point; not in the top 20 counts as 21"],
@@ -293,9 +293,9 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
               [MapPin, "bg-negative-soft text-negative", fmtDist(cfg?.radiusM ?? s.radius_m, unit), "Search radius", null, null],
               [CalendarDays, "bg-surface-muted text-secondary", run ? fmtDate(run.at) : "—", run ? `Last run · ${freqLabel(s.schedule?.freq)}` : "Not run yet", null, null],
             ] as const).map(([I, tone, v, l, dl, tip]) => (
-              <div key={l} title={tip ?? undefined} className="flex min-w-0 items-center gap-3 rounded-2xl border border-border bg-surface p-3">
-                <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", tone)}><I className="size-5" /></span>
-                <span className="min-w-0"><span className="flex items-baseline gap-1.5 text-lg font-semibold leading-tight tabular-nums">{v}{dl}</span><span className="block truncate text-[12px] text-secondary">{l}</span></span>
+              <div key={l} title={tip ?? undefined} className="flex min-w-0 items-center gap-2 rounded-xl border border-border bg-surface px-2.5 py-2">
+                <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", tone)}><I className="size-4" /></span>
+                <span className="min-w-0"><span className="flex items-baseline gap-1 whitespace-nowrap text-[15px] font-semibold leading-tight tabular-nums">{v}{dl}</span><span className="block truncate text-[11px] text-secondary">{l}</span></span>
               </div>
             ))}
           </div>
@@ -311,7 +311,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
                 <Link href="/rank-tracker" className="inline-flex items-center gap-1.5 text-sm text-secondary hover:text-foreground"><ArrowLeft className="size-4" />Back to scans</Link>
                 {canEdit && <Link href={`/rank-tracker/${s.id}/edit`} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#2563eb]/10 px-2.5 text-[13px] font-medium text-[#1d4ed8] hover:bg-[#2563eb]/15"><Settings2 className="size-3.5" />Edit config</Link>}
               </div>
-              <h1 className="mt-3 text-xl font-bold leading-tight">{s.business.name}{s.business.maps_url && <a href={s.business.maps_url} target="_blank" rel="noreferrer" className="ml-1.5 inline-block align-[-1px] text-secondary hover:text-foreground" aria-label="Open on Google Maps"><ExternalLink className="size-4" /></a>}</h1>
+              <h1 className="mt-2.5 text-[17px] font-bold leading-tight">{s.business.name}{s.business.maps_url && <a href={s.business.maps_url} target="_blank" rel="noreferrer" className="ml-1.5 inline-block align-[-1px] text-secondary hover:text-foreground" aria-label="Open on Google Maps"><ExternalLink className="size-4" /></a>}</h1>
               <p className="mt-1 text-[13px] text-secondary">{s.business.address}</p>
               {s.business.category && <p className="mt-2 text-[13px] font-medium">{s.business.category}</p>}
               <div className="mt-3 flex items-center gap-1.5">
