@@ -74,7 +74,7 @@ export function PointMap({ points, ranks, labels = true, center, selected, onPoi
 
 /** The colour legend under a map. */
 export function DotLegend({ className }: { className?: string }) {
-  const items: [string, number | null | -1][] = [["1", 1], ["2–3", 2], ["4–5", 4], ["6–7", 6], ["8–10", 8], ["11–15", 11], ["16–20", 16], ["20+ not found", null], ["Not searched", -1]];
+  const items: [string, number | null | -1][] = [["1", 1], ["2", 2], ["3", 3], ["4", 4], ["5", 5], ["6", 6], ["7", 7], ["8", 8], ["9–20", 9], ["20+ not found", null], ["Not searched", -1]];
   return (
     <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-secondary", className)}>
       {items.map(([l, r]) => <span key={l} className="inline-flex items-center gap-1"><span className="size-2.5 rounded-full" style={{ background: dotColor(r as number | null).bg }} />{l}</span>)}

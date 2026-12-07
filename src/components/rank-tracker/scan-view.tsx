@@ -457,7 +457,7 @@ export function ScanView({ d, canEdit, apiKey, scans }: { d: Detail; canEdit: bo
               )}
               {cur && !delta && (
                 <div className="absolute bottom-2 right-14 z-10 hidden items-center gap-2.5 rounded-lg border border-border bg-surface/95 px-2.5 py-1.5 text-[11px] text-secondary shadow-sm backdrop-blur @5xl:flex">
-                  {([["1", 1], ["2", 2], ["3", 3], ["4", 4], ["5–8", 5], ["9–10", 9], ["11–20", 11], ["21+", null]] as const).map(([l, r]) => <span key={l} className="inline-flex items-center gap-1"><span className="size-2.5 rounded-full" style={{ background: dotColor(r).bg }} />{l}</span>)}
+                  {([["1", 1], ["2", 2], ["3", 3], ["4", 4], ["5", 5], ["6", 6], ["7", 7], ["8", 8], ["9–20", 9], ["21+", null]] as const).map(([l, r]) => <span key={l} className="inline-flex items-center gap-1"><span className="size-2.5 rounded-full" style={{ background: dotColor(r).bg }} />{l}</span>)}
                 </div>
               )}
               {/* info box */}

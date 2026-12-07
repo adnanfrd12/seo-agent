@@ -474,7 +474,7 @@ export function HistoryTab({ c }: { c: ViewCtx }) {
           <span>Note for {fmtDate(allRuns.find((r) => r.id === noteFor)?.at)}:</span><input autoFocus value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="e.g. Posted 4 GBP updates this week" className="h-8 flex-1 rounded-md border border-border px-2" /><button className="h-8 rounded-lg bg-foreground px-3 text-xs font-medium text-surface">Save</button><button type="button" onClick={() => setNoteFor(null)} className="h-8 rounded-lg border border-border px-3 text-xs">Cancel</button>
         </form>
       )}
-      <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted">{([[2, "1–3"], [6, "4–10"], [15, "11–20"], [null, "Not in top 20"]] as const).map(([v, l]) => <span key={l} className="inline-flex items-center gap-1"><span className="size-2.5 rounded-full" style={{ background: dotColor(v).bg }} />{l}</span>)}</div>
+      <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted">{([[2, "1–3"], [5, "4–8"], [15, "9–20"], [null, "Not in top 20"]] as const).map(([v, l]) => <span key={l} className="inline-flex items-center gap-1"><span className="size-2.5 rounded-full" style={{ background: dotColor(v).bg }} />{l}</span>)}</div>
       <SourceNote src="dfs" />
     </div>
   );

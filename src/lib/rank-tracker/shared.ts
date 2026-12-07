@@ -138,27 +138,30 @@ export function pointMetrics(ranks: (number | null)[]): PointMetrics {
 }
 export { NOT_FOUND };
 
-/** Dot colours (LBM style): 1-3 greens, 4-10 yellow to orange, 11-20 reds, not found dark grey. */
+/** Dot colours, matched to the LBM geogrid: one colour per rank 1-8, red for 9-20, slate for not found. White numbers. */
 export function dotColor(rank: number | null | undefined): { bg: string; text: string } {
   if (rank === -1 || rank === undefined) return { bg: "#cbd5e1", text: "#475569" };
-  if (rank == null || rank > 20) return { bg: "#475569", text: "#ffffff" };
-  if (rank === 1) return { bg: "#15803d", text: "#ffffff" };
-  if (rank <= 3) return { bg: "#22c55e", text: "#ffffff" };
-  if (rank <= 5) return { bg: "#a3c614", text: "#1a2e05" };
-  if (rank <= 7) return { bg: "#eab308", text: "#1f1500" };
-  if (rank <= 10) return { bg: "#f59e0b", text: "#1f1500" };
-  if (rank <= 15) return { bg: "#f97316", text: "#ffffff" };
-  return { bg: "#dc2626", text: "#ffffff" };
+  if (rank == null || rank > 20) return { bg: "#5f6b80", text: "#ffffff" };
+  const r = Math.max(1, Math.round(rank));
+  if (r === 1) return { bg: "#018300", text: "#ffffff" };
+  if (r === 2) return { bg: "#02b301", text: "#ffffff" };
+  if (r === 3) return { bg: "#87b305", text: "#ffffff" };
+  if (r === 4) return { bg: "#cccb06", text: "#ffffff" };
+  if (r === 5) return { bg: "#f5c00a", text: "#ffffff" };
+  if (r === 6) return { bg: "#fd9f1e", text: "#ffffff" };
+  if (r === 7) return { bg: "#fe7e02", text: "#ffffff" };
+  if (r === 8) return { bg: "#e65004", text: "#ffffff" };
+  return { bg: "#e2474b", text: "#ffffff" };
 }
 export const DOT_LEGEND: { label: string; rank: number | null }[] = [
-  { label: "1", rank: 1 }, { label: "2–3", rank: 2 }, { label: "4–5", rank: 4 }, { label: "6–7", rank: 6 }, { label: "8–10", rank: 8 },
-  { label: "11–15", rank: 11 }, { label: "16–20", rank: 16 }, { label: "20+", rank: null },
+  { label: "1", rank: 1 }, { label: "2", rank: 2 }, { label: "3", rank: 3 }, { label: "4", rank: 4 }, { label: "5", rank: 5 },
+  { label: "6", rank: 6 }, { label: "7", rank: 7 }, { label: "8", rank: 8 }, { label: "9–20", rank: 9 }, { label: "20+", rank: null },
 ];
 export const dotText = (r: number | null | undefined) => (r === -1 || r === undefined ? "–" : r == null || r > 20 ? "20+" : String(r));
 /** a rank pill colour for averages */
 export function avgTone(v: number | null): string {
   if (v == null) return "bg-surface-muted text-muted";
-  return v <= 3 ? "bg-[#16a34a] text-white" : v <= 7 ? "bg-[#eab308] text-[#1f1500]" : v <= 10 ? "bg-[#f59e0b] text-[#1f1500]" : v <= 15 ? "bg-[#f97316] text-white" : "bg-[#dc2626] text-white";
+  return v <= 3 ? "bg-[#02b301] text-white" : v <= 5 ? "bg-[#f5c00a] text-white" : v <= 7 ? "bg-[#fe7e02] text-white" : v <= 8 ? "bg-[#e65004] text-white" : v <= 20 ? "bg-[#e2474b] text-white" : "bg-[#5f6b80] text-white";
 }
 
 /* ------------------------------------------------------------------ schedule */
