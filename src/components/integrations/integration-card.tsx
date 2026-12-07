@@ -35,7 +35,7 @@ const btnPrimary =
   "inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50";
 
 export function IntegrationCard({
-  provider, status, canEdit, available = true, unavailableMessage, notes, extra,
+  provider, status, canEdit, available = true, unavailableMessage, notes, extra, orgAccounts = [],
 }: {
   provider: ProviderId; status: ProviderStatus; canEdit: boolean; available?: boolean;
   /** why Connect can't start (what an owner must add for the organization), shown while `available` is false */
@@ -44,6 +44,8 @@ export function IntegrationCard({
   notes?: Record<string, string>;
   /** provider-specific settings shown at the bottom (Business Profile: the owner's Google API credentials) */
   extra?: React.ReactNode;
+  /** Google logins other clients of the organization already hold, usable here without signing in again */
+  orgAccounts?: { id: string; label: string }[];
 }) {
   const router = useRouter();
   const meta = PROVIDER_META[provider];
@@ -57,6 +59,7 @@ export function IntegrationCard({
   // one item per provider: chosen with a radio, then locked until an owner or admin chooses "Change selection"
   const [picked, setPicked] = useState<string | null>(status.resources.find((r) => r.is_selected)?.id ?? null);
   const [editing, setEditing] = useState(false);
+  const [account, setAccount] = useState(orgAccounts[0]?.id ?? "");
 
   // synchronous guard: state updates are async, so a fast double click could otherwise send two requests
   const inFlight = useRef(false);
@@ -107,6 +110,14 @@ export function IntegrationCard({
       router.refresh();
     }
   }
+  async function connectWith() {
+    if (!account) return;
+    const json = await call("use-account", { sourceConnectionId: account });
+    if (json) {
+      setMessage(`Connected${json.email ? ` as ${json.email}` : ""}. ${json.found} ${meta.resourceNoun}${json.found === 1 ? "" : "s"} found: choose the one to track.`);
+      router.refresh();
+    }
+  }
   async function sync() {
     const json = await call("sync");
     if (json) {
@@ -151,7 +162,9 @@ export function IntegrationCard({
         <>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
             <dt className="text-muted">Account</dt>
-            <dd className="truncate">{conn?.account_email ?? (state === "connected" ? "Connected (email not provided)" : "—")}</dd>
+            <dd className="truncate" title={!conn?.account_email && state === "connected" ? "Google didn't share the email with this login. Reconnecting after the email permission is added to the login shows it." : undefined}>
+              {conn?.account_email ?? (state === "connected" ? "Google account (email not available)" : "—")}
+            </dd>
             {/* while connected and saved, the tracked item is listed below instead */}
             {!(state === "connected" && locked) && <><dt className="text-muted">Tracking</dt>
             <dd className="truncate">
@@ -225,6 +238,22 @@ export function IntegrationCard({
             </fieldset>
           )}
 
+          {state !== "connected" && canEdit && orgAccounts.length > 0 && (
+            <div className="min-w-0 space-y-1.5">
+              <label htmlFor={`${provider}-org-account`} className="block text-sm font-medium">Use a connected Google account</label>
+              <div className="flex min-w-0 flex-wrap gap-2">
+                <select id={`${provider}-org-account`} value={account} onChange={(e) => setAccount(e.target.value)} disabled={busy !== null}
+                  className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                  {orgAccounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                </select>
+                <button type="button" className={btnPrimary} onClick={connectWith} disabled={busy !== null || !account}>
+                  {busy === "use-account" && <Loader2 className="size-4 animate-spin" />} Use connected account
+                </button>
+              </div>
+              <p className="text-xs text-muted">Already signed in for another client of this organization: no new Google sign-in.</p>
+            </div>
+          )}
+
           <div className="mt-auto flex flex-wrap gap-2">
             {state === "connected" ? (
               <>
@@ -241,8 +270,8 @@ export function IntegrationCard({
                   body={<p>Access is removed and the data received from it, including its history, is deleted. This can&apos;t be undone.</p>}>Disconnect</ConfirmButton>
               </>
             ) : (
-              <button className={btnPrimary} onClick={() => (entry ? setConsent(true) : connect())} disabled={!canEdit || busy !== null || consent} aria-expanded={consent}>
-                {busy === "connect" && <Loader2 className="size-4 animate-spin" />} Connect Account
+              <button className={orgAccounts.length ? btn : btnPrimary} onClick={() => (entry ? setConsent(true) : connect())} disabled={!canEdit || busy !== null || consent} aria-expanded={consent}>
+                {busy === "connect" && <Loader2 className="size-4 animate-spin" />} {orgAccounts.length ? "Connect another Google account" : "Connect Account"}
               </button>
             )}
           </div>

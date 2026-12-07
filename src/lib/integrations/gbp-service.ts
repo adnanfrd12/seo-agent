@@ -112,11 +112,23 @@ export async function discoverLocations(admin: SupabaseClient, clientId: string,
   return { accounts: accounts.length, locations: rows.length };
 }
 
-/** Revokes the Google grant and deletes the stored refresh token. */
+/** Whether another Business Profile connection holds the same refresh token (a login shared across clients). */
+export async function tokenShared(admin: SupabaseClient, connectionId: string, token: string): Promise<boolean> {
+  const { data } = await admin.from("integration_secrets").select("connection_id, refresh_token_encrypted").neq("connection_id", connectionId);
+  return (data ?? []).some((r) => { try { return decryptSecret(r.refresh_token_encrypted as string) === token; } catch { return false; } });
+}
+
+/**
+ * Revokes the Google grant and deletes the stored refresh token. A grant another client of the organization still
+ * uses (src/lib/integrations/shared-accounts.ts) is only removed from this connection, not revoked at Google.
+ */
 export async function revokeGbp(admin: SupabaseClient, connectionId: string) {
   const { data } = await admin.from("integration_secrets").select("refresh_token_encrypted").eq("connection_id", connectionId).maybeSingle();
   if (data?.refresh_token_encrypted) {
-    try { await revokeToken(decryptSecret(data.refresh_token_encrypted)); } catch { /* already revoked or unreadable */ }
+    try {
+      const token = decryptSecret(data.refresh_token_encrypted);
+      if (!(await tokenShared(admin, connectionId, token))) await revokeToken(token);
+    } catch { /* already revoked or unreadable */ }
   }
   cache.delete(connectionId);
   await admin.from("integration_secrets").delete().eq("connection_id", connectionId);

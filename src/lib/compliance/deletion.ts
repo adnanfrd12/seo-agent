@@ -31,16 +31,18 @@ const RESOURCE_CACHES: Record<string, string[]> = { ga4: ["ga4x"], gsc: ["gscx"]
 
 export const socialRef = (clientId: string, p: Platform) => `social:${clientId}:${p}`;
 
-async function deleteComposioAccounts(clientId: string, toolkit: string) {
+async function deleteComposioAccounts(clientId: string, toolkit: string, keep: Set<string> = new Set()) {
   // the Composio project of the client's own organization; none configured means nothing of it is stored there
   const c = await composioForClient(clientId).catch((e: unknown) => { if (e instanceof ConfigError) return null; throw e; });
   if (!c) return 0;
   const res = await c.connectedAccounts.list({ userIds: [entityId(clientId)], toolkitSlugs: [toolkit], limit: 50 });
-  await Promise.all(res.items.map((a) => c.connectedAccounts.delete(a.id).catch((e: unknown) => {
+  // a login another client of the organization still uses (shared Google account) stays
+  const gone = res.items.filter((a) => !keep.has(a.id));
+  await Promise.all(gone.map((a) => c.connectedAccounts.delete(a.id).catch((e: unknown) => {
     // already gone at Composio is fine; anything else must surface so the caller can retry
     if (!/not.?found|404/i.test(String(e))) throw e;
   })));
-  return res.items.length;
+  return gone.length;
 }
 
 /** Removes stored platform account IDs and per-platform tokens for one platform key from clients.settings. */
@@ -81,7 +83,10 @@ export async function deleteConnection(admin: SupabaseClient, ref: string, reaso
   const provider = String(conn.provider);
   const registryId = platformByProvider(provider)?.id ?? provider;
   let composioAccounts = 0;
-  if (INTEGRATION_TOOLKIT[provider]) composioAccounts = await deleteComposioAccounts(conn.client_id, INTEGRATION_TOOLKIT[provider]);
+  if (INTEGRATION_TOOLKIT[provider]) {
+    const { accountsInUse } = await import("@/lib/integrations/shared-accounts");
+    composioAccounts = await deleteComposioAccounts(conn.client_id, INTEGRATION_TOOLKIT[provider], await accountsInUse(admin, conn.id));
+  }
   if (provider === "gbp") await revokeGbp(admin, conn.id); // Google token revoke + stored refresh token
   const { data: resources } = await admin.from("integration_resources").select("id").eq("connection_id", conn.id);
   const caches = RESOURCE_CACHES[provider] ?? [];

@@ -198,6 +198,9 @@ export async function completeConnect(clientId: string, provider: ProviderId): P
     if (error) throw new Error("Could not save discovered resources");
   }
 
+  // the Google account's email, when the login includes the email permission
+  const { accountsInUse, googleEmail } = await import("./shared-accounts");
+  const email = await googleEmail(entity, active.id);
   await admin
     .from("integration_connections")
     .update({
@@ -205,6 +208,7 @@ export async function completeConnect(clientId: string, provider: ProviderId): P
       composio_entity_id: entity,
       status: "connected",
       last_error: null,
+      account_email: email, // a different login replaces the old email (null when not available)
     })
     .eq("id", conn.id);
 
@@ -214,9 +218,11 @@ export async function completeConnect(clientId: string, provider: ProviderId): P
     await recordPlatformAccount(admin, clientId, PROVIDER_PLATFORM[provider] ?? provider, { connected_account: active.id }, active.id).catch(() => undefined);
   }
 
-  // Revoke superseded/expired duplicates so no unused live OAuth grants are left behind.
+  // Revoke superseded/expired duplicates so no unused live OAuth grants are left behind (except a login another
+  // client of the organization uses: src/lib/integrations/shared-accounts.ts)
+  const shared = await accountsInUse(admin, conn.id);
   await Promise.allSettled(
-    accounts.filter((a) => a.id !== active.id).map((a) => c.connectedAccounts.delete(a.id)),
+    accounts.filter((a) => a.id !== active.id && !shared.has(a.id)).map((a) => c.connectedAccounts.delete(a.id)),
   );
   return { ok: true };
 }

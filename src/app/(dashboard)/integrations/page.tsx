@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { KeyRound } from "lucide-react";
 import Link from "next/link";
 import { Freshness, type FreshRow } from "@/components/charts/ops-charts";
@@ -12,6 +13,7 @@ import { SyncAll } from "@/components/integrations/sync-all";
 import { syncOptions, toolSyncOptions } from "@/lib/integrations/sync-options";
 import { PROVIDER_META, type ProviderId } from "@/lib/integrations/providers";
 import { connectReadiness } from "@/lib/integrations/service";
+import { backfillEmails, orgGoogleAccounts } from "@/lib/integrations/shared-accounts";
 import { orgConfig } from "@/lib/org/config";
 import { can, isPlatformAdmin, roleIn } from "@/lib/org/permissions";
 import { CATEGORIES, type IntegrationCategory } from "@/lib/org/registry";
@@ -187,6 +189,17 @@ export default async function IntegrationsPage({
   ];
   const nothingConfigured = orgData ? !orgData.integrations.some((i) => !i.perClient && (i.status === "configured" || i.status === "partial")) : false;
 
+  // Google logins the organization's other clients hold, offered as "Use connected account"
+  const orgAccounts = canEdit
+    ? Object.fromEntries(await Promise.all(ORDER.map(async (p) => [p, await orgGoogleAccounts(admin, client.id, p).catch(() => [])] as const)))
+    : {};
+  const accountOptions = (p: ProviderId) => (orgAccounts[p] ?? []).map((a) => ({
+    id: a.sourceConnectionId,
+    label: `${a.email ?? "Google account (email not available)"} · used by ${a.clients.slice(0, 2).join(", ")}${a.clients.length > 2 ? ` +${a.clients.length - 2}` : ""}`,
+  }));
+  // fills in missing account emails after the response (free; best effort)
+  after(() => backfillEmails(client.id).catch(() => undefined));
+
   const lite = { id: client.id, name: client.name, timezone: client.timezone ?? null, role: client.role };
   const syncOpts = await syncOptions(admin, lite).catch(() => []);
   // the tool checks take a while: they stream into the menu instead of holding up the page
@@ -235,7 +248,7 @@ export default async function IntegrationsPage({
               <Filterable key={p} item={blocks[p]} className="min-w-0 [&>*]:h-full">
                 <IntegrationCard provider={p} status={status[p] ?? EMPTY} canEdit={canEdit}
                   available={ready(p)} unavailableMessage={readiness?.[p].message}
-                  notes={p === "gbp" ? gbpNotes : undefined}
+                  notes={p === "gbp" ? gbpNotes : undefined} orgAccounts={accountOptions(p)}
                   extra={p === "gbp" && (gbpApp || owner) ? (
                     <p className="flex items-start gap-1.5 text-[13px] leading-relaxed text-secondary">
                       <KeyRound className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden />
