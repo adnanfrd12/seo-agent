@@ -5,7 +5,7 @@ import { KpiCard } from "@/components/dashboard/kpi-card";
 import { EmptyState } from "@/components/dashboard/page-header";
 import { TabHeader } from "@/components/dashboard/tab-header";
 import { CompareTrend } from "@/components/research/compare-trend";
-import { CompetitorManager, DiscoveredActions, KeywordGapForm, ReanalyzeButton } from "@/components/research/competitor-controls";
+import { CompetitorManager, KeywordGapForm, ReanalyzeButton } from "@/components/research/competitor-controls";
 import { TrackedCompetitors } from "@/components/research/competitor-remove";
 import { SpendLine } from "@/components/research/chrome";
 import { ResearchTable, type Col } from "@/components/research/research-table";
@@ -46,7 +46,7 @@ export default async function CompetitorsPage() {
   const page = await researchPage();
   if (!page) return null;
   const { client, canEdit, configured, budget } = page;
-  const header = <TabHeader source="dfs" title="Competitor Intelligence" description="Your search visibility against competing sites, updated daily." guide={[
+  const header = <TabHeader source="dfs" title="Competitor Intelligence" description="Your search visibility against the competitors you chose, updated daily." actions={<Link href="/competitors/setup" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-surface-muted">Set up competitors</Link>} guide={[
     { term: "Ranking keywords", text: "Google keywords a site ranks for in the top 100. A modelled estimate from DataForSEO's index." },
     { term: "Estimated traffic", text: "Visits the rankings would bring, based on search volume and position. A consistent yardstick, not measured visits." },
     { term: "Keyword gap", text: "Keywords a competitor ranks top-20 for that you don't rank for at all: content you could create." },
@@ -63,6 +63,9 @@ export default async function CompetitorsPage() {
     return <>{header}<EmptyState title="No website to analyse yet" body="Connect Bing, Search Console or Business Profile so the website can be detected. If you just updated the app, ask an admin to confirm the latest database migration is applied." action={{ href: "/integrations", label: "Open Integrations" }} /></>;
   }
   const { target } = comp;
+  if (!comp.tracked.length) {
+    return <>{header}<EmptyState title="Set up your competitors first" body={`Nothing about competitors is loaded until you choose them. The setup finds the businesses that rank for ${target.domain}'s own keywords, shows the numbers behind each one, stars the AI's top picks and lets you choose up to 4.`} action={{ href: "/competitors/setup", label: "Set up competitors" }} /></>;
+  }
   const { data: aiRecs } = await supabase.from("analytics_insights")
     .select("id, title, summary, priority, confidence, estimated_effort, recommended_action, expected_impact_hypothesis, success_metric, category, implementation_status")
     .eq("client_id", client.id).in("category", ["competitor", "link_building"]).neq("implementation_status", "dismissed").order("created_at", { ascending: false }).limit(6);
@@ -457,34 +460,16 @@ export default async function CompetitorsPage() {
           )}
         </section>
 
-        {comp.auto && (
-          <section className="rounded-[10px] border border-border bg-surface p-4" aria-label="Discovered competitors">
-            <h2 className="mb-1 text-sm font-semibold">Who competes with you in search</h2>
-            <p className="mb-3 text-xs text-muted">Track the real rivals and hide the rest.</p>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[40rem] text-sm">
-                <thead><tr className="text-left text-xs text-muted">{["Site", "Shared keywords", "Their keywords", "Their est. traffic", "Avg position on shared", ""].map((h, i) => <th key={i} className={`px-2 py-2 font-medium ${i && i < 5 ? "text-right" : ""}`}>{h}</th>)}</tr></thead>
-                <tbody>
-                  {comp.auto.data.filter((a) => !target.competitors_excluded.includes(a.domain.toLowerCase())).slice(0, 15).map((a) => (
-                    <tr key={a.domain} className="border-t border-border">
-                      <td className="px-2 py-1.5">{a.domain}{tracked.has(a.domain.toLowerCase()) && <span className="ml-2 rounded bg-positive/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-positive">tracked</span>}</td>
-                      <td className="px-2 py-1.5 text-right tabular-nums">{fmtInt(a.shared)}</td><td className="px-2 py-1.5 text-right tabular-nums">{fmtInt(a.keywords)}</td>
-                      <td className="px-2 py-1.5 text-right tabular-nums">{fmtInt(a.traffic === null ? null : Math.round(a.traffic))}</td><td className="px-2 py-1.5 text-right tabular-nums">{a.avg_position === null ? "—" : a.avg_position.toFixed(1)}</td>
-                      <td className="px-2 py-1.5 text-right"><DiscoveredActions canEdit={canEdit} domain={a.domain.toLowerCase()} mode={target.competitor_mode} manual={target.competitors} excluded={target.competitors_excluded} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="mt-2 text-xs text-muted">Discovered {comp.auto.fetchedAt.slice(0, 10)} · refreshed weekly</p>
-          </section>
-        )}
+        <section className="rounded-[10px] border border-border bg-surface p-4" aria-label="Your competitors">
+          <h2 className="mb-1 text-sm font-semibold">Your competitors</h2>
+          <p className="text-sm">{comp.tracked.join(", ")}</p>
+          <p className="mt-2 text-xs text-muted">Chosen in Set up competitors. Every Competitors screen and the Backlinks comparison use only these. <Link href="/competitors/setup" className="text-accent hover:underline">Review or change them</Link></p>
+        </section>
 
         <details className="rounded-[10px] border border-border bg-surface p-4">
           <summary className="cursor-pointer text-sm font-medium">Manage competitors <span className="ml-2 text-accent">{canEdit ? "Edit" : "View"}</span></summary>
           <div className="mt-3">
-            <CompetitorManager canEdit={canEdit} mode={target.competitor_mode} manual={target.competitors} excluded={target.competitors_excluded}
-              suggestions={(comp.auto?.data ?? []).map((a) => a.domain.toLowerCase())} />
+            <CompetitorManager canEdit={canEdit} mode="manual" manual={target.competitors} excluded={target.competitors_excluded} suggestions={[]} />
           </div>
         </details>
 

@@ -164,14 +164,21 @@ export interface LinkGapRow { domain: string; rank: number | null; spam: number 
 
 /** Competitor keyword gaps and referring-domain gaps already fetched by the Competitors and Backlinks screens. */
 export async function loadGaps(admin: SupabaseClient, clientId: string): Promise<{ kw: GapRow[]; links: LinkGapRow[]; competitors: string[]; at: string | null }> {
-  const { data } = await admin.from("dfs_cache").select("endpoint, params, data, fetched_at").eq("client_id", clientId).in("endpoint", ["kw_gap", "link_gap"]).order("fetched_at", { ascending: false }).limit(40);
+  const [{ data }, { data: t }] = await Promise.all([
+    admin.from("dfs_cache").select("endpoint, params, data, fetched_at").eq("client_id", clientId).in("endpoint", ["kw_gap", "link_gap"]).order("fetched_at", { ascending: false }).limit(40),
+    admin.from("research_targets").select("competitors, competitors_excluded").eq("client_id", clientId).maybeSingle(),
+  ]);
+  // only the competitors chosen in Set up competitors: gaps stored for sites that were picked automatically before are ignored
+  const bareD = (d: string) => d.toLowerCase().replace(/^www\./, "");
+  const gone = new Set(((t?.competitors_excluded ?? []) as string[]).map(bareD));
+  const chosen = new Set(((t?.competitors ?? []) as string[]).map(bareD).filter((d) => !gone.has(d)));
   const kw: GapRow[] = [], linkMap = new Map<string, LinkGapRow>(), comps = new Set<string>();
   const seen = new Set<string>();
   let at: string | null = null;
   for (const r of data ?? []) {
     const p = obj(r.params);
     const comp = String(p.target1 ?? p.competitor ?? obj(p.targets)["1"] ?? "");
-    if (!comp || seen.has(`${r.endpoint}:${comp}`)) continue;
+    if (!comp || seen.has(`${r.endpoint}:${comp}`) || !chosen.has(bareD(comp))) continue;
     seen.add(`${r.endpoint}:${comp}`);
     comps.add(comp);
     if (!at || r.fetched_at > at) at = r.fetched_at as string;

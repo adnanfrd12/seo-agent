@@ -191,7 +191,8 @@ export async function saveCompetitors(input: { mode: "auto" | "manual"; competit
   if (!target) return { ok: false, error: "Set the client's website first." };
   const competitors = clean(input.competitors.split(/[\s,;]+/), target.domain).slice(0, 8);
   const excluded = clean(input.excluded, target.domain).slice(0, 50);
-  const { error } = await a.db.from("research_targets").update({ competitor_mode: input.mode, competitors, competitors_excluded: excluded }).eq("client_id", a.client.id);
+  // competitors are never picked automatically any more, so the mode is always manual
+  const { error } = await a.db.from("research_targets").update({ competitor_mode: "manual", competitors, competitors_excluded: excluded }).eq("client_id", a.client.id);
   if (error) return { ok: false, error: "Could not save (has migration 20261028000018 been applied?)." };
   refresh();
   return { ok: true, message: "Competitors saved. They'll be included in the next analysis (or run it now).", cost: 0 };

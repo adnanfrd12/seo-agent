@@ -34,7 +34,7 @@ export async function CmScreen({ title, description, screen, children, actions }
   const m = await loadModule(supabase, createAdminClient(), client.id, comp);
   if (!m) return <>{header()}<EmptyState title="No website to analyse yet" body="Connect Search Console, Bing or Business Profile so the website can be detected." action={{ href: "/integrations", label: "Open Integrations" }} /></>;
   if (m.sites.length < 2) {
-    return <>{header()}<EmptyState title="No competitors tracked yet" body="Pick up to 4 competitors on the Competitor overview (Manage competitors). The first analysis runs with the next daily update." action={{ href: "/competitors", label: "Choose competitors" }} /></>;
+    return <>{header()}<EmptyState title="Set up your competitors first" body="Nothing about competitors is loaded until you choose them. The setup finds the businesses that rank for your own keywords, shows the numbers behind each one, stars the AI's top picks and lets you choose up to 4." action={{ href: "/competitors/setup", label: "Set up competitors" }} /></>;
   }
   const wins = screen ? m.wins.filter((w) => w.screen.includes(screen) || screen === "overview").map((w, i) => ({ ...w, rank: i + 1 })) : [];
   return (

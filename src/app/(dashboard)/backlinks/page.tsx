@@ -160,7 +160,20 @@ export default async function BacklinksPage() {
   const deadPages = [...byDead.entries()].sort((a, b) => b[1].domains.size - a[1].domains.size || b[1].links - a[1].links).slice(0, 8);
   const guessed = brokenRows.filter((r) => String(r.fix).startsWith("301")).length;
   // orphaned pages: (a) nothing on the site links to them, (b) no other website links to them. Stored data only.
-  const { data: posts } = await (await createClient()).from("blog_posts").select("url, title, links").eq("client_id", client.id).limit(2000);
+  const db = await createClient();
+  const [{ data: posts }, { data: compT }, { data: autoRow }] = await Promise.all([
+    db.from("blog_posts").select("url, title, links").eq("client_id", client.id).limit(2000),
+    db.from("research_targets").select("competitors, competitors_excluded").eq("client_id", client.id).maybeSingle(),
+    db.from("dfs_cache").select("data").eq("client_id", client.id).eq("endpoint", "competitors_auto").order("fetched_at", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  // the link gap follows the competitors chosen in Set up competitors; gaps stored for sites that were picked
+  // automatically before are hidden (a gap you ran yourself for any other site still shows)
+  const bareD = (d: string) => d.toLowerCase().replace(/^www\./, "");
+  const compGone = new Set(((compT?.competitors_excluded ?? []) as string[]).map(bareD));
+  const chosen = ((compT?.competitors ?? []) as string[]).map(bareD).filter((d) => !compGone.has(d));
+  const wasAuto = new Set(((autoRow?.data ?? []) as { domain?: string }[]).map((a) => bareD(a.domain ?? "")));
+  const linkGaps = cache.gaps.filter((g) => chosen.includes(bareD(g.competitor)) || (!wasAuto.has(bareD(g.competitor)) && !compGone.has(bareD(g.competitor))))
+    .sort((a, b) => Number(chosen.includes(bareD(b.competitor))) - Number(chosen.includes(bareD(a.competitor))));
   const blogPosts = (posts ?? []) as OrphanBlogPost[];
   const crawlRows = audit?.rows ?? [];
   const orphanFlags = crawlRows.some((p) => typeof p.orphan === "boolean");
@@ -402,9 +415,12 @@ export default async function BacklinksPage() {
       <div className="mt-8 space-y-3">
         <h2 className="text-base font-semibold">Link gap</h2>
         <p className="text-sm text-muted">Sites that link to a competitor but not to {target.domain}.</p>
-        <LinkGapForm canEdit={canEdit} competitors={target.competitors} />
-        {cache.gaps.length === 0 ? <p className="text-sm text-muted">No link gap run yet.</p> : (
-          <Tabs label="Link gap by competitor" items={cache.gaps.map((g) => ({
+        <p className="text-sm">{chosen.length
+          ? <>Your competitors: <span className="font-medium">{chosen.join(", ")}</span>. <a href="/competitors/setup" className="text-accent hover:underline">Change</a></>
+          : <>No competitors set up yet. <a href="/competitors/setup" className="text-accent hover:underline">Set up competitors</a> to compare backlinks with the right businesses.</>}</p>
+        <LinkGapForm canEdit={canEdit} competitors={chosen} />
+        {linkGaps.length === 0 ? <p className="text-sm text-muted">No link gap run yet.</p> : (
+          <Tabs label="Link gap by competitor" items={linkGaps.map((g) => ({
             key: g.competitor, label: g.competitor, badge: fmtInt(g.data.total),
             content: <ResearchTable title={`Domains linking to ${g.competitor} but not ${target.domain}`} rows={g.data.rows} columns={[
               { key: "domain", label: "Domain" }, { key: "rank", label: "Rank", type: "int" }, { key: "backlinks", label: "Links to competitor", type: "int" },

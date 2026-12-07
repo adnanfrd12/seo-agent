@@ -113,21 +113,18 @@ export const COMP_SPECS = {
 export interface AutoCompetitor { domain: string; shared: number | null; avg_position: number | null; keywords: number | null; traffic: number | null }
 export interface TargetFull extends Target { competitors: string[]; competitors_excluded: string[]; competitor_mode: "auto" | "manual" }
 
-/** Manual picks first, then (in auto mode) the strongest overlaps, never hidden ones, up to the cap. */
-export function pickTracked(target: TargetFull, auto: AutoCompetitor[]): string[] {
-  const self = target.domain;
+/**
+ * The competitors to track: only the ones chosen in "Set up competitors" (or added by hand), never hidden ones.
+ * Nothing is picked automatically any more: a client with none chosen tracks none, and no competitor data is loaded.
+ * (`auto` is kept in the signature for callers; it no longer adds anything.)
+ */
+export function pickTracked(target: TargetFull, _auto: AutoCompetitor[] = []): string[] {
+  void _auto;
+  const self = target.domain.toLowerCase().replace(/^www\./, "");
   const excluded = new Set(target.competitors_excluded.map((d) => d.toLowerCase()));
-  const manual = [...new Set(target.competitors.map((d) => d.toLowerCase()).filter((d) => d !== self && !excluded.has(d)))];
-  if (target.competitor_mode === "manual") return manual.slice(0, MAX_TRACKED);
-  const picked = [...manual];
-  for (const a of [...auto].sort((x, y) => (y.shared ?? 0) - (x.shared ?? 0))) {
-    if (picked.length >= Math.max(DEFAULT_TRACKED, manual.length)) break;
-    const d = a.domain.toLowerCase();
-    if (d === self || excluded.has(d) || picked.includes(d) || (a.shared ?? 0) < 5) continue;
-    picked.push(d);
-  }
-  return picked.slice(0, MAX_TRACKED);
+  return [...new Set(target.competitors.map((d) => d.toLowerCase().replace(/^www\./, "")).filter((d) => d && d !== self && !excluded.has(d)))].slice(0, MAX_TRACKED);
 }
+export const NOT_SET_UP = "No competitors are set up yet. Use Competitors → Set up competitors to choose them; nothing is loaded until then.";
 
 export interface AnalysisReport { tracked: string[]; fetched: number; cached: number; cost: number; errors: string[]; stoppedByBudget: boolean }
 
@@ -155,9 +152,12 @@ export async function runCompetitorAnalysis(ctx: Ctx, target: TargetFull, opts: 
     }
   };
 
+  // nothing is loaded until competitors are chosen (Set up competitors)
+  rep.tracked = pickTracked(target);
+  if (!rep.tracked.length) { rep.errors.push(NOT_SET_UP); return rep; }
+  // the overlap figures (shared keywords, average position) for the chosen competitors
   const auto = (await guard("discovery", () => run(COMP_SPECS.competitors_auto))) as AutoCompetitor[] | null;
   const stored = auto ?? ((await ctx.admin.from("dfs_cache").select("data").eq("client_id", ctx.clientId).eq("endpoint", "competitors_auto").order("fetched_at", { ascending: false }).limit(1).maybeSingle()).data?.data as AutoCompetitor[] | undefined) ?? [];
-  rep.tracked = pickTracked(target, stored);
 
   // daily visibility snapshot for the client and each tracked competitor
   for (const [domain, isSelf] of [[target.domain, true] as const, ...rep.tracked.map((d) => [d, false] as const)]) {
@@ -242,9 +242,13 @@ export async function loadCompetitors(supabase: SupabaseClient, clientId: string
   // removed competitors (competitors_excluded) stay hidden everywhere: their stored history isn't shown
   const gone = new Set((target?.competitors_excluded ?? []).map((d) => d.toLowerCase().replace(/^www\./, "")));
   const isGone = (d: string) => gone.has(d.toLowerCase().replace(/^www\./, ""));
-  const snapshots = ((snaps ?? []) as SnapshotRow[]).filter((s) => s.is_self || !isGone(s.domain));
+  const tracked = target ? pickTracked(target) : [];
+  // only the chosen competitors are shown; data stored for sites that were picked automatically before stays hidden
+  const keep = new Set(tracked);
+  const wasAuto = new Set((auto?.data ?? []).map((a) => a.domain.toLowerCase().replace(/^www\./, "")));
+  const shown = (d: string) => { const x = d.toLowerCase().replace(/^www\./, ""); return keep.has(x) || (!wasAuto.has(x) && !isGone(x)); };
+  const snapshots = ((snaps ?? []) as SnapshotRow[]).filter((s) => s.is_self || keep.has(s.domain.toLowerCase().replace(/^www\./, "")));
   const latestAt = snapshots.length ? snapshots.reduce((a, s) => (s.snapshot_date > a ? s.snapshot_date : a), "") : null;
-  const tracked = target ? pickTracked(target, auto?.data ?? []) : [];
   const byCompetitor = (endpoint: string) => {
     const seen = new Set<string>();
     return rows.filter((r) => r.endpoint === endpoint && r.data).flatMap((r) => {
@@ -255,9 +259,10 @@ export async function loadCompetitors(supabase: SupabaseClient, clientId: string
     });
   };
   return {
-    target, auto, tracked, snapshots, gaps: list("kw_gap").filter((g) => !isGone(g.competitor)), shared: list("kw_shared").filter((g) => !isGone(g.competitor)), latestAt, threats: detectThreats(snapshots),
-    pages: byCompetitor("comp_pages").map((x) => ({ competitor: x.competitor, rows: x.data as Row[], fetchedAt: x.fetchedAt })),
-    links: byCompetitor("comp_links") as CompetitorData["links"],
+    // kw_gap keeps on-demand gaps ("Find content gaps" for any site) as well as the chosen competitors' gaps
+    target, auto, tracked, snapshots, gaps: list("kw_gap").filter((g) => shown(g.competitor)), shared: list("kw_shared").filter((g) => keep.has(g.competitor.toLowerCase().replace(/^www\./, ""))), latestAt, threats: detectThreats(snapshots),
+    pages: byCompetitor("comp_pages").filter((x) => keep.has(x.competitor.toLowerCase().replace(/^www\./, ""))).map((x) => ({ competitor: x.competitor, rows: x.data as Row[], fetchedAt: x.fetchedAt })),
+    links: byCompetitor("comp_links").filter((x) => keep.has(x.competitor.toLowerCase().replace(/^www\./, ""))) as CompetitorData["links"],
   };
 }
 

@@ -69,10 +69,10 @@ export const NAV: NavGroup[] = [
   {
     title: "SEO Research",
     items: [
-      { href: "/backlinks", label: "Backlinks", icon: Link2 },
       {
         href: "/competitors", label: "Competitors", icon: Swords,
         children: [
+          { href: "/competitors/setup", label: "Set up competitors", group: "Setup" },
           { href: "/competitors", label: "Competitor overview" },
           { href: "/competitors/quick-wins", label: "Quick wins", group: "Action plan" },
           { href: "/competitors/overview", label: "Overview", group: "Competitors" },
@@ -89,6 +89,8 @@ export const NAV: NavGroup[] = [
           { href: "/competitors/ai-answers", label: "AI answers" },
         ],
       },
+      // after Competitors: the backlink comparison and link gap use the chosen competitors
+      { href: "/backlinks", label: "Backlinks", icon: Link2 },
       { href: "/organic-keywords", label: "Organic Keywords", icon: ListOrdered },
       { href: "/keyword-research", label: "Keyword Research", icon: SearchCheck },
       { href: "/rank-tracking", label: "Rank Tracking", icon: TrendingUp },

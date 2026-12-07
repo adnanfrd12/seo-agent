@@ -49,6 +49,7 @@ const BLOCKS = {
   freshness: { id: null, category: null, search: "data freshness last sync updated" },
   dataforseo: { id: "dataforseo", category: "seo", search: "dataforseo backlinks keywords research spend budget balance daily limit automatic refresh" },
   anthropic: { id: "anthropic", category: "ai", search: "anthropic claude ai nova spend budget model usage" },
+  competitors: { id: null, category: "seo", search: "competitors set up setup rivals tracked keyword gap link gap backlinks" },
   jobs: { id: null, category: null, search: "automatic updates scheduled jobs sync queue cron" },
 } satisfies Record<string, FilterItem & { id: string | null }>;
 
@@ -94,12 +95,16 @@ export default async function IntegrationsPage({
   const owner = can.manageCredentials(orgRole);
   const showOrg = can.manageSettings(orgRole);
   const has = (...keys: string[]) => Boolean(cfg?.has(...keys));
-  const [orgData, { data: lbmResources }, { data: bingResources }] = await Promise.all([
+  const [orgData, { data: lbmResources }, { data: bingResources }, { data: compTarget }] = await Promise.all([
     // only for the status counts and the "start here" hint; the credentials themselves are in organization settings
     showOrg ? loadOrgIntegrations(admin, orgId, { owner }) : null,
     lbm ? supabase.from("integration_resources").select("id, external_id, display_name, is_selected, metadata").eq("connection_id", lbm.id) : { data: [] },
     bing ? supabase.from("integration_resources").select("external_id, is_selected").eq("connection_id", bing.id) : { data: [] },
+    supabase.from("research_targets").select("domain, competitors, competitors_excluded").eq("client_id", client.id).maybeSingle(),
   ]);
+  // Competitors: chosen in Set up competitors (never picked automatically)
+  const compGone = new Set(((compTarget?.competitors_excluded ?? []) as string[]).map((d) => d.toLowerCase()));
+  const competitors = ((compTarget?.competitors ?? []) as string[]).filter((d) => !compGone.has(d.toLowerCase()));
 
   const status = (data ?? {}) as Partial<Record<ProviderId, ProviderStatus>>;
   const canEdit = ["owner", "admin"].includes(client.role);
@@ -154,6 +159,7 @@ export default async function IntegrationsPage({
     dataforseo: { ...BLOCKS.dataforseo, status: orgStatus("dataforseo", ["DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"]) },
     anthropic: { ...BLOCKS.anthropic, status: orgStatus("anthropic", ["ANTHROPIC_API_KEY"]) },
     jobs: { ...BLOCKS.jobs, status: null },
+    competitors: { ...BLOCKS.competitors, status: competitors.length ? "configured" : "missing" },
   };
   const clientConnected = [...ORDER.map((p) => status[p]?.connection?.status === "connected"), bingConnected, lbmConnected, clarityConnected];
   const counts: ToolbarCount[] = [
@@ -238,6 +244,22 @@ export default async function IntegrationsPage({
               <Freshness title="Data freshness" sub="Search Console and Business Profile data lag a few days" rows={fresh} />
             </Filterable>
           )}
+
+          <Filterable item={blocks.competitors}>
+            <section className="mt-4 rounded-[10px] border border-border bg-surface p-5" aria-labelledby="competitors-title">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 id="competitors-title" className="text-base font-semibold">Competitors</h3>
+                  <p className="mt-1 text-sm text-secondary">
+                    {competitors.length ? <>Tracking {competitors.length}: {competitors.join(", ")}</> : <>Not set up. Nothing about competitors is loaded until you choose them.</>}
+                  </p>
+                </div>
+                <span className={competitors.length ? "text-sm font-medium text-positive" : "text-sm text-muted"}>{competitors.length ? "Set up" : "Not set up"}</span>
+              </div>
+              <div className="mt-3"><Link href="/competitors/setup" className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground hover:opacity-90">{competitors.length ? "Review or change competitors" : "Set up competitors"}</Link></div>
+              <p className="mt-3 text-xs text-muted">The setup reads your own keywords, checks who ranks for them on Google and in the map pack, and the AI stars its top picks. The Competitors screens and the Backlinks comparison use only the competitors you choose.</p>
+            </section>
+          </Filterable>
 
           <Filterable item={blocks.bing}>
             <section className="mt-4 rounded-[10px] border border-border bg-surface p-5" aria-labelledby="bing-title">

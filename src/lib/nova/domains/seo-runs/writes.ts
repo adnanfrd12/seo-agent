@@ -13,7 +13,7 @@ import { auditEstimate, loadAudit, loadAuditRender, RENDER_MODES } from "@/lib/d
 import { AUTO_SHARE, DEFAULT_DAILY_BUDGET, getSettings, PER_CLIENT_SHARE } from "@/lib/dataforseo/budget";
 import { dfsConfigured } from "@/lib/dataforseo/client";
 import { clientOrgId } from "@/lib/org/config";
-import { COMP_SPECS, pickTracked, type AutoCompetitor } from "@/lib/dataforseo/competitors";
+import { COMP_SPECS, NOT_SET_UP, pickTracked, type AutoCompetitor } from "@/lib/dataforseo/competitors";
 import { POSTS_EST, postTargets } from "@/lib/dataforseo/gbp-posts";
 import { LH_EST, lighthouseUrls } from "@/lib/dataforseo/lighthouse";
 import { GRID_POINT_EST, localIdentity, PROFILE_EST, REVIEWS_EST, type Profile } from "@/lib/dataforseo/local";
@@ -105,6 +105,7 @@ const runSeoResearch = write({
       if (!competitor) return { error: "Give the competitor's domain for a gap analysis, e.g. competitor.com." };
       if (competitor === t.domain) return { error: "Pick a competitor, not the client's own site." };
     }
+    if (a.kind === "competitors" && !pickTracked(t).length) return { error: NOT_SET_UP };
     const calls = await researchPlan(ctx, t, a.kind, a.force, competitor);
     const due = calls.filter((c) => !c.fresh), reused = calls.filter((c) => c.fresh);
     const all = calls.reduce((s, c) => s + c.est, 0);

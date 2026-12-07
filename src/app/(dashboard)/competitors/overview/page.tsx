@@ -18,7 +18,7 @@ function toolbar(m: Module, canEdit: boolean) {
   return (
     <OverviewToolbar scope={m.clientId} canEdit={canEdit} market={`${marketLabel(m.target.location_code)} · ${m.target.language_code}`}
       sites={S.map((s) => ({ domain: s.domain, name: s.name, color: s.color, own: s.own }))}
-      mode={m.target.competitor_mode} manual={m.target.competitors} excluded={m.target.competitors_excluded} suggestions={m.discovery.map((d) => String(d.dom))}
+      mode="manual" manual={m.target.competitors} excluded={m.target.competitors_excluded} suggestions={[]}
       data={{
         file: `competitor-overview-${S[0].domain}-${m.today}`, months: m.months,
         traffic: S.map((s) => ({ name: s.name, values: s.hEtv })), keywords: S.map((s) => ({ name: s.name, values: s.hKw })),
@@ -104,7 +104,7 @@ export default function CompetitorOverviewPage() {
               <Table cols={cols} rows={rows} facets={[{ k: "type", label: "Type" }, { k: "tracked", label: "Status" }]} />
               <details id="manage" className="mt-4 rounded-lg border border-border p-3">
                 <summary className="cursor-pointer text-sm font-medium">Manage competitors (track or swap, max 4 on these screens)</summary>
-                <div className="mt-3"><CompetitorManager canEdit={canEdit} mode={m.target.competitor_mode} manual={m.target.competitors} excluded={m.target.competitors_excluded} suggestions={m.discovery.map((d) => String(d.dom))} /></div>
+                <div className="mt-3"><CompetitorManager canEdit={canEdit} mode="manual" manual={m.target.competitors} excluded={m.target.competitors_excluded} suggestions={[]} /></div>
               </details>
             </Panel>
             </OvShow>

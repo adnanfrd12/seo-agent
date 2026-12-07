@@ -305,7 +305,7 @@ const EXACT: Record<string, [GroupId, string]> = {
   broken_backlinks: ["backlinks", "Broken backlinks"], referring_domains: ["backlinks", "Referring domains"], anchors: ["backlinks", "Anchor texts"],
   domain_pages: ["backlinks", "Linked pages"], link_gap: ["backlinks", "Link gap"],
   link_changes_is_new: ["backlinks", "Daily check: new backlinks"], link_changes_is_lost: ["backlinks", "Daily check: lost backlinks"],
-  competitors: ["competitors", "Competitor list"], competitors_auto: ["competitors", "Competitor discovery"], domain_overview: ["competitors", "Competitor overview"],
+  competitors: ["competitors", "Competitor list"], competitors_auto: ["competitors", "Competitor discovery"], comp_setup_serp: ["competitors", "Competitor setup: Google results"], comp_setup_traffic: ["competitors", "Competitor setup: traffic estimates"], domain_overview: ["competitors", "Competitor overview"],
   kw_gap: ["competitors", "Keyword gap"], kw_shared: ["competitors", "Shared keywords"], comp_pages: ["competitors", "Competitor top pages"],
   comp_links: ["competitors", "Competitor backlinks"], comp_history: ["competitors", "Competitor backlink history"],
   audit: ["audit", "Site audit crawl"], audit_detail: ["audit", "Site audit details"], lighthouse: ["lighthouse", "Lighthouse audit"],

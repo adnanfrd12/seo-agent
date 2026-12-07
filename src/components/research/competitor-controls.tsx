@@ -61,25 +61,21 @@ export function KeywordGapForm({ canEdit, suggestions }: { canEdit: boolean; sug
   );
 }
 
-/** Choose how competitors are picked, add your own, and hide ones that aren't real rivals. */
+/** The tracked competitors: add your own and remove ones that aren't real rivals (nothing is picked automatically). */
 export function CompetitorManager({ canEdit, mode, manual, excluded, suggestions }: {
   canEdit: boolean; mode: "auto" | "manual"; manual: string[]; excluded: string[]; suggestions: string[];
 }) {
   const { pending, run, note } = useRun();
-  const [m, setM] = useState(mode);
+  const m = "manual" as const; void mode;
   const [list, setList] = useState(manual);
   const [hidden, setHidden] = useState(excluded);
   const [draft, setDraft] = useState("");
-  const dirty = m !== mode || list.join() !== manual.join() || hidden.join() !== excluded.join();
+  const dirty = list.join() !== manual.join() || hidden.join() !== excluded.join();
   const add = (d: string) => { const v = d.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, ""); if (v.length > 3 && !list.includes(v)) setList([...list, v]); setHidden(hidden.filter((h) => h !== v)); setDraft(""); };
 
   return (
     <fieldset disabled={!canEdit || pending} className="space-y-4">
-      <div className="flex flex-wrap gap-3 text-sm">
-        {([["auto", "Automatic: your picks plus the strongest overlapping competitors"], ["manual", "Manual: only the competitors I list"]] as const).map(([v, label]) => (
-          <label key={v} className="flex items-start gap-2"><input type="radio" name="comp-mode" className="mt-1 accent-[var(--accent)]" checked={m === v} onChange={() => setM(v)} />{label}</label>
-        ))}
-      </div>
+      <p className="text-sm text-muted">Only the competitors listed here are tracked; nothing is picked automatically. <a href="/competitors/setup" className="text-accent hover:underline">Set up competitors</a> finds them for you.</p>
       <div>
         <p className="mb-1.5 text-sm font-medium">Competitors you track</p>
         <ul className="flex flex-wrap gap-1.5">
@@ -102,7 +98,7 @@ export function CompetitorManager({ canEdit, mode, manual, excluded, suggestions
       </div>
       {hidden.length > 0 && (
         <div>
-          <p className="mb-1.5 text-sm font-medium">Hidden from automatic picks</p>
+          <p className="mb-1.5 text-sm font-medium">Removed competitors</p>
           <ul className="flex flex-wrap gap-1.5">{hidden.map((d) => (
             <li key={d} className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2.5 py-1 text-xs text-muted">{d}
               <button type="button" onClick={() => setHidden(hidden.filter((x) => x !== d))} className="underline hover:text-foreground">restore</button></li>
