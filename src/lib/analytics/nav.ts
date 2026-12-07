@@ -40,6 +40,7 @@ export const NAV: NavGroup[] = [
           { href: "/search-console", label: "GSC overview" },
           { href: "/search-console/quick-wins", label: "Quick wins", group: "Action plan" },
           { href: "/search-console/overview", label: "Overview", group: "Performance" },
+          { href: "/search-console/performance", label: "Performance report" },
           { href: "/search-console/queries", label: "Queries and regex" },
           { href: "/search-console/pages", label: "Pages" },
           { href: "/search-console/watchlists", label: "Page watchlists" },
