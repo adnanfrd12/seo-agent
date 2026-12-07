@@ -9,7 +9,7 @@ import { filterStatusOf, type FilterItem, type FilterStatus } from "@/components
 import { platformById } from "@/config/platforms";
 import { getSession } from "@/lib/analytics/client-context";
 import { SyncAll } from "@/components/integrations/sync-all";
-import { syncOptions } from "@/lib/integrations/sync-options";
+import { syncOptions, toolSyncOptions } from "@/lib/integrations/sync-options";
 import { PROVIDER_META, type ProviderId } from "@/lib/integrations/providers";
 import { connectReadiness } from "@/lib/integrations/service";
 import { orgConfig } from "@/lib/org/config";
@@ -172,12 +172,15 @@ export default async function IntegrationsPage({
   ];
   const nothingConfigured = orgData ? !orgData.integrations.some((i) => !i.perClient && (i.status === "configured" || i.status === "partial")) : false;
 
-  const syncOpts = await syncOptions(admin, client.id, client.timezone ?? null).catch(() => []);
+  const lite = { id: client.id, name: client.name, timezone: client.timezone ?? null, role: client.role };
+  const syncOpts = await syncOptions(admin, lite).catch(() => []);
+  // the tool checks take a while: they stream into the menu instead of holding up the page
+  const toolOpts = toolSyncOptions(admin, lite).catch(() => []);
 
   return (
     <>
       <PageHeader title="Integrations" description="Connect each client's accounts. Data then syncs automatically; access is read-only."
-        action={<SyncAll canEdit={canEdit} options={syncOpts} />} />
+        action={<SyncAll canEdit={canEdit} options={syncOpts} tools={toolOpts} />} />
       {sp.connected && sp.connected in PROVIDER_META && (
         <p role="status" className="mb-4 rounded-lg bg-surface p-3 text-sm text-positive ring-1 ring-border">
           {PROVIDER_META[sp.connected as ProviderId].label} connected. Choose what to track below.

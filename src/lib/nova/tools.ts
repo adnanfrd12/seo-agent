@@ -27,6 +27,11 @@ for (const t of ALL) {
   BY_NAME.set(t.name, t);
 }
 export const toolNames = () => [...BY_NAME.keys()];
+/** A write tool by name (the Integrations "Sync all" menu reuses their prepare/execute for paid refreshes). */
+export const writeToolByName = (name: string): WriteTool | null => {
+  const t = BY_NAME.get(name);
+  return t?.kind === "write" ? t : null;
+};
 
 /** A pending action can be confirmed for this long; after that the data may have changed, so Nova asks again. */
 const PENDING_TTL_MS = 24 * 3600_000;
