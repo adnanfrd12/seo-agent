@@ -54,7 +54,13 @@ export const NAV: NavGroup[] = [
           { href: "/search-console/alerts", label: "Alerts and insights", group: "Monitor" },
         ],
       },
-      { href: "/business-profile", label: "Google Business Profile", icon: MapPin },
+      {
+        href: "/business-profile", label: "Google Business Profile", icon: MapPin,
+        children: [
+          { href: "/business-profile", label: "GBP overview" },
+          { href: "/business-profile/locations", label: "Locations" },
+        ],
+      },
       { href: "/bing", label: "Bing Webmaster", icon: Globe },
       { href: "/clarity", label: "Microsoft Clarity", icon: MousePointerClick },
       { href: "/social", label: "Social Media", icon: Share2 },

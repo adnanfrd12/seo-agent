@@ -14,11 +14,12 @@ import { resolveRange } from "@/lib/analytics/range";
 import { resourceOptions, resourceScope } from "@/lib/analytics/resource-scope";
 import { dailySeries, type TrendData } from "@/lib/analytics/trend";
 import { first, type SearchParams } from "@/lib/analytics/url";
-import { ExternalLink, MapPin } from "lucide-react";
+import { ExternalLink, List, MapPin } from "lucide-react";
+import Link from "next/link";
 import { shiftDays } from "@/lib/analytics/range";
 import { redirect } from "next/navigation";
 import { effectiveResources } from "@/lib/google/gbp-view";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { replyStatus } from "@/lib/google/gbp-reply";
 import { GbpSections } from "./gbp-sections";
 import { GeoGridSummary } from "@/components/geogrid/summary-card";
 import { LbmSections } from "./lbm-sections";
@@ -101,9 +102,20 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
         ]} />
   );
   const locationOptions = resourceOptions(visible, "All locations (combined)");
-  const filters = locationOptions && (
+  const locationsLink = (
+    <Link href="/business-profile/locations" className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-muted">
+      <List className="size-4" aria-hidden />All locations
+    </Link>
+  );
+  const filters = (
     <div className="mb-5 flex flex-wrap items-end gap-3">
-      <FilterSelect label="Location" name="location" value={scope.gbpPick?.id ?? ""} path={PATH} sp={sp} options={locationOptions} />
+      {locationOptions && <FilterSelect label="Location" name="location" value={scope.gbpPick?.id ?? ""} path={PATH} sp={sp} options={locationOptions} />}
+      {locationsLink}
+      {scope.gbpPick && (
+        <Link href={`/business-profile/locations/${scope.gbpPick.id}`} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-accent-foreground hover:opacity-90">
+          Location details
+        </Link>
+      )}
     </div>
   );
 
@@ -274,18 +286,4 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
       <AiScreenTools screen="business-profile" />
     </SourceScope>
   );
-}
-
-/**
- * Why replying to reviews from the dashboard isn't available, or null when it is: it needs the direct Google
- * connection with approved Business Profile API access (read with the service role, scoped to this client).
- */
-async function replyStatus(clientId: string): Promise<string | null> {
-  const { data: conn } = await createAdminClient().from("integration_connections").select("status, last_error").eq("client_id", clientId).eq("provider", "gbp").maybeSingle();
-  if (!conn) return "Replying from here needs the direct Google Business Profile connection (Integrations → Google Business Profile). Until then, reply in Google Business Profile.";
-  if (/quota 0|isn't approved|not approved/i.test(conn.last_error ?? "")) {
-    return "Replies will post from here once Google approves Business Profile API access for the Google Cloud project (pending). Until then, reply in Google Business Profile.";
-  }
-  if (conn.status !== "connected") return "The Google Business Profile connection needs attention (Integrations). Until it's fixed, reply in Google Business Profile.";
-  return null;
 }

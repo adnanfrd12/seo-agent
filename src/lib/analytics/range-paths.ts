@@ -15,5 +15,7 @@ const FIXED = new Set([
 
 export function isRangePath(path: string): boolean {
   if (ROOTS.has(path)) return true;
+  // a Business Profile location page follows the range too (its statistics); the locations list does not
+  if (path.startsWith("/business-profile/locations/")) return true;
   return (path.startsWith("/analytics/") || path.startsWith("/search-console/")) && !FIXED.has(path);
 }
