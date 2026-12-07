@@ -2,8 +2,9 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Download, Loader2, Search } from "lucide-react";
 import { fetchKeywordVolumes } from "@/app/(dashboard)/business-profile/actions";
+import { toCsv } from "@/lib/analytics/csv";
 import { cn } from "@/lib/utils";
 
 export type KeywordTrendRow = {
@@ -16,10 +17,13 @@ export type KeywordTrendRow = {
   hasVolume: boolean;
 };
 
+type M = { v: number | null; thr: number | null } | undefined;
 const nf = new Intl.NumberFormat("en-US");
-const cell = (m: { v: number | null; thr: number | null } | undefined) => (!m ? "—" : m.v != null ? nf.format(m.v) : m.thr != null ? `< ${nf.format(m.thr)}` : "—");
-const val = (m: { v: number | null; thr: number | null } | undefined) => (m ? m.v ?? m.thr ?? 0 : 0);
+const has = (m: M) => !!m && (m.v != null || m.thr != null);
+const cell = (m: M) => (!m ? "—" : m.v != null ? nf.format(m.v) : m.thr != null ? `< ${nf.format(m.thr)}` : "—");
+const val = (m: M) => (m ? m.v ?? m.thr ?? 0 : 0);
 const monthLabel = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+const PAGE_SIZES = [10, 25, 50, 100];
 
 /** Tiny line of one keyword's monthly values (thresholds drawn at their bound). */
 function Spark({ values, label }: { values: number[]; label: string }) {
@@ -33,9 +37,21 @@ function Spark({ values, label }: { values: number[]; label: string }) {
   );
 }
 
+/** A month's value with the month it belongs to, as "212 /Nov 2026". */
+function Insight({ m, month, strong }: { m: M; month: string | undefined; strong?: boolean }) {
+  if (!has(m) || !month) return <span className="text-faint">—</span>;
+  return (
+    <span className="whitespace-nowrap tabular-nums">
+      <span className={cn(strong ? "font-semibold text-foreground" : "text-secondary")}>{cell(m)}</span>
+      <span className="ml-1 text-xs text-muted">/{monthLabel(month)}</span>
+    </span>
+  );
+}
+
 /**
- * Search keywords that showed the profile: this month vs last month (and whether it appeared last month), the
- * monthly trend over every stored month, and Google search volume from DataForSEO beside it.
+ * Search impressions: the search keywords people used on Google Search and Maps when the profile showed up, month by
+ * month (Google publishes a month's keywords early in the next). Pick any stored month to see it against the month
+ * before, with every stored month as a trend line and Google search volume from DataForSEO beside it.
  */
 export function KeywordTrends({ months, rows, canEdit, missing, estimate, volumeAvailable }: {
   months: string[]; rows: KeywordTrendRow[]; canEdit: boolean;
@@ -44,72 +60,157 @@ export function KeywordTrends({ months, rows, canEdit, missing, estimate, volume
 }) {
   const router = useRouter();
   const [q, setQ] = useState("");
-  const [limit, setLimit] = useState(50);
+  const [monthIdx, setMonthIdx] = useState(months.length - 1);
+  const [size, setSize] = useState(10);
+  const [page, setPage] = useState(0);
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const list = useMemo(() => rows.filter((r) => !q || r.keyword.includes(q.trim().toLowerCase())), [rows, q]);
-  const cur = months.length - 1, prev = months.length - 2;
+  const cur = Math.min(Math.max(monthIdx, 0), months.length - 1), prev = cur - 1;
+
+  // keywords Google reported for the chosen month, most impressions first (then last month's)
+  const list = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return rows
+      .filter((r) => has(r.months[cur]) && (!needle || r.keyword.includes(needle)))
+      .sort((a, b) => val(b.months[cur]) - val(a.months[cur]) || val(b.months[prev]) - val(a.months[prev]) || a.keyword.localeCompare(b.keyword));
+  }, [rows, q, cur, prev]);
+  const pages = Math.max(1, Math.ceil(list.length / size));
+  const pg = Math.min(page, pages - 1);
+  const shown = list.slice(pg * size, pg * size + size);
+  const reset = () => setPage(0);
+
   const fetchNow = () => start(async () => {
     const r = await fetchKeywordVolumes(missing);
     setMsg(r.ok ? { ok: true, text: r.message } : { ok: false, text: r.error });
     if (r.ok) router.refresh();
   });
+  const exportCsv = () => {
+    const m = months[cur], p = months[prev];
+    const csv = toCsv(
+      ["Month", "Search keyword", "Impressions", `Previous month (${p ? monthLabel(p) : "—"})`, "Change", "Search volume"],
+      list.map((r) => {
+        const c = r.months[cur], o = r.months[prev];
+        return [monthLabel(m), r.keyword, cell(c), has(o) ? cell(o) : "", c?.v != null && o?.v != null ? c.v - o.v : "", r.volume ?? ""];
+      }),
+    );
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `search-impressions-${m}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  // page numbers around the current one: 1 … 4 5 6 … 81
+  const nums = [...new Set([0, pg - 1, pg, pg + 1, pages - 1].filter((n) => n >= 0 && n < pages))].sort((a, b) => a - b);
+  const navBtn = "inline-flex size-8 items-center justify-center rounded-lg border border-border text-secondary hover:bg-surface-muted disabled:opacity-40";
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search keywords…" aria-label="Search keywords"
-          className="w-full max-w-xs rounded-lg border border-border bg-surface px-3 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent" />
-        {canEdit && volumeAvailable && missing.length > 0 && (
-          <button type="button" onClick={fetchNow} disabled={pending}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-muted disabled:opacity-60">
-            {pending && <Loader2 className="size-4 animate-spin" />} Get search volume for {missing.length} keyword{missing.length === 1 ? "" : "s"} (about ${estimate.toFixed(3)})
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <label className="relative w-full max-w-xs">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" />
+          <input value={q} onChange={(e) => { setQ(e.target.value); reset(); }} placeholder="Search keywords…" aria-label="Search keywords"
+            className="h-9 w-full rounded-lg border border-border bg-surface pl-8 pr-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent" />
+        </label>
+        <select value={cur} onChange={(e) => { setMonthIdx(Number(e.target.value)); reset(); }} aria-label="Month"
+          className="h-9 rounded-lg border border-border bg-surface px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent">
+          {months.map((m, i) => ({ m, i })).reverse().map(({ m, i }) => <option key={m} value={i}>{monthLabel(m)}</option>)}
+        </select>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {canEdit && volumeAvailable && missing.length > 0 && (
+            <button type="button" onClick={fetchNow} disabled={pending}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-sm font-medium hover:bg-surface-muted disabled:opacity-60">
+              {pending && <Loader2 className="size-4 animate-spin" />} Get search volume for {missing.length} keyword{missing.length === 1 ? "" : "s"} (about ${estimate.toFixed(3)})
+            </button>
+          )}
+          <button type="button" onClick={exportCsv} disabled={!list.length}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-sm font-medium text-accent hover:bg-accent-soft disabled:opacity-50">
+            <Download className="size-4" />Export
           </button>
-        )}
+        </div>
       </div>
       {msg && <p role={msg.ok ? "status" : "alert"} className={cn("mb-2 text-sm", msg.ok ? "text-positive" : "text-negative")}>{msg.text}</p>}
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[44rem] text-sm">
-          <thead>
-            <tr className="text-left text-xs text-muted">
-              <th className="py-2 pr-3 font-medium">Keyword</th>
-              <th className="px-3 py-2 text-right font-medium">{months[cur] ? monthLabel(months[cur]) : "This month"}</th>
-              <th className="px-3 py-2 text-right font-medium">{months[prev] ? monthLabel(months[prev]) : "Last month"}</th>
-              <th className="px-3 py-2 text-right font-medium">Change</th>
-              <th className="px-3 py-2 font-medium" title={`Every stored month (${months.length})`}>Trend</th>
-              <th className="px-3 py-2 text-right font-medium" title="Average monthly Google searches (DataForSEO)">Search volume</th>
-              <th className="py-2 pl-3 font-medium">Volume trend</th>
+
+      <div className="overflow-x-auto rounded-xl border border-border">
+        <table className="w-full min-w-[48rem] text-sm">
+          <thead className="bg-surface-muted/60">
+            <tr className="text-left text-[11px] uppercase tracking-wide text-muted">
+              <th className="px-4 py-2.5 font-medium">Month</th>
+              <th className="px-3 py-2.5 font-medium">Search keyword</th>
+              <th className="px-3 py-2.5 font-medium" title={`Every stored month up to ${months[cur] ? monthLabel(months[cur]) : ""}`}>Trend</th>
+              <th className="px-3 py-2.5 font-medium">Past insight</th>
+              <th className="px-3 py-2.5 font-medium">Current insight</th>
+              <th className="px-4 py-2.5 text-right font-medium" title="Average monthly Google searches (DataForSEO)">Search volume</th>
             </tr>
           </thead>
           <tbody>
-            {list.slice(0, limit).map((r) => {
+            {shown.map((r) => {
               const c = r.months[cur], p = r.months[prev];
               const diff = c?.v != null && p?.v != null ? c.v - p.v : null;
+              const upTo = r.months.slice(0, cur + 1);
               return (
-                <tr key={r.keyword} className="border-t border-border">
-                  <td className="py-1.5 pr-3">
-                    <span className="break-words">{r.keyword}</span>
-                    {months.length > 1 && !r.inPrevious && <span className="ml-1.5 rounded bg-positive-soft px-1 py-0.5 text-[10px] font-medium text-positive">new</span>}
+                <tr key={r.keyword} className="border-t border-hairline hover:bg-surface-muted/40">
+                  <td className="whitespace-nowrap px-4 py-2.5 text-secondary">{monthLabel(months[cur])}</td>
+                  <td className="px-3 py-2.5">
+                    <span className="break-words font-medium">{r.keyword}</span>
+                    {prev >= 0 && !has(p) && <span className="ml-1.5 rounded bg-positive-soft px-1 py-0.5 text-[10px] font-medium text-positive">new</span>}
                   </td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{cell(c)}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-muted">{r.inPrevious ? cell(p) : "not shown"}</td>
-                  <td className={cn("px-3 py-1.5 text-right tabular-nums", diff == null ? "text-faint" : diff > 0 ? "text-positive" : diff < 0 ? "text-negative" : "text-muted")}>
-                    {diff == null ? "—" : `${diff > 0 ? "+" : ""}${nf.format(diff)}`}
+                  <td className="px-3 py-2.5">
+                    <span className="inline-flex items-center gap-2">
+                      <Spark values={upTo.map(val)} label={`${r.keyword}: ${upTo.map((m, i) => `${monthLabel(months[i])} ${cell(m)}`).join(", ")}`} />
+                      {diff != null && diff !== 0 && (
+                        <span className={cn("inline-flex items-center text-xs font-medium tabular-nums", diff > 0 ? "text-positive" : "text-negative")}>
+                          {diff > 0 ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />}{nf.format(Math.abs(diff))}
+                        </span>
+                      )}
+                    </span>
                   </td>
-                  <td className="px-3 py-1.5"><Spark values={r.months.map(val)} label={`${r.keyword}: ${r.months.map((m, i) => `${monthLabel(months[i])} ${cell(m)}`).join(", ")}`} /></td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{r.volume != null ? nf.format(r.volume) : r.hasVolume ? "no data" : "—"}</td>
-                  <td className="py-1.5 pl-3"><Spark values={r.volumeTrend} label={`${r.keyword} search volume, last 12 months`} /></td>
+                  <td className="px-3 py-2.5"><Insight m={p} month={months[prev]} /></td>
+                  <td className="px-3 py-2.5"><Insight m={c} month={months[cur]} strong /></td>
+                  <td className="px-4 py-2.5">
+                    <span className="flex items-center justify-end gap-2 tabular-nums">
+                      {r.volumeTrend.length > 1 && <Spark values={r.volumeTrend} label={`${r.keyword} search volume, last 12 months`} />}
+                      {r.volume != null ? nf.format(r.volume) : r.hasVolume ? <span className="text-muted">no data</span> : <span className="text-faint">—</span>}
+                    </span>
+                  </td>
                 </tr>
               );
             })}
+            {!shown.length && <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-muted">{q ? "No keyword matches this search." : "Google reported no keywords for this month."}</td></tr>}
           </tbody>
         </table>
       </div>
-      {list.length > limit && (
-        <button type="button" className="mt-3 text-sm font-medium text-accent" onClick={() => setLimit((n) => n + 100)}>Show more ({list.length - limit} left)</button>
-      )}
-      <p className="mt-2 text-xs text-muted">
-        Profile impressions per keyword come from Google Business Profile (monthly; “&lt; N” = a low count Google gives only as a threshold).
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+        <p className="text-secondary">
+          {list.length ? <>Showing {nf.format(pg * size + 1)} to {nf.format(Math.min(list.length, pg * size + size))} of {nf.format(list.length)} keywords</> : "No keywords"}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-secondary">Rows per page
+            <select value={size} onChange={(e) => { setSize(Number(e.target.value)); reset(); }}
+              className="h-8 rounded-lg border border-border bg-surface px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent">
+              {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <button type="button" aria-label="First page" disabled={pg === 0} onClick={() => setPage(0)} className={navBtn}><ChevronsLeft className="size-4" /></button>
+          <button type="button" aria-label="Previous page" disabled={pg === 0} onClick={() => setPage(pg - 1)} className={navBtn}><ChevronLeft className="size-4" /></button>
+          {nums.map((n, i) => (
+            <span key={n} className="flex items-center gap-2">
+              {i > 0 && n - nums[i - 1] > 1 && <span className="text-muted">…</span>}
+              <button type="button" onClick={() => setPage(n)} aria-current={n === pg ? "page" : undefined}
+                className={cn("inline-flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-sm tabular-nums", n === pg ? "bg-accent font-semibold text-accent-foreground" : "border border-border text-secondary hover:bg-surface-muted")}>
+                {n + 1}
+              </button>
+            </span>
+          ))}
+          <button type="button" aria-label="Next page" disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)} className={navBtn}><ChevronRight className="size-4" /></button>
+          <button type="button" aria-label="Last page" disabled={pg >= pages - 1} onClick={() => setPage(pages - 1)} className={navBtn}><ChevronsRight className="size-4" /></button>
+        </div>
+      </div>
+
+      <p className="mt-3 text-xs text-muted">
+        Impressions per keyword come from Google Business Profile: the number of unique people who searched the keyword and saw the profile that month
+        (“&lt; N” = a low count Google gives only as a threshold). Google publishes each month&apos;s keywords early in the next month.
         Search volume is Google&apos;s average monthly searches from DataForSEO{volumeAvailable ? ", refreshed at most every 30 days" : " (not configured)"}.
       </p>
     </div>

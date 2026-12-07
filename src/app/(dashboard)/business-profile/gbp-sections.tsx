@@ -129,6 +129,18 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
         </>
       )}
 
+      {kt.list.length > 0 && (
+        <section className={card} aria-labelledby="kw-trend-h" id="search-impressions">
+          <h2 id="kw-trend-h" className="mb-1 text-base font-semibold">Search impressions</h2>
+          <p className="mb-3 text-xs text-muted">
+            The search keywords people used on Google Search and Maps when this profile showed up, with how many people saw it for each keyword per month ·{" "}
+            {fmtInt(kt.list.length)} keywords over {kt.months.length} stored month{kt.months.length === 1 ? "" : "s"}, every month Google reported is kept
+          </p>
+          <KeywordTrends months={kt.months} rows={kwRowsOut} canEdit={canEdit} missing={missing} estimate={estimateCost(missing.length)} volumeAvailable={await dfsConfigured(clientId)} />
+          <SourceNote src={[...new Set(resources.map((r) => (r.source === "lbm" ? "lbm" : "gbp"))), "dfs"]} />
+        </section>
+      )}
+
       {info && <BusinessInfo info={info} />}
       {!info && resources.length > 1 && (
         <div className="grid gap-4 lg:grid-cols-2">{resources.map((r) => <BusinessInfo key={r.id} info={bizInfo(r)} />)}</div>
@@ -172,14 +184,6 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
         <SourceNote />
       </section>
 
-      {kt.list.length > 0 && (
-        <section className={card} aria-labelledby="kw-trend-h">
-          <h2 id="kw-trend-h" className="mb-1 text-base font-semibold">Search keywords: monthly trend and search volume</h2>
-          <p className="mb-3 text-xs text-muted">{fmtInt(kt.list.length)} keywords over {kt.months.length} stored month{kt.months.length === 1 ? "" : "s"} · every month Google reported is kept</p>
-          <KeywordTrends months={kt.months} rows={kwRowsOut} canEdit={canEdit} missing={missing} estimate={estimateCost(missing.length)} volumeAvailable={await dfsConfigured(clientId)} />
-          <SourceNote src={[...new Set(resources.map((r) => (r.source === "lbm" ? "lbm" : "gbp"))), "dfs"]} />
-        </section>
-      )}
     </div>
   );
 }
