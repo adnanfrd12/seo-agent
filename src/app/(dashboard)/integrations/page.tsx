@@ -9,7 +9,9 @@ import { Filterable, FilterEmpty, IntegrationsFilterProvider, IntegrationsToolba
 import { filterStatusOf, type FilterItem, type FilterStatus } from "@/components/integrations/org/types";
 import { platformById } from "@/config/platforms";
 import { getSession } from "@/lib/analytics/client-context";
+import { SetupChecklist } from "@/components/integrations/setup-checklist";
 import { SyncAll } from "@/components/integrations/sync-all";
+import { nextRun, readRun, readSchedule } from "@/lib/integrations/setup-run";
 import { syncOptions, toolSyncOptions } from "@/lib/integrations/sync-options";
 import { PROVIDER_META, type ProviderId } from "@/lib/integrations/providers";
 import { connectReadiness } from "@/lib/integrations/service";
@@ -204,6 +206,14 @@ export default async function IntegrationsPage({
   const syncOpts = await syncOptions(admin, lite).catch(() => []);
   // the tool checks take a while: they stream into the menu instead of holding up the page
   const toolOpts = toolSyncOptions(admin, lite).catch(() => []);
+  // first-time setup checklist: what is connected, the schedule, and the latest background run
+  const [schedule, setupRun] = await Promise.all([readSchedule(admin, client.id), readRun(admin, client.id).catch(() => null)]);
+  const connectSteps = [
+    ...ORDER.map((p) => ({ label: PROVIDER_META[p].label, done: status[p]?.connection?.status === "connected", detail: status[p]?.connection?.status ?? "not connected" })),
+    { label: "Bing Webmaster Tools", done: bingConnected, detail: bing?.status ?? "not connected" },
+    { label: "Local Brand Manager", done: lbmConnected, detail: lbm?.status ?? "not connected" },
+    { label: "Microsoft Clarity", done: clarityConnected, detail: clarity?.status ?? "not connected" },
+  ];
 
   return (
     <>
@@ -230,6 +240,9 @@ export default async function IntegrationsPage({
 
       <IntegrationsFilterProvider initialQ={(sp.q ?? "").slice(0, 100)} initialCategory={initialCategory} initialStatus={initialStatus}>
         <IntegrationsToolbar categories={categories} counts={counts} links={links}  />
+
+        <SetupChecklist canEdit={canEdit} connect={connectSteps} competitors={competitors} platforms={syncOpts} tools={toolOpts}
+          schedule={schedule} nextRun={nextRun(schedule)} initialRun={setupRun} />
 
         {owner && nothingConfigured && (
           <p className="mb-6 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[10px] border border-border bg-surface px-4 py-3 text-sm text-secondary">

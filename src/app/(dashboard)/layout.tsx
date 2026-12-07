@@ -15,6 +15,7 @@ import { HeaderContent, SidebarClient } from "@/components/layout/header-content
 import { BrandStyle } from "@/components/org/branding/brand-style";
 import { Nova } from "@/components/nova/nova";
 import { RouteSourceScope } from "@/components/dashboard/source";
+import { ScheduleTrigger } from "@/components/integrations/schedule-trigger";
 
 /** The active organization's display name and favicon in the browser tab (nothing set: SEO Insights). */
 export async function generateMetadata(): Promise<Metadata> {
@@ -102,6 +103,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <Suspense fallback={null}><RangeMemory /><NavProgress /></Suspense>
       <RouteSourceScope>{children}</RouteSourceScope>
     </AppShell>
+    {["owner", "admin"].includes(client.role) && <ScheduleTrigger clientId={client.id} />}
     <Nova firstName={user.fullName?.split(" ")[0] ?? null} clientName={client.name} canEdit={["owner", "admin"].includes(client.role)} />
     </>
   );
