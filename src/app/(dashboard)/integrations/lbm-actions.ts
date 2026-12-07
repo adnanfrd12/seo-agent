@@ -80,8 +80,8 @@ export async function lbmLocations(): Promise<{ ok: true; locations: LbmLocation
 
 /** Saves the chosen locations as this client's Business Profile resources and imports their data. */
 export async function selectLbmLocations(picks: { id: string; gbpId: string; name: string }[]): Promise<Result> {
-  const parsed = z.array(z.object({ id: z.string().min(1).max(40), gbpId: z.string().regex(/^\d+$/), name: z.string().max(300) })).max(50).safeParse(picks);
-  if (!parsed.success) return { ok: false, error: "Invalid selection." };
+  const parsed = z.array(z.object({ id: z.string().min(1).max(40), gbpId: z.string().regex(/^\d+$/), name: z.string().max(300) })).max(1).safeParse(picks);
+  if (!parsed.success) return { ok: false, error: "Choose one location: each client tracks a single Local Brand Manager location." };
   const { client, allowed } = await adminClient();
   if (!allowed) return { ok: false, error: "Only owners and admins can manage integrations." };
   const { admin, conn } = await connection(client.id);

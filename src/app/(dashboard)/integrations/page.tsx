@@ -115,7 +115,10 @@ export default async function IntegrationsPage({
   const clarityConnected = clarity?.status === "connected";
   const lbmConnected = lbm?.status === "connected";
   const lbmSelected = (lbmResources ?? []).filter((r) => r.is_selected)
-    .map((r) => ({ lbmId: String((r.metadata as { lbm_id?: string })?.lbm_id ?? ""), name: r.display_name ?? "" }));
+    .map((r) => {
+      const m = (r.metadata ?? {}) as { lbm_id?: string; address?: string | null; lbm_location?: { address?: string | null } };
+      return { lbmId: String(m.lbm_id ?? ""), name: r.display_name ?? "", address: m.address ?? m.lbm_location?.address ?? null };
+    });
   const bingConnected = bing?.status === "connected";
   const bingSelected = (bingResources ?? []).filter((r) => r.is_selected).map((r) => r.external_id);
   const siteHints = [...(status.gsc?.resources ?? []).map((r) => r.external_id.replace(/^sc-domain:/, "")), ...(status.ga4?.resources ?? []).map((r) => r.display_name ?? "")];

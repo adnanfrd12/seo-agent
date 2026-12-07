@@ -75,8 +75,8 @@ export async function bingSites(): Promise<{ ok: true; sites: BingSiteOption[] }
 
 /** Saves the chosen site(s) for this client and imports all available history. */
 export async function selectBingSites(urls: string[]): Promise<Result> {
-  const parsed = z.array(z.url().max(500)).max(20).safeParse(urls);
-  if (!parsed.success) return { ok: false, error: "Invalid selection." };
+  const parsed = z.array(z.url().max(500)).max(1).safeParse(urls);
+  if (!parsed.success) return { ok: false, error: "Choose one site: each client tracks a single Bing site." };
   const { client, allowed } = await adminClient();
   if (!allowed) return { ok: false, error: "Only owners and admins can manage integrations." };
   const { admin, conn } = await connection(client.id);

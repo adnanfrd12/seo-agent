@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, CircleSlash, Loader2, RefreshCw } from "lucide-react";
 import { platformByProvider } from "@/config/platforms";
 import { ConsentPanel } from "@/components/integrations/consent-panel";
+import { LockedChoice } from "@/components/integrations/locked-choice";
 import { ConfirmButton } from "@/components/dashboard/dialog";
 import { PROVIDER_META, type ProviderId } from "@/lib/integrations/providers";
 import { cn } from "@/lib/utils";
@@ -53,9 +54,9 @@ export function IntegrationCard({
   // the consent panel is shown before leaving for Google's consent screen
   const [consent, setConsent] = useState(false);
   const entry = platformByProvider(provider);
-  const [picked, setPicked] = useState<Set<string>>(
-    new Set(status.resources.filter((r) => r.is_selected).map((r) => r.id)),
-  );
+  // one item per provider: chosen with a radio, then locked until an owner or admin chooses "Change selection"
+  const [picked, setPicked] = useState<string | null>(status.resources.find((r) => r.is_selected)?.id ?? null);
+  const [editing, setEditing] = useState(false);
 
   // synchronous guard: state updates are async, so a fast double click could otherwise send two requests
   const inFlight = useRef(false);
@@ -96,10 +97,12 @@ export function IntegrationCard({
     else inFlight.current = false;
   }
   async function save() {
-    const json = await call("select", { resourceIds: [...picked] });
+    if (!picked) return;
+    const json = await call("select", { resourceIds: [picked] });
     if (json) {
+      setEditing(false);
       setMessage(
-        json.queued > 0 ? "Saved. Import queued: recent data first, then older history in the background." : "Saved.",
+        json.queued > 0 ? "Saved. Sync started: recent data first, then older history in the background." : "Saved.",
       );
       router.refresh();
     }
@@ -126,8 +129,9 @@ export function IntegrationCard({
   const Badge = badge.icon;
 
   const selected = status.resources.filter((r) => r.is_selected);
-  const dirty =
-    picked.size !== selected.length || selected.some((r) => !picked.has(r.id));
+  const dirty = picked !== null && (selected.length !== 1 || selected[0].id !== picked);
+  const locked = selected.length > 0 && !editing;
+  const nameOf = (r: ResourceRow) => r.display_name ?? r.external_id;
 
   return (
     <section className="flex min-w-0 flex-col gap-4 rounded-[10px] border border-border bg-surface p-5" aria-labelledby={`${provider}-title`}>
@@ -148,7 +152,8 @@ export function IntegrationCard({
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
             <dt className="text-muted">Account</dt>
             <dd className="truncate">{conn?.account_email ?? (state === "connected" ? "Connected (email not provided)" : "—")}</dd>
-            <dt className="text-muted">Tracking</dt>
+            {/* while connected and saved, the tracked item is listed below instead */}
+            {!(state === "connected" && locked) && <><dt className="text-muted">Tracking</dt>
             <dd className="truncate">
               {selected.length ? selected.map((r) => {
                 const name = r.display_name ?? r.external_id;
@@ -156,7 +161,7 @@ export function IntegrationCard({
                 const where = notes?.[r.id]?.split(" · ")[0];
                 return selected.filter((o) => (o.display_name ?? o.external_id) === name).length > 1 && where ? `${name} (${where})` : name;
               }).join(", ") : "Nothing selected"}
-            </dd>
+            </dd></>}
             <dt className="text-muted">Last sync</dt>
             <dd>
               {conn?.last_synced_at ? new Date(conn.last_synced_at).toLocaleString() : "Never"}
@@ -170,10 +175,16 @@ export function IntegrationCard({
             </p>
           )}
 
-          {state === "connected" && (
+          {state === "connected" && locked && (
+            <LockedChoice noun={meta.resourceNoun} canEdit={canEdit} disabled={busy !== null}
+              items={selected.map((r) => ({ key: r.id, name: nameOf(r), sub: [notes?.[r.id], r.timezone].filter(Boolean).join(" · ") || null }))}
+              onChange={() => { setPicked(selected[0]?.id ?? null); setEditing(true); }} />
+          )}
+
+          {state === "connected" && !locked && (
             <fieldset className="min-w-0 space-y-1.5" disabled={!canEdit}>
               <legend className="mb-1 text-sm font-medium">
-                Choose {meta.resourceNoun}s to track
+                Choose the {meta.resourceNoun} to track
               </legend>
               {status.resources.length === 0 ? (
                 <p className="text-sm text-muted">No {meta.resourceNoun}s were found for this Google account.</p>
@@ -183,19 +194,14 @@ export function IntegrationCard({
                     <li key={r.id}>
                       <label className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-surface-muted">
                         <input
-                          type="checkbox"
+                          type="radio"
+                          name={`${provider}-resource`}
                           className="size-4 accent-[var(--accent)]"
-                          checked={picked.has(r.id)}
-                          onChange={(e) =>
-                            setPicked((prev) => {
-                              const next = new Set(prev);
-                              if (e.target.checked) next.add(r.id); else next.delete(r.id);
-                              return next;
-                            })
-                          }
+                          checked={picked === r.id}
+                          onChange={() => setPicked(r.id)}
                         />
                         <span className="min-w-0">
-                          <span className="block truncate">{r.display_name ?? r.external_id}</span>
+                          <span className="block truncate">{nameOf(r)}</span>
                           {notes?.[r.id] && <span className="block truncate text-xs text-muted" title={notes[r.id]}>{notes[r.id]}</span>}
                         </span>
                         {r.timezone && <span className="ml-auto shrink-0 text-xs text-muted">{r.timezone}</span>}
@@ -204,11 +210,18 @@ export function IntegrationCard({
                   ))}
                 </ul>
               )}
-              {dirty && (
-                <button type="button" className={btnPrimary} onClick={save} disabled={busy !== null}>
-                  {busy === "select" && <Loader2 className="size-4 animate-spin" />} Save selection
-                </button>
-              )}
+              {!canEdit && <p className="text-xs text-muted">Only owners and admins can choose.</p>}
+              <div className="flex flex-wrap items-center gap-2">
+                {canEdit && status.resources.length > 0 && (
+                  <button type="button" className={btnPrimary} onClick={save} disabled={busy !== null || !dirty}>
+                    {busy === "select" && <Loader2 className="size-4 animate-spin" />} Save selection
+                  </button>
+                )}
+                {editing && (
+                  <button type="button" className={btn} onClick={() => { setEditing(false); setPicked(selected[0]?.id ?? null); }} disabled={busy !== null}>Cancel</button>
+                )}
+                {canEdit && !selected.length && <span className="text-xs text-muted">Saving starts the first sync.</span>}
+              </div>
             </fieldset>
           )}
 

@@ -299,16 +299,16 @@ export const syncTools: NovaTool[] = [
 
   write({
     name: "select_tracked_items",
-    description: "Choose what a connected source tracks, replacing the current selection: GA4 properties, Search Console sites, Google Business Profile locations, Bing sites or Local Brand Manager locations (ids from get_data_sync_status choices_for). Starts an import.",
+    description: "Choose what a connected source tracks, replacing the current selection: one GA4 property, Search Console site, Google Business Profile location, Bing site or Local Brand Manager location per client (ids from get_data_sync_status choices_for). Changing an existing choice should be rare: tell the user the old one stops syncing. Starts an import.",
     schema: z.object({
       source: z.enum(TRACK_KEYS),
-      items: z.array(z.string().trim().min(1).max(500)).min(1).max(50).describe("ids from choices_for (Bing: the site URLs)"),
+      items: z.array(z.string().trim().min(1).max(500)).min(1).max(1).describe("one id from choices_for (Bing: the site URL)"),
     }),
     async prepare(ctx, i) {
       const d = await integrations(ctx.admin, ctx.client.id);
       const c = await choices(ctx.admin, ctx.client.id, d, i.source);
       const chosen = pick(c.choices, i.items, i.source);
-      if (i.source === "bing" && chosen.length > 20) return { error: "Bing can track at most 20 sites per client." };
+      if (chosen.length > 1) return { error: "Each client tracks one item per source: pick a single one." };
       const before = c.choices.filter((x) => x.tracked);
       const same = before.length === chosen.length && chosen.every((x) => x.tracked);
       if (same) return { error: `Already tracking exactly ${chosen.map((x) => x.name).join(", ")}: nothing to change.` };
@@ -320,10 +320,10 @@ export const syncTools: NovaTool[] = [
       ];
       const ids = chosen.map((x) => x.id);
       if (i.source === "business_profile") {
-        // the Google selection save clears every Business Profile location, so Local Brand Manager ones are passed along to keep them
+        // the Google selection save only touches the Google connection's locations: Local Brand Manager ones stay as they are
         const google = conn(d, "gbp")!;
         const viaLbm = d.res.filter((r) => r.provider === "gbp" && r.is_selected && r.connection_id !== google.id && !ids.includes(r.id));
-        if (viaLbm.length) { ids.push(...viaLbm.map((r) => r.id)); lines.push(`Local Brand Manager locations stay tracked: ${viaLbm.map(nameOf).join(", ")}`); }
+        if (viaLbm.length) lines.push(`Local Brand Manager locations stay tracked: ${viaLbm.map(nameOf).join(", ")}`);
       }
       const history = { ga4: "the last 90 days now, then older history in the background (up to 5 years)", search_console: "the last 90 days now, then older history in the background (up to 16 months)", business_profile: "the last 90 days now, then older history in the background (up to 18 months)", bing: "all the history Bing keeps (about 16 months), in about a minute", local_brand_manager: "performance, keywords, reviews and rankings, in about a minute" }[i.source];
       lines.push(`Imports ${history}.`, "Items no longer selected stop syncing; their stored data isn't deleted.");

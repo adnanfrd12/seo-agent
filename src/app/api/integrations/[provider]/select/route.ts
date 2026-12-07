@@ -16,7 +16,10 @@ export async function POST(request: NextRequest, { params }: Ctx) {
     const { client } = await requireAdmin();
     const parsed = body.safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw new HttpError(400, "resourceIds must be a list of ids");
-    const result = await selectResources(client.id, provider, [...new Set(parsed.data.resourceIds)]);
+    const ids = [...new Set(parsed.data.resourceIds)];
+    // one property, site or location per client
+    if (ids.length > 1) throw new HttpError(400, "Choose one: each client tracks a single item per integration.");
+    const result = await selectResources(client.id, provider, ids);
     after(() => processQueue().catch((e) => console.error("worker failed:", e instanceof Error ? e.message : e)));
     return NextResponse.json(result);
   } catch (e) {
