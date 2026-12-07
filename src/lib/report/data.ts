@@ -331,7 +331,8 @@ type ClarityRow = { metric_date: string; dimension: string; value: string; metri
  * recent stored days, flagged with `outsideRange` so the report says which dates it shows.
  */
 async function loadClarity(supabase: SupabaseClient, clientId: string, range: { start: string; end: string }) {
-  const cols = "metric_date, dimension, value, metric, count, raw";
+  // only the three numbers used from the large raw JSON (reading all of raw made this the slowest read on the Overview)
+  const cols = "metric_date, dimension, value, metric, count, tsc:raw->totalSessionCount, asd:raw->averageScrollDepth, act:raw->activeTime";
   let outsideRange = false;
   // all rows (the API returns at most 1,000 per request, whatever .limit() says)
   const read = (from: string, to: string) => pagedRows((f, t) => supabase.from("clarity_behavior_metrics").select(cols)
@@ -346,7 +347,8 @@ async function loadClarity(supabase: SupabaseClient, clientId: string, range: { 
       ({ data, error } = await read(from, latest.metric_date));
     }
   }
-  const rows = (data ?? []) as ClarityRow[];
+  const rows = ((data ?? []) as (Omit<ClarityRow, "raw"> & { tsc: unknown; asd: unknown; act: unknown })[])
+    .map(({ tsc, asd, act, ...r }) => ({ ...r, raw: { totalSessionCount: tsc, averageScrollDepth: asd, activeTime: act } })) as ClarityRow[];
   if (error || rows.length === 0) return null;
   const totals: Record<string, number> = {};
   const pages = new Map<string, number>();

@@ -2,6 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     { "name": "seo-agent-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 3000 },
+    { "name": "seo-agent-dev-timing", "runtimeExecutable": "cmd", "runtimeArgs": ["/c", "set DB_TIMING=1&& npm run dev"], "port": 3000 },
     { "name": "seo-agent-prod", "runtimeExecutable": "npm", "runtimeArgs": ["run", "start"], "port": 3000 }
   ]
 }

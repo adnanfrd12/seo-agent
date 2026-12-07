@@ -79,7 +79,7 @@ export function ClientSwitcher({ clients, activeId, lastSyncedAt }: {
           </ul>
           <div className="border-t border-border p-2">
             {creating ? (
-              <form onSubmit={(e) => { e.preventDefault(); run(() => createAndSwitchClient(name)); }} className="space-y-2">
+              <form onSubmit={(e) => { e.preventDefault(); if (!pending) run(() => createAndSwitchClient(name)); }} className="space-y-2">
                 <input autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="Client name"
                   aria-label="New client name"
                   className="w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent" />

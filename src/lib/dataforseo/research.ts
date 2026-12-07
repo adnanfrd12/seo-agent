@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { clientOrgId } from "@/lib/org/config";
@@ -439,7 +440,21 @@ const hostOf = (u: string | null | undefined) => {
 
 /** The client's research domain: the saved target, else the Bing / Search Console / Business Profile website. */
 export type TargetRow = Target & { auto_refresh: boolean; competitors: string[]; competitors_excluded: string[]; competitor_mode: "auto" | "manual" };
-export async function resolveTarget(admin: SupabaseClient, clientId: string): Promise<TargetRow | null> {
+/**
+ * One read per request: a page and its sections asked for the research target up to 7 times. Writers change it
+ * through server actions, which re-render, so a request never sees its own stale copy. (Outside a React request,
+ * e.g. in cron jobs, React's cache simply calls through.)
+ */
+export function resolveTarget(admin: SupabaseClient, clientId: string): Promise<TargetRow | null> {
+  const slot = targetSlot(clientId);
+  // a failed read isn't kept for the rest of the request
+  return (slot.p ??= readTarget(admin, clientId).catch((e) => { slot.p = null; throw e; }));
+}
+// keyed by the client only: callers pass different Supabase clients for the same (already authorized) client
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- the argument is the cache key
+const targetSlot = cache((_clientId: string) => ({ p: null as Promise<TargetRow | null> | null }));
+
+async function readTarget(admin: SupabaseClient, clientId: string): Promise<TargetRow | null> {
   const full = await admin.from("research_targets").select("domain, location_code, language_code, auto_refresh, competitors, competitors_excluded, competitor_mode").eq("client_id", clientId).maybeSingle();
   // before migration 18 the two newest columns don't exist: fall back so everything else keeps working
   const t = full.error

@@ -33,6 +33,9 @@ export async function createAndSwitchClient(name: string): Promise<{ ok: boolean
     return { ok: false, error: "Only organization owners and admins can create clients. Ask one of them to add it." };
   }
   const admin = createAdminClient();
+  // a second click (or a slow refresh) must not create the same client twice
+  const { data: same } = await admin.from("clients").select("id").eq("organization_id", organization.id).is("archived_at", null).ilike("name", parsed.data.replace(/[%_\\]/g, (c) => `\\${c}`)).limit(1);
+  if (same?.length) return { ok: false, error: `A client named "${parsed.data}" already exists. Pick it from the list, or use a different name.` };
   const r = await createOrgClient(await createClient(), admin, organization.id, { userId: user.id, role: organization.role },
     { name: parsed.data, ...(await orgClientDefaults(admin, organization.id)) });
   if (!r.ok) return { ok: false, error: r.error };

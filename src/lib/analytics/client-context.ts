@@ -2,7 +2,6 @@ import "server-only";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { memo } from "@/lib/memo";
 import { firstAllowedHref, pageAllowed } from "@/lib/org/pages";
 import { createClient } from "@/lib/supabase/server";
 
@@ -51,9 +50,10 @@ export const getSession = cache(async () => {
   if (!claims?.sub) redirect("/login");
   const user = { id: claims.sub, email: typeof claims.email === "string" ? claims.email : "" };
 
-  // memberships and profile change rarely: reused for a minute (RLS still checks every data read)
+  // read fresh on every request (one parallel round trip): a cached list hid a client created on another server
+  // instance for up to a minute, so it looked like the create had failed and it was created twice
   const [{ memberships, orgs, visible, profile }, cookieStore] = await Promise.all([
-    memo(`session|${user.id}`, 60_000, async () => {
+    (async () => {
       const [m, o, v, p] = await Promise.all([
         supabase.from("client_members").select("client_id, role, created_at").eq("user_id", user.id).order("created_at"),
         supabase.from("organization_members").select("role, status, organizations(id, name, enabled_pages)").eq("user_id", user.id).eq("status", "active"),
@@ -64,7 +64,7 @@ export const getSession = cache(async () => {
       if (m.error) throw m.error;
       if (v.error) throw v.error;
       return { memberships: m.data, orgs: o.data ?? [], visible: v.data as (ClientRow & { created_at: string })[], profile: p.data };
-    }),
+    })(),
     cookies(),
   ]);
 

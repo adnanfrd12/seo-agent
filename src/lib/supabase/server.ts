@@ -1,6 +1,7 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { timedFetch } from "./timing";
 
 /**
  * Per-request Supabase client acting as the signed-in user (RLS applies).
@@ -13,7 +14,7 @@ export async function createClient(headers?: Record<string, string>) {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
     {
-      ...(headers && Object.keys(headers).length > 0 ? { global: { headers } } : {}),
+      global: { ...(headers && Object.keys(headers).length > 0 ? { headers } : {}), ...(timedFetch() ? { fetch: timedFetch() } : {}) },
       cookies: {
         getAll: () => cookieStore.getAll(),
         setAll(list) {
