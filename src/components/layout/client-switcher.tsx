@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Building2, Check, ChevronsUpDown, Loader2, Plus } from "lucide-react";
+import { Building2, Check, ChevronsUpDown, LayoutGrid, Loader2, Plus } from "lucide-react";
 import { createAndSwitchClient, setActiveClient } from "@/app/(dashboard)/client-actions";
 import { cn } from "@/lib/utils";
 
@@ -60,6 +61,15 @@ export function ClientSwitcher({ clients, activeId, lastSyncedAt }: {
 
       {open && (
         <div className="absolute left-0 z-40 mt-1.5 w-[260px] overflow-hidden rounded-lg border border-border bg-surface shadow-[0_12px_32px_-12px_rgb(0_0_0/0.25)]">
+          {clients.length > 1 && (
+            // pinned: every client of the organization on one page
+            <div className="border-b border-border p-1">
+              <Link href="/all-clients" onClick={() => setOpen(false)}
+                className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] font-medium outline-none hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-accent">
+                <LayoutGrid className="size-4 text-accent" aria-hidden /> All clients overview
+              </Link>
+            </div>
+          )}
           <p className="px-3 pb-1 pt-2.5 text-[11px] font-medium text-faint">Clients</p>
           <ul role="listbox" aria-label="Clients" className="max-h-72 overflow-y-auto p-1">
             {clients.map((c) => (
