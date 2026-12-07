@@ -95,12 +95,14 @@ export default async function IntegrationsPage({
   const owner = can.manageCredentials(orgRole);
   const showOrg = can.manageSettings(orgRole);
   const has = (...keys: string[]) => Boolean(cfg?.has(...keys));
-  const [orgData, { data: lbmResources }, { data: bingResources }, { data: compTarget }] = await Promise.all([
+  const [orgData, { data: lbmResources }, { data: bingResources }, { data: compTarget }, { data: gbpMeta }] = await Promise.all([
     // only for the status counts and the "start here" hint; the credentials themselves are in organization settings
     showOrg ? loadOrgIntegrations(admin, orgId, { owner }) : null,
     lbm ? supabase.from("integration_resources").select("id, external_id, display_name, is_selected, metadata").eq("connection_id", lbm.id) : { data: [] },
     bing ? supabase.from("integration_resources").select("external_id, is_selected").eq("connection_id", bing.id) : { data: [] },
     supabase.from("research_targets").select("domain, competitors, competitors_excluded").eq("client_id", client.id).maybeSingle(),
+    // address and store code of each Business Profile location, so same-named locations can be told apart
+    supabase.from("integration_resources").select("id, metadata").eq("client_id", client.id).eq("provider", "gbp"),
   ]);
   // Competitors: chosen in Set up competitors (never picked automatically)
   const compGone = new Set(((compTarget?.competitors_excluded ?? []) as string[]).map((d) => d.toLowerCase()));
@@ -124,8 +126,12 @@ export default async function IntegrationsPage({
   // Google locations also tracked through LBM: the Google data is used once it arrives (one source per location)
   const locId = (ext: string) => ext.replace(/^.*locations\//, "");
   const lbmTracked = new Set((lbmResources ?? []).filter((r) => r.is_selected).map((r) => locId(r.external_id)));
-  const gbpNotes = Object.fromEntries((status.gbp?.resources ?? []).filter((r) => lbmTracked.has(locId(r.external_id)))
-    .map((r) => [r.id, "Also tracked via Local Brand Manager"]));
+  const gbpWhere = new Map((gbpMeta ?? []).map((r) => {
+    const m = (r.metadata ?? {}) as { address?: string | null; store_code?: string | null };
+    return [r.id as string, [m.address, m.store_code ? `Store code ${m.store_code}` : null].filter(Boolean).join(" · ")];
+  }));
+  const gbpNotes = Object.fromEntries((status.gbp?.resources ?? []).map((r) => [r.id,
+    [gbpWhere.get(r.id) || "No address", lbmTracked.has(locId(r.external_id)) ? "Also tracked via Local Brand Manager" : null].filter(Boolean).join(" · ")]));
   // a connection that already exists stays manageable (disconnect, sync) whatever the settings say
   const ready = (p: ProviderId) => readiness?.[p].ready !== false || Boolean(status[p]?.connection && status[p]!.connection!.status !== "disconnected");
   // Business Profile connects with the organization's own Google Cloud OAuth client

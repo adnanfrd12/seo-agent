@@ -150,7 +150,12 @@ export function IntegrationCard({
             <dd className="truncate">{conn?.account_email ?? (state === "connected" ? "Connected (email not provided)" : "—")}</dd>
             <dt className="text-muted">Tracking</dt>
             <dd className="truncate">
-              {selected.length ? selected.map((r) => r.display_name ?? r.external_id).join(", ") : "Nothing selected"}
+              {selected.length ? selected.map((r) => {
+                const name = r.display_name ?? r.external_id;
+                // same-named locations: add where each one is
+                const where = notes?.[r.id]?.split(" · ")[0];
+                return selected.filter((o) => (o.display_name ?? o.external_id) === name).length > 1 && where ? `${name} (${where})` : name;
+              }).join(", ") : "Nothing selected"}
             </dd>
             <dt className="text-muted">Last sync</dt>
             <dd>
@@ -191,7 +196,7 @@ export function IntegrationCard({
                         />
                         <span className="min-w-0">
                           <span className="block truncate">{r.display_name ?? r.external_id}</span>
-                          {notes?.[r.id] && <span className="block truncate text-xs text-muted">{notes[r.id]}</span>}
+                          {notes?.[r.id] && <span className="block truncate text-xs text-muted" title={notes[r.id]}>{notes[r.id]}</span>}
                         </span>
                         {r.timezone && <span className="ml-auto shrink-0 text-xs text-muted">{r.timezone}</span>}
                       </label>

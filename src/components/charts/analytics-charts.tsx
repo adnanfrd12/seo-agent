@@ -92,6 +92,8 @@ export function CompareBars({ title, sub, rows, valueLabel, empty = "No data for
 }) {
   const max = Math.max(1, ...rows.flatMap((r) => [r.current, r.previous ?? 0]));
   const hasPrev = rows.some((r) => r.previous != null);
+  // hover or keyboard focus shows a card with this period, the previous one and the difference
+  const [hover, setHover] = useState<number | null>(null);
   return (
     <section className={cn("min-w-0 rounded-[10px] border border-border bg-surface", fill && "flex flex-1 flex-col")} aria-label={title}>
       <header className="flex flex-wrap items-start justify-between gap-2 border-b border-hairline px-4 py-3 sm:px-5">
@@ -106,10 +108,21 @@ export function CompareBars({ title, sub, rows, valueLabel, empty = "No data for
           <>
             {hasPrev && <Legend items={[{ label: "This period", color: "var(--series)" }, { label: "Previous period", color: "var(--series-prev)" }]} />}
             <ul className={cn(fill ? "flex flex-1 flex-col justify-between gap-3" : "space-y-3", hasPrev && "mt-3")}>
-              {rows.map((r) => {
+              {rows.map((r, i) => {
                 const change = r.previous ? ((r.current - r.previous) / r.previous) * 100 : null;
                 return (
-                  <li key={r.label} className="text-[13px]" title={`${r.label}: ${nf.format(r.current)}${r.previous != null ? ` (previous ${nf.format(r.previous)})` : ""}`}>
+                  <li key={r.label} tabIndex={0} aria-label={`${r.label}: ${nf.format(r.current)}${r.previous != null ? `, previous ${nf.format(r.previous)}` : ""}`}
+                    className={cn("relative -mx-1.5 rounded-md px-1.5 py-0.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent", hover === i && "bg-surface-muted")}
+                    onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(i)} onBlur={() => setHover(null)}>
+                    {hover === i && (
+                      <div role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 w-max max-w-64 -translate-x-1/2 rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs shadow-md">
+                        <p className="font-medium">{r.label}</p>
+                        <p className="tabular-nums"><span className="text-muted">This period:</span> {nf.format(r.current)} {valueLabel.toLowerCase()}</p>
+                        {r.previous != null && <p className="tabular-nums"><span className="text-muted">Previous period:</span> {nf.format(r.previous)}</p>}
+                        {r.previous != null && <p className={cn("tabular-nums", r.current - r.previous > 0 ? "text-positive" : r.current - r.previous < 0 ? "text-negative" : "text-muted")}>
+                          {r.current - r.previous > 0 ? "+" : ""}{nf.format(r.current - r.previous)}{change != null ? ` (${change > 0 ? "+" : ""}${nf.format(change)}%)` : ""}</p>}
+                      </div>
+                    )}
                     <div className="flex justify-between gap-3">
                       <span className="truncate">{r.label}</span>
                       <span className="shrink-0 tabular-nums">
