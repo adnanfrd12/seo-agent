@@ -31,7 +31,7 @@ type Res = { id: string; provider: string; external_id: string; display_name: st
 type Job = { provider: string; status: string; job_type: string; error: string | null; created_at: string; finished_at: string | null; resource_id: string | null };
 type Data = { conns: Conn[]; res: Res[]; jobs: Job[] };
 
-async function integrations(admin: SupabaseClient, clientId: string): Promise<Data> {
+export async function integrations(admin: SupabaseClient, clientId: string): Promise<Data> {
   const [c, r, j] = await Promise.all([
     admin.from("integration_connections").select("id, provider, status, last_synced_at, last_error, account_email").eq("client_id", clientId),
     admin.from("integration_resources").select("id, provider, external_id, display_name, is_selected, connection_id, timezone, metadata").eq("client_id", clientId),
@@ -45,7 +45,7 @@ const conn = (d: Data, provider: string) => d.conns.find((c) => c.provider === p
 const ACTIVE = new Set(["queued", "running"]);
 
 /* ------------------------------------------------------------------ sync now */
-const SYNC = {
+export const SYNC = {
   ga4: { label: "Google Analytics 4", provider: "ga4", reports: false },
   ga4_reports: { label: "GA4 reports (Analytics pages)", provider: "ga4", reports: true },
   search_console: { label: "Search Console", provider: "gsc", reports: false },
@@ -54,8 +54,8 @@ const SYNC = {
   bing: { label: "Bing Webmaster Tools", provider: "bing", reports: false },
   clarity: { label: "Microsoft Clarity", provider: "clarity", reports: false },
 } as const;
-type SyncKey = keyof typeof SYNC;
-const SYNC_KEYS = Object.keys(SYNC) as [SyncKey, ...SyncKey[]];
+export type SyncKey = keyof typeof SYNC;
+export const SYNC_KEYS = Object.keys(SYNC) as [SyncKey, ...SyncKey[]];
 
 /** The selected resources a sync would import: selected, and their connection is connected (what enqueue_sync_job picks). */
 function syncTargets(d: Data, provider: string): Res[] {
@@ -64,7 +64,7 @@ function syncTargets(d: Data, provider: string): Res[] {
 }
 
 /** Why a source can't be synced now (null = it can). */
-function blocked(d: Data, key: SyncKey): string | null {
+export function blocked(d: Data, key: SyncKey): string | null {
   const { provider } = SYNC[key];
   if (syncTargets(d, provider).length) return null;
   const cs = provider === "gbp" ? d.conns.filter((c) => c.provider === "gbp" || c.provider === "lbm") : d.conns.filter((c) => c.provider === provider);
@@ -74,7 +74,7 @@ function blocked(d: Data, key: SyncKey): string | null {
   return "connected, but nothing is selected to track";
 }
 
-function syncLine(d: Data, key: SyncKey): string {
+export function syncLine(d: Data, key: SyncKey): string {
   const { label, provider } = SYNC[key];
   const what = `${label}${provider === "clarity" ? "" : ` for ${syncTargets(d, provider).map(nameOf).join(", ")}`}`;
   switch (key) {
@@ -92,15 +92,15 @@ function syncLine(d: Data, key: SyncKey): string {
 }
 
 /** Queued sources that already have a sync waiting or running: no second job is added, the worker just runs it now. */
-function waitingLine(d: Data, keys: SyncKey[], tz: string): string | null {
+export function waitingLine(d: Data, keys: SyncKey[], tz: string): string | null {
   const w = keys.filter((k) => !SYNC[k].reports).map((k) => ({ k, job: d.jobs.find((j) => j.provider === SYNC[k].provider && ACTIVE.has(j.status)) })).filter((x) => x.job);
   if (!w.length) return null;
   const since = w.map((x) => x.job!.created_at).sort()[0];
   return `Already queued or running (oldest since ${when(since, tz)}): ${w.map((x) => SYNC[x.k].label).join(", ")}. No second sync is added; the sync worker is started so ${w.length === 1 ? "it runs" : "they run"} now.`;
 }
 
-type Part = { key: SyncKey; ok: boolean; message: string };
-async function runSync(clientId: string, key: SyncKey): Promise<Part> {
+export type Part = { key: SyncKey; ok: boolean; message: string };
+export async function runSync(clientId: string, key: SyncKey): Promise<Part> {
   const res = (r: { ok: boolean; message?: string; error?: string }): Part => ({ key, ok: r.ok, message: (r.ok ? r.message : r.error ?? r.message) ?? (r.ok ? "Done." : "It didn't work.") });
   try {
     switch (key) {
