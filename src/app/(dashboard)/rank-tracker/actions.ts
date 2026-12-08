@@ -7,6 +7,7 @@ import { DfsError } from "@/lib/dataforseo/client";
 import { localIdentity } from "@/lib/dataforseo/local";
 import { autocomplete, placeDetails, PlacesError, resolveMapsUrl, textSearch, type Place, type Suggestion } from "@/lib/google/places";
 import { LbmSyncError, syncLbmScans } from "@/lib/rank-tracker/lbm";
+import { loadRunData, type RunData } from "@/lib/rank-tracker/load";
 import { cancelRun, pump, RunError, startRun, type Business, type RunConfig, type TopEntry } from "@/lib/rank-tracker/engine";
 import {
   distanceM, GRID_SIZES, MAX_KEYWORDS, MAX_POINTS, NOT_FOUND, nextRun, normName,
@@ -360,6 +361,16 @@ export async function spotAction(runId: string, keywordId: string, list: List, i
 export interface Competitor {
   key: string; name: string; isYou: boolean; address: string | null; rating: number | null; reviews: number | null; category: string | null; phone: string | null;
   hours: string | null; domain: string | null; url: string | null; distanceM: number | null; points: number; agr: number | null; atgr: number; solv: number; best: number; ranks: (number | null)[];
+}
+
+/** The scan screen's older runs: every run's grid points and ranks per point (the first screen has only the latest). */
+export async function runDataAction(scanId: string): Promise<R<{ data: RunData }>> {
+  const g = await member(); if ("error" in g) return { ok: false, error: g.error! };
+  if (!uuid(scanId)) return { ok: false, error: "Scan not found." };
+  try {
+    const data = await loadRunData(await createClient(), g.client.id, scanId);
+    return data ? { ok: true, data } : { ok: false, error: "Couldn't load the older runs." };
+  } catch (e) { return fail(e); }
 }
 
 export async function competitorsAction(runId: string, keywordId: string, list: List): Promise<R<{ rows: Competitor[]; searched: number }>> {

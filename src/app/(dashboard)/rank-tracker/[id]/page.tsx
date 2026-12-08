@@ -12,10 +12,12 @@ export default async function ScanPage({ params }: { params: Promise<{ id: strin
   const { client } = await getSession();
   if (!client) return null;
   const db = await createClient();
-  const [d, names] = await Promise.all([
-    loadDetail(db, client.id, id),
+  // everything at once; only the latest run of each keyword arrives with its grid, the screen fetches the older runs after it shows
+  const [d, names, apiKey] = await Promise.all([
+    loadDetail(db, client.id, id, { lite: true }),
     db.from("rt_scans").select("id, name").eq("client_id", client.id).order("name").limit(500),
+    mapsKey(client.id),
   ]);
   if (!d) notFound();
-  return <ScanView d={d} canEdit={["owner", "admin"].includes(client.role)} apiKey={await mapsKey(client.id)} scans={names.data ?? []} />;
+  return <ScanView d={d} canEdit={["owner", "admin"].includes(client.role)} apiKey={apiKey} scans={names.data ?? []} />;
 }
