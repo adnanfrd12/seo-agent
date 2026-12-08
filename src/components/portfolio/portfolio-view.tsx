@@ -60,10 +60,11 @@ function Delta({ v, lower, className }: { v: number | null; lower?: boolean; cla
 }
 
 /** a metric keeps its colour wherever it appears (its place in the source's metric list) */
-const LINE = ["var(--series)", "var(--cat-2)", "var(--cat-3)", "var(--cat-5)"];
+// solid lines: blue, green, amber, pink (four clearly different hues)
+const LINE = ["var(--series)", "var(--cat-6)", "var(--cat-4)", "var(--cat-5)"];
 /** each metric's comparison line (dotted) has a colour of its own too, so no two lines on a chart share one */
-// (paired so that look-alike hues are never both solid: blue/purple, orange/red, teal/green)
-const LINE_PREV = ["var(--cat-4)", "var(--cat-7)", "var(--cat-8)", "var(--cat-6)"];
+// dotted lines: orange, purple, red, teal (none repeats a solid colour; each differs from its own metric's line)
+const LINE_PREV = ["var(--cat-2)", "var(--cat-7)", "var(--cat-8)", "var(--cat-3)"];
 export interface Line { metric: MetricDef; color: string; prevColor: string }
 
 /**
