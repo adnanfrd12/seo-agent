@@ -60,8 +60,11 @@ function Delta({ v, lower, className }: { v: number | null; lower?: boolean; cla
 }
 
 /** a metric keeps its colour wherever it appears (its place in the source's metric list) */
-const LINE = ["var(--series)", "var(--cat-2)", "var(--cat-3)", "var(--cat-7)"];
-export interface Line { metric: MetricDef; color: string }
+const LINE = ["var(--series)", "var(--cat-2)", "var(--cat-3)", "var(--cat-5)"];
+/** each metric's comparison line (dotted) has a colour of its own too, so no two lines on a chart share one */
+// (paired so that look-alike hues are never both solid: blue/purple, orange/red, teal/green)
+const LINE_PREV = ["var(--cat-4)", "var(--cat-7)", "var(--cat-8)", "var(--cat-6)"];
+export interface Line { metric: MetricDef; color: string; prevColor: string }
 
 /**
  * One line per chosen metric (solid) over the comparison period (dotted). Metrics have different units, so each line
@@ -71,7 +74,7 @@ function Spark({ points, lines, height = 64, compareLabel }: { points: Point[]; 
   const [hover, setHover] = useState<number | null>(null);
   const W = 300, H = height, pad = 4;
   const one = lines.length === 1;
-  const drawn = lines.map(({ metric, color }) => {
+  const drawn = lines.map(({ metric, color, prevColor }) => {
     const cur = points.map((p) => (p.cur ? metric.of(p.cur) : null));
     const prev = points.map((p) => (p.prev ? metric.of(p.prev) : null));
     const vals = [...cur, ...prev].filter((v): v is number => v != null);
@@ -80,7 +83,7 @@ function Spark({ points, lines, height = 64, compareLabel }: { points: Point[]; 
     if (hi === lo) hi = lo + 1;
     // position: 1 is best, drawn at the top
     const y = (v: number) => (metric.lower ? pad + ((v - lo) / (hi - lo)) * (H - 2 * pad) : H - pad - ((v - lo) / (hi - lo)) * (H - 2 * pad));
-    return { metric, color, cur, prev, y, any: vals.length > 0 };
+    return { metric, color, prevColor, cur, prev, y, any: vals.length > 0 };
   });
   if (!drawn.some((d) => d.any)) return <div className="grid place-items-center text-xs text-muted" style={{ height: H }}>No data in this period</div>;
   const x = (i: number) => (points.length === 1 ? W / 2 : pad + (i / (points.length - 1)) * (W - 2 * pad));
@@ -97,7 +100,7 @@ function Spark({ points, lines, height = 64, compareLabel }: { points: Point[]; 
           setHover(Math.max(0, Math.min(points.length - 1, i)));
         }}>
         {drawn.map((d) => (
-          <path key={`p-${d.metric.key}`} d={path(d.prev, d.y)} fill="none" stroke={one ? "var(--series-prev)" : d.color} strokeOpacity={one ? 1 : 0.45}
+          <path key={`p-${d.metric.key}`} d={path(d.prev, d.y)} fill="none" stroke={one ? "var(--series-prev)" : d.prevColor} strokeOpacity={one ? 1 : 0.8}
             strokeWidth={1.5} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
         ))}
         {drawn.map((d) => <path key={`c-${d.metric.key}`} d={path(d.cur, d.y)} fill="none" stroke={d.color} strokeWidth={2} vectorEffect="non-scaling-stroke" />)}
@@ -111,7 +114,10 @@ function Spark({ points, lines, height = 64, compareLabel }: { points: Point[]; 
             <p key={d.metric.key} className="flex items-center gap-1.5 tabular-nums">
               {!one && <span className="inline-block size-2 shrink-0 rounded-full" style={{ background: d.color }} aria-hidden />}
               <span className="text-muted">{d.metric.label}:</span> {fmtValue(d.cur[h], d.metric.fmt)}
-              <span className="text-muted">({compareLabel.toLowerCase()} {fmtValue(d.prev[h], d.metric.fmt)})</span>
+              <span className="ml-1 inline-flex items-center gap-1 text-muted">
+                {!one && <svg width="12" height="4" aria-hidden><line x1="0" y1="2" x2="12" y2="2" stroke={d.prevColor} strokeWidth="2" strokeDasharray="3 2" /></svg>}
+                {compareLabel.toLowerCase()} {fmtValue(d.prev[h], d.metric.fmt)}
+              </span>
             </p>
           ))}
         </div>
@@ -155,11 +161,12 @@ function MetricPicker({ metrics, chosen, onToggle }: { metrics: MetricDef[]; cho
                 title={last ? "At least one metric stays on the chart" : undefined}>
                 <input type="checkbox" className="accent-[var(--accent)]" checked={on} disabled={last} onChange={() => onToggle(m.key)} />
                 <span className="inline-block size-2.5 shrink-0 rounded-full" style={{ background: LINE[i % LINE.length] }} aria-hidden />
-                {m.label}
+                <span className="flex-1">{m.label}</span>
+                <svg width="16" height="4" aria-label="its comparison line"><line x1="0" y1="2" x2="16" y2="2" stroke={LINE_PREV[i % LINE_PREV.length]} strokeWidth="2" strokeDasharray="3 2" /></svg>
               </label>
             );
           })}
-          <p className="px-2 pb-1 pt-1.5 text-[11px] text-muted">Each line uses its own scale.</p>
+          <p className="px-2 pb-1 pt-1.5 text-[11px] text-muted">Each line uses its own scale. Dotted: the comparison period, in its own colour (grey when one metric is shown).</p>
         </div>
       )}
     </div>
@@ -181,7 +188,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
   // the first chosen metric (in the source's order) drives sorting and the Improving/Declining filter
   const picked = def.metrics.filter((m) => chosen.includes(m.key));
   const metric = picked[0] ?? def.metrics[0];
-  const lines: Line[] = def.metrics.map((m, i) => ({ metric: m, color: LINE[i % LINE.length] })).filter((l) => chosen.includes(l.metric.key));
+  const lines: Line[] = def.metrics.map((m, i) => ({ metric: m, color: LINE[i % LINE.length], prevColor: LINE_PREV[i % LINE_PREV.length] })).filter((l) => chosen.includes(l.metric.key));
   const toggle = (key: string) => setChosen(chosen.includes(key) ? (chosen.length > 1 ? chosen.filter((k) => k !== key) : chosen) : [...chosen, key]);
   const [gran, setGran] = useState<Gran>(rangeKey === "90" || rangeKey === "custom" ? "week" : "day");
   const [view, setView] = useState<"grid" | "table">("grid");
