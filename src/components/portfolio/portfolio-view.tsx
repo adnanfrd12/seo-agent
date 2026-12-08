@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { LayoutGrid, Loader2, Rows3, Search } from "lucide-react";
+import { ChevronDown, LayoutGrid, Loader2, Rows3, Search } from "lucide-react";
 import { setActiveClient } from "@/app/(dashboard)/client-actions";
 import { cn } from "@/lib/utils";
 import {
@@ -59,42 +59,107 @@ function Delta({ v, lower, className }: { v: number | null; lower?: boolean; cla
   );
 }
 
-/** The period's line (solid) over the comparison period's (dotted), with a hover/focus readout per point. */
-function Spark({ points, metric, height = 64, compareLabel }: { points: Point[]; metric: MetricDef; height?: number; compareLabel: string }) {
+/** a metric keeps its colour wherever it appears (its place in the source's metric list) */
+const LINE = ["var(--series)", "var(--cat-2)", "var(--cat-3)", "var(--cat-7)"];
+export interface Line { metric: MetricDef; color: string }
+
+/**
+ * One line per chosen metric (solid) over the comparison period (dotted). Metrics have different units, so each line
+ * uses its own scale; the hover/focus readout gives the real values.
+ */
+function Spark({ points, lines, height = 64, compareLabel }: { points: Point[]; lines: Line[]; height?: number; compareLabel: string }) {
   const [hover, setHover] = useState<number | null>(null);
   const W = 300, H = height, pad = 4;
-  const cur = points.map((p) => (p.cur ? metric.of(p.cur) : null));
-  const prev = points.map((p) => (p.prev ? metric.of(p.prev) : null));
-  const vals = [...cur, ...prev].filter((v): v is number => v != null);
-  if (!vals.length) return <div className="grid place-items-center text-xs text-muted" style={{ height: H }}>No data in this period</div>;
-  let lo = Math.min(...vals), hi = Math.max(...vals);
-  if (!metric.lower) lo = Math.min(0, lo);
-  if (hi === lo) hi = lo + 1;
+  const one = lines.length === 1;
+  const drawn = lines.map(({ metric, color }) => {
+    const cur = points.map((p) => (p.cur ? metric.of(p.cur) : null));
+    const prev = points.map((p) => (p.prev ? metric.of(p.prev) : null));
+    const vals = [...cur, ...prev].filter((v): v is number => v != null);
+    let lo = vals.length ? Math.min(...vals) : 0, hi = vals.length ? Math.max(...vals) : 1;
+    if (!metric.lower) lo = Math.min(0, lo);
+    if (hi === lo) hi = lo + 1;
+    // position: 1 is best, drawn at the top
+    const y = (v: number) => (metric.lower ? pad + ((v - lo) / (hi - lo)) * (H - 2 * pad) : H - pad - ((v - lo) / (hi - lo)) * (H - 2 * pad));
+    return { metric, color, cur, prev, y, any: vals.length > 0 };
+  });
+  if (!drawn.some((d) => d.any)) return <div className="grid place-items-center text-xs text-muted" style={{ height: H }}>No data in this period</div>;
   const x = (i: number) => (points.length === 1 ? W / 2 : pad + (i / (points.length - 1)) * (W - 2 * pad));
-  // position: 1 is best, drawn at the top
-  const y = (v: number) => (metric.lower ? pad + ((v - lo) / (hi - lo)) * (H - 2 * pad) : H - pad - ((v - lo) / (hi - lo)) * (H - 2 * pad));
-  const path = (arr: (number | null)[]) => arr.reduce((d, v, i) => (v == null ? d : `${d}${d && arr[i - 1] != null ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`), "");
+  const path = (arr: (number | null)[], y: (v: number) => number) => arr.reduce((d, v, i) => (v == null ? d : `${d}${d && arr[i - 1] != null ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`), "");
   const h = hover;
   return (
     <div className="relative">
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="block w-full" style={{ height: H }} role="img"
-        aria-label={`${metric.label}, ${points.length} points`}
+        aria-label={`${lines.map((l) => l.metric.label).join(", ")}, ${points.length} points`}
         onMouseLeave={() => setHover(null)}
         onMouseMove={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           const i = Math.round(((e.clientX - r.left) / r.width) * (points.length - 1));
           setHover(Math.max(0, Math.min(points.length - 1, i)));
         }}>
-        <path d={path(prev)} fill="none" stroke="var(--series-prev)" strokeWidth={1.5} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
-        <path d={path(cur)} fill="none" stroke="var(--series)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+        {drawn.map((d) => (
+          <path key={`p-${d.metric.key}`} d={path(d.prev, d.y)} fill="none" stroke={one ? "var(--series-prev)" : d.color} strokeOpacity={one ? 1 : 0.45}
+            strokeWidth={1.5} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+        ))}
+        {drawn.map((d) => <path key={`c-${d.metric.key}`} d={path(d.cur, d.y)} fill="none" stroke={d.color} strokeWidth={2} vectorEffect="non-scaling-stroke" />)}
         {h != null && <line x1={x(h)} x2={x(h)} y1={0} y2={H} stroke="var(--border-strong)" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
-        {h != null && cur[h] != null && <circle cx={x(h)} cy={y(cur[h]!)} r={3} fill="var(--series)" vectorEffect="non-scaling-stroke" />}
+        {h != null && drawn.map((d) => d.cur[h] != null && <circle key={`h-${d.metric.key}`} cx={x(h)} cy={d.y(d.cur[h]!)} r={3} fill={d.color} vectorEffect="non-scaling-stroke" />)}
       </svg>
       {h != null && (
         <div role="tooltip" className={cn("pointer-events-none absolute top-0 z-10 w-max rounded-md border border-border bg-surface px-2 py-1 text-xs shadow-md", h > points.length / 2 ? "right-0" : "left-0")}>
           <p className="font-medium">{points[h].label}</p>
-          <p className="tabular-nums"><span className="text-muted">{metric.label}:</span> {fmtValue(cur[h], metric.fmt)}</p>
-          <p className="tabular-nums text-muted">{compareLabel}: {fmtValue(prev[h], metric.fmt)}</p>
+          {drawn.map((d) => (
+            <p key={d.metric.key} className="flex items-center gap-1.5 tabular-nums">
+              {!one && <span className="inline-block size-2 shrink-0 rounded-full" style={{ background: d.color }} aria-hidden />}
+              <span className="text-muted">{d.metric.label}:</span> {fmtValue(d.cur[h], d.metric.fmt)}
+              <span className="text-muted">({compareLabel.toLowerCase()} {fmtValue(d.prev[h], d.metric.fmt)})</span>
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Metrics drawn in the charts: a dropdown of checkboxes; each ticked metric adds its own line (at least one stays). */
+function MetricPicker({ metrics, chosen, onToggle }: { metrics: MetricDef[]; chosen: string[]; onToggle: (key: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  const names = metrics.filter((m) => chosen.includes(m.key)).map((m) => m.label);
+  return (
+    <div ref={box} className="relative">
+      <button type="button" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        className={cn(field, "inline-flex max-w-72 items-center gap-2 hover:bg-surface-muted")}>
+        <span className="text-muted">Chart:</span>
+        <span className="flex items-center gap-1">
+          {metrics.map((m, i) => chosen.includes(m.key) && <span key={m.key} className="inline-block size-2 shrink-0 rounded-full" style={{ background: LINE[i % LINE.length] }} aria-hidden />)}
+        </span>
+        <span className="truncate">{names.join(", ")}</span>
+        <ChevronDown className="size-3.5 shrink-0 text-muted" aria-hidden />
+      </button>
+      {open && (
+        <div role="group" aria-label="Chart metrics" className="absolute left-0 z-20 mt-1 w-56 rounded-lg border border-border bg-surface p-1 shadow-lg">
+          {metrics.map((m, i) => {
+            const on = chosen.includes(m.key);
+            const last = on && chosen.length === 1;
+            return (
+              <label key={m.key} className={cn("flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-surface-muted", last && "cursor-not-allowed opacity-70")}
+                title={last ? "At least one metric stays on the chart" : undefined}>
+                <input type="checkbox" className="accent-[var(--accent)]" checked={on} disabled={last} onChange={() => onToggle(m.key)} />
+                <span className="inline-block size-2.5 shrink-0 rounded-full" style={{ background: LINE[i % LINE.length] }} aria-hidden />
+                {m.label}
+              </label>
+            );
+          })}
+          <p className="px-2 pb-1 pt-1.5 text-[11px] text-muted">Each line uses its own scale.</p>
         </div>
       )}
     </div>
@@ -109,8 +174,15 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
   const router = useRouter();
   const sp = useSearchParams();
   const def = SOURCES[source];
-  const [metricKey, setMetricKey] = useState(def.metrics[0].key);
-  const metric = def.metrics.find((m) => m.key === metricKey) ?? def.metrics[0];
+  const [chosenRaw, setChosen] = useState<string[]>([def.metrics[0].key]);
+  // another source has other metrics: keep the ones it shares, else start from its first
+  const shared = chosenRaw.filter((k) => def.metrics.some((m) => m.key === k));
+  const chosen = shared.length ? shared : [def.metrics[0].key];
+  // the first chosen metric (in the source's order) drives sorting and the Improving/Declining filter
+  const picked = def.metrics.filter((m) => chosen.includes(m.key));
+  const metric = picked[0] ?? def.metrics[0];
+  const lines: Line[] = def.metrics.map((m, i) => ({ metric: m, color: LINE[i % LINE.length] })).filter((l) => chosen.includes(l.metric.key));
+  const toggle = (key: string) => setChosen(chosen.includes(key) ? (chosen.length > 1 ? chosen.filter((k) => k !== key) : chosen) : [...chosen, key]);
   const [gran, setGran] = useState<Gran>(rangeKey === "90" || rangeKey === "custom" ? "week" : "day");
   const [view, setView] = useState<"grid" | "table">("grid");
   const [query, setQuery] = useState("");
@@ -135,7 +207,8 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
   };
 
   const rows: Row[] = useMemo(() => series.map((s) => ({ s, points: bucket(s, gran), totals: { cur: sumBase(s.cur), prev: sumBase(s.prev) } })), [series, gran]);
-  const shown = useMemo(() => {
+  // ~55 rows: filtered and sorted on each render (the React Compiler memoizes it)
+  const shown = (() => {
     const q = query.trim().toLowerCase();
     const val = (r: Row) => (r.totals.cur ? metric.of(r.totals.cur) : null);
     const chg = (r: Row) => change(val(r), r.totals.prev ? metric.of(r.totals.prev) : null);
@@ -150,7 +223,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
         if (ka == null || kb == null) return ka == null && kb == null ? a.s.name.localeCompare(b.s.name) : ka == null ? 1 : -1;
         return sort === "value" && metric.lower ? ka - kb : kb - ka;
       });
-  }, [rows, query, filter, sort, metric]);
+  })();
   const withData = rows.filter((r) => r.totals.cur).length;
 
   return (
@@ -205,11 +278,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
 
       {/* metric, search, filter, sort, view */}
       <div className="flex flex-wrap items-center gap-2">
-        <div role="radiogroup" aria-label="Chart metric" className="inline-flex flex-wrap gap-0.5 rounded-lg bg-surface-muted p-[3px]">
-          {def.metrics.map((m) => (
-            <button key={m.key} type="button" role="radio" aria-checked={m.key === metric.key} onClick={() => setMetricKey(m.key)} className={cn(seg, m.key === metric.key ? segOn : segOff)}>{m.label}</button>
-          ))}
-        </div>
+        <MetricPicker metrics={def.metrics} chosen={chosen} onToggle={toggle} />
         <label className="relative ml-auto">
           <span className="sr-only">Search clients</span>
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" aria-hidden />
@@ -245,12 +314,16 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
                 {opening === r.s.id ? <Loader2 className="size-3.5 shrink-0 animate-spin text-muted" /> : !r.s.connected && <span className="shrink-0 text-xs text-muted">Not connected</span>}
               </button>
               <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 px-4 pt-3 sm:grid-cols-4">
-                {def.metrics.map((m) => {
+                {def.metrics.map((m, i) => {
                   const c = r.totals.cur ? m.of(r.totals.cur) : null, p = r.totals.prev ? m.of(r.totals.prev) : null;
+                  const on = chosen.includes(m.key);
                   return (
-                    <button key={m.key} type="button" onClick={() => setMetricKey(m.key)} title={`${compareLabel}: ${fmtValue(p, m.fmt)}`}
-                      className={cn("min-w-0 rounded-md px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent", m.key === metric.key && "bg-surface-muted")}>
-                      <span className="block truncate text-[11px] text-muted">{m.label}</span>
+                    <button key={m.key} type="button" onClick={() => toggle(m.key)} aria-pressed={on}
+                      title={`${compareLabel}: ${fmtValue(p, m.fmt)}. ${on ? (chosen.length > 1 ? "Click to remove from the chart" : "") : "Click to add to the chart"}`}
+                      className={cn("min-w-0 rounded-md px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent", on && "bg-surface-muted")}>
+                      <span className="flex items-center gap-1 truncate text-[11px] text-muted">
+                        {on && lines.length > 1 && <span className="inline-block size-1.5 shrink-0 rounded-full" style={{ background: LINE[i % LINE.length] }} aria-hidden />}{m.label}
+                      </span>
                       <span className="block text-sm font-semibold tabular-nums">{fmtValue(c, m.fmt, true)}</span>
                       <Delta v={change(c, p)} lower={m.lower} />
                     </button>
@@ -258,7 +331,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
                 })}
               </div>
               <div className="px-4 pb-3 pt-2">
-                {r.s.connected || r.totals.cur ? <Spark points={r.points} metric={metric} compareLabel={compareLabel} /> : <p className="py-5 text-center text-xs text-muted">{def.label} isn&apos;t connected for this client.</p>}
+                {r.s.connected || r.totals.cur ? <Spark points={r.points} lines={lines} compareLabel={compareLabel} /> : <p className="py-5 text-center text-xs text-muted">{def.label} isn&apos;t connected for this client.</p>}
               </div>
             </li>
           ))}
@@ -270,7 +343,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
               <tr className="border-b border-border text-left text-xs text-muted">
                 <th className="px-4 py-2 font-medium">Client</th>
                 {def.metrics.map((m) => <th key={m.key} className="px-3 py-2 text-right font-medium">{m.label}</th>)}
-                <th className="w-48 px-4 py-2 font-medium">{metric.label}</th>
+                <th className="w-48 px-4 py-2 font-medium">{picked.map((m) => m.label).join(", ")}</th>
               </tr>
             </thead>
             <tbody>
@@ -290,7 +363,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
                       </td>
                     );
                   })}
-                  <td className="px-4 py-2">{r.totals.cur ? <Spark points={r.points} metric={metric} height={32} compareLabel={compareLabel} /> : <span className="text-xs text-muted">—</span>}</td>
+                  <td className="px-4 py-2">{r.totals.cur ? <Spark points={r.points} lines={lines} height={32} compareLabel={compareLabel} /> : <span className="text-xs text-muted">—</span>}</td>
                 </tr>
               ))}
             </tbody>
