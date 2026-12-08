@@ -286,12 +286,12 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
 
       {/* metric, search, filter, sort, view */}
       <div className="flex flex-wrap items-center gap-2">
-        <MetricPicker metrics={def.metrics} chosen={chosen} onToggle={toggle} />
         <label className="relative ml-auto">
           <span className="sr-only">Search clients</span>
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" aria-hidden />
           <input className={cn(field, "w-48 pl-8")} placeholder="Search clients" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
+        <MetricPicker metrics={def.metrics} chosen={chosen} onToggle={toggle} />
         <select className={field} aria-label="Filter" value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
           <option value="all">All clients</option>
           <option value="up">Improving</option>
