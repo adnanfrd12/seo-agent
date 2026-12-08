@@ -259,7 +259,7 @@ export function ComparisonTable({ rows }: { rows: CmpRow[] }) {
                 <td className="px-4 py-2.5"><span className="inline-flex items-center gap-2 font-medium"><span className="size-2.5 rounded-full" style={{ background: r.color }} />{r.name}{r.own && <span className="text-[11px] font-normal text-muted">(you)</span>}</span></td>
                 {COLS.map(([k, , f]) => { const v = r[k] as number | null; return <td key={k} className={cn("px-3 py-2.5 text-right tabular-nums", v != null && v === best(k) && "font-bold")}>{v == null ? <span className="text-faint">–</span> : fmt(f, v)}</td>; })}
                 <td className="px-3 py-2.5 text-right tabular-nums">{r.rating == null ? <span className="text-faint">–</span> : <span><Star className="mr-1 inline size-3.5 -translate-y-px fill-[var(--warn)] text-[var(--warn)]" />{r.rating.toFixed(1)} <span className="text-muted">({fmt("int", r.reviews)})</span></span>}</td>
-                <td className="px-4 py-2.5 text-center"><Link href={`/competitors/top-pages`} className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:border-accent hover:text-accent">View</Link></td>
+                <td className="px-4 py-2.5 text-center"><Link href={`/competitors#top-pages`} className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:border-accent hover:text-accent">View</Link></td>
               </tr>
             ))}
           </tbody>
@@ -287,7 +287,7 @@ export function QuickWinsTable({ wins }: { wins: { key: string; type: string; ti
               <td className="max-w-[260px] truncate px-3 py-2.5 font-mono text-[12px] text-secondary" title={w.page}>{w.page}</td>
               <td className="px-3 py-2.5 text-right tabular-nums">+{fmt("int", w.gain)}<span className="text-[11px] text-muted"> /mo</span></td>
               <td className="px-3 py-2.5"><span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ color: EFFORT[w.effort], background: `color-mix(in srgb, ${EFFORT[w.effort] ?? "var(--muted)"} 14%, transparent)` }}>{w.effort}</span></td>
-              <td className="px-4 py-2.5 text-center"><Link href="/competitors/quick-wins" className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:border-accent hover:text-accent">Review</Link></td>
+              <td className="px-4 py-2.5 text-center"><Link href="/competitors#quick-wins" className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:border-accent hover:text-accent">Review</Link></td>
             </tr>
           ); })}
         </tbody>

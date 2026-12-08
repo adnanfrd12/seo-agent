@@ -1,3 +1,7 @@
+import { Suspense } from "react";
+import { LongPageSections } from "@/components/dashboard/long-page";
+import { SECTIONS } from "./_sections";
+import { Ga4SectionsHeader } from "./_ga4x/screen";
 import Link from "next/link";
 import { Info } from "lucide-react";
 import { Columns } from "@/components/charts/ai-charts";
@@ -52,7 +56,7 @@ function EmptyPanel({ title, text }: { title: string; text: string }) {
   );
 }
 
-export default async function Ga4Page({ searchParams }: { searchParams: Promise<SearchParams> }) {
+async function Overview({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const { client } = await getSession();
   if (!client) return null;
   const sp = await searchParams;
@@ -438,5 +442,22 @@ export default async function Ga4Page({ searchParams }: { searchParams: Promise<
         </div>
       </div>
     </SourceScope>
+  );
+}
+
+export const maxDuration = 120;
+
+/**
+ * The whole analytics section on one scrolling page: the overview first, then every report as a section (the sidebar's
+ * sub-tabs jump to them). Each report streams in on its own, so the top shows without waiting for them.
+ */
+export default async function Ga4Page({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const sp = await searchParams;
+  return (
+    <>
+      <Overview searchParams={Promise.resolve(sp)} />
+      <Suspense fallback={null}><Ga4SectionsHeader sp={sp} /></Suspense>
+      <LongPageSections base="/analytics" sp={sp} sections={SECTIONS} />
+    </>
   );
 }

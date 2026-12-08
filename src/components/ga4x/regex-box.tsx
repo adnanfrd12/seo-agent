@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
+import { setParam } from "@/lib/analytics/url";
 
 /** RE2 check in the browser (Search Console's regex engine has no lookarounds or backreferences). */
 function re2Error(rx: string): string | null {
@@ -20,7 +21,7 @@ export function RegexBox({ value, hrefFor }: { value: string; hrefFor: Record<st
   const err = v ? re2Error(v) : null;
   useEffect(() => {
     if (v === value || err) return;
-    const t = setTimeout(() => start(() => router.replace(`${hrefFor.base}${hrefFor.base.includes("?") ? "&" : "?"}${v ? `rx=${encodeURIComponent(v)}` : ""}`, { scroll: false })), 450);
+    const t = setTimeout(() => start(() => router.replace(setParam(hrefFor.base, "rx", v || null), { scroll: false })), 450);
     return () => clearTimeout(t);
   }, [v, value, err, hrefFor.base, router]);
   return (

@@ -16,6 +16,7 @@ import { Columns } from "@/components/charts/ai-charts";
 import { ShareDonut } from "@/components/charts/analytics-charts";
 import { BarList } from "@/components/charts/bar-list";
 import { cat } from "@/lib/charts/colors";
+import { HashScroll } from "@/components/dashboard/hash-scroll";
 import { getSession } from "@/lib/analytics/client-context";
 import { shiftDays, todayIn } from "@/lib/analytics/range";
 import { createClient } from "@/lib/supabase/server";
@@ -254,6 +255,7 @@ export default async function ClarityPage() {
 
   return (
     <div className="space-y-8">
+      <HashScroll />
       {header}
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
         <p>
@@ -262,80 +264,98 @@ export default async function ClarityPage() {
         <Link href="/integrations" className="font-medium text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground">Manage connection & recording reviews →</Link>
       </div>
       {conn?.last_error && <p role="alert" className="rounded-lg bg-accent-soft p-3 text-sm text-negative">{conn.last_error}</p>}
-      {frictionPages.length > 0 && (
-        <PageIssues keys={frictionKeys} pages={frictionPages} recs={pageRecs} jsErrors={pageErrors} clickErrors={pageClicks} messages={messages}
-          meta={errorDetails && { fetchedAt: errorDetails.fetchedAt, period: errorDetails.period, error: errorDetails.error }}
-          range={`${dates.length} stored day${dates.length === 1 ? "" : "s"}`} canLoad={connected} />
-      )}
-      {rows.length > 0 && <Highlights items={hl} stableNote="Clarity only stores the most recent days; more history builds up daily." />}
-      {rows.length > 0 && <IssueRecordings set={recordings} issues={issueSummaries} site={client.name} errors={messages} />}
+      {/* sidebar: "Issues and recordings" */}
+      <div id="issues" data-spy className="scroll-mt-4 space-y-8">
+        {frictionPages.length > 0 && (
+          <PageIssues keys={frictionKeys} pages={frictionPages} recs={pageRecs} jsErrors={pageErrors} clickErrors={pageClicks} messages={messages}
+            meta={errorDetails && { fetchedAt: errorDetails.fetchedAt, period: errorDetails.period, error: errorDetails.error }}
+            range={`${dates.length} stored day${dates.length === 1 ? "" : "s"}`} canLoad={connected} />
+        )}
+        {rows.length > 0 && <Highlights items={hl} stableNote="Clarity only stores the most recent days; more history builds up daily." />}
+        {rows.length > 0 && <IssueRecordings set={recordings} issues={issueSummaries} site={client.name} errors={messages} />}
+      </div>
 
       {rows.length === 0 ? (
         <Unavailable title="No Clarity data stored yet" body="The first import runs right after connecting (about a minute); each daily sync then adds a day." />
       ) : (
         <>
-          <section aria-label="Totals" className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
-            {tiles.map((t) => (
-              <div key={t.label} className="rounded-[10px] border border-border bg-surface p-4">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">{t.label}</p>
-                <p className="mt-2 text-[26px] font-semibold tabular-nums tracking-[-0.02em]">{t.value}</p>
-                {"detail" in t && t.detail && <p className="text-xs text-muted">{t.detail}</p>}
-              </div>
-            ))}
-          </section>
+          {/* sidebar: "Summary" */}
+          <div id="summary" data-spy className="scroll-mt-4 space-y-8">
+            <section aria-label="Totals" className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
+              {tiles.map((t) => (
+                <div key={t.label} className="rounded-[10px] border border-border bg-surface p-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">{t.label}</p>
+                  <p className="mt-2 text-[26px] font-semibold tabular-nums tracking-[-0.02em]">{t.value}</p>
+                  {"detail" in t && t.detail && <p className="text-xs text-muted">{t.detail}</p>}
+                </div>
+              ))}
+            </section>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Columns title="Friction: share of sessions" sub="Average over the stored days" valueLabel="% of sessions" bins={frictionShare} />
-            <Columns title="Sessions by day" sub={`${dates.length} stored day${dates.length === 1 ? "" : "s"}, oldest first`} valueLabel="Sessions"
-              bins={[...daily].reverse().slice(-14).map((d, i, a) => ({ label: d.date.slice(5), value: d.sessions ?? 0, highlight: i === a.length - 1 }))} />
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <Columns title="Friction: share of sessions" sub="Average over the stored days" valueLabel="% of sessions" bins={frictionShare} />
+              <Columns title="Sessions by day" sub={`${dates.length} stored day${dates.length === 1 ? "" : "s"}, oldest first`} valueLabel="Sessions"
+                bins={[...daily].reverse().slice(-14).map((d, i, a) => ({ label: d.date.slice(5), value: d.sessions ?? 0, highlight: i === a.length - 1 }))} />
+            </div>
           </div>
 
-          <ReportTable<(typeof daily)[number]> title="By day" source="Microsoft Clarity" empty="No daily totals." rows={daily}
-            columns={[
-              { label: "Date", render: (d) => d.date },
-              { label: "Sessions", align: "right", render: (d) => fmt(d.sessions) },
-              { label: "Scroll depth", align: "right", render: (d) => (d.scroll == null ? "—" : `${fmt(d.scroll, 1)}%`) },
-              ...FRICTION.map((k) => ({ label: LABEL[k], align: "right" as const, render: (d: (typeof daily)[number]) => fmt(d[k]) })),
-            ]} />
+          {/* sidebar: "By day" */}
+          <div id="by-day" data-spy className="scroll-mt-4 space-y-8">
+            <ReportTable<(typeof daily)[number]> title="By day" source="Microsoft Clarity" empty="No daily totals." rows={daily}
+              columns={[
+                { label: "Date", render: (d) => d.date },
+                { label: "Sessions", align: "right", render: (d) => fmt(d.sessions) },
+                { label: "Scroll depth", align: "right", render: (d) => (d.scroll == null ? "—" : `${fmt(d.scroll, 1)}%`) },
+                ...FRICTION.map((k) => ({ label: LABEL[k], align: "right" as const, render: (d: (typeof daily)[number]) => fmt(d[k]) })),
+              ]} />
+          </div>
 
-          <ReportTable<(typeof pages)[number]> title="Pages" source="Microsoft Clarity" empty="No page-level data yet." rows={pages.slice(0, 20)} columns={dimCols("Page")} />
-          {pages.length > 20 && (
-            // every page stays available, folded so the list doesn't run on for screens
-            <details className="-mt-3 rounded-[10px] border border-border bg-surface">
-              <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium">Show all {pages.length} pages</summary>
-              <div className="border-t border-hairline p-4"><ReportTable<(typeof pages)[number]> title={`Pages 21-${pages.length}`} empty="" rows={pages.slice(20)} columns={dimCols("Page")} /></div>
-            </details>
-          )}
-          {devices.length > 0 && <ReportTable<(typeof devices)[number]> title="Devices" source="Microsoft Clarity" empty="" rows={devices} columns={dimCols("Device")} />}
+          {/* sidebar: "Pages" */}
+          <div id="pages" data-spy className="scroll-mt-4 space-y-8">
+            <ReportTable<(typeof pages)[number]> title="Pages" source="Microsoft Clarity" empty="No page-level data yet." rows={pages.slice(0, 20)} columns={dimCols("Page")} />
+            {pages.length > 20 && (
+              // every page stays available, folded so the list doesn't run on for screens
+              <details className="-mt-3 rounded-[10px] border border-border bg-surface">
+                <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium">Show all {pages.length} pages</summary>
+                <div className="border-t border-hairline p-4"><ReportTable<(typeof pages)[number]> title={`Pages 21-${pages.length}`} empty="" rows={pages.slice(20)} columns={dimCols("Page")} /></div>
+              </details>
+            )}
+          </div>
+          {/* sidebar: "Devices" */}
+          <div id="devices" data-spy className="scroll-mt-4 space-y-8">
+            {devices.length > 0 && <ReportTable<(typeof devices)[number]> title="Devices" source="Microsoft Clarity" empty="" rows={devices} columns={dimCols("Device")} />}
 
-          {shareLists.length > 0 && (
-            <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${fill}`}>
-              {shareLists.map((l) => (
-                <ShareDonut key={l.title} title={l.title} sub="Share over the stored days" centerLabel="total"
-                  items={l.items.map(([label, value]) => ({ label, value }))} />
-              ))}
-            </div>
-          )}
+            {shareLists.length > 0 && (
+              <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${fill}`}>
+                {shareLists.map((l) => (
+                  <ShareDonut key={l.title} title={l.title} sub="Share over the stored days" centerLabel="total"
+                    items={l.items.map(([label, value]) => ({ label, value }))} />
+                ))}
+              </div>
+            )}
 
-          {rankLists.length > 0 && (
-            <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${fill}`}>
-              {rankLists.map((l) => (
-                <BarList key={l.title} title={l.title} valueLabel="Count" items={l.items.map(([label, value]) => ({ label, value }))} />
-              ))}
-            </div>
-          )}
+            {rankLists.length > 0 && (
+              <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${fill}`}>
+                {rankLists.map((l) => (
+                  <BarList key={l.title} title={l.title} valueLabel="Count" items={l.items.map(([label, value]) => ({ label, value }))} />
+                ))}
+              </div>
+            )}
+          </div>
         </>
       )}
 
-      {(reviews ?? []).length > 0 && (
-        <ReportTable<Review> title="Recording observations (logged by reviewers)" empty="" rows={(reviews ?? []) as Review[]} columns={[
-          { label: "Page", render: (r) => <span className="break-all">{r.page_url}</span> },
-          { label: "Issue", render: (r) => r.friction_type.replace(/_/g, " ") },
-          { label: "Severity", render: (r) => r.severity },
-          { label: "Observation", render: (r) => <span>{r.observation}{r.recording_url && <> · <a href={r.recording_url} target="_blank" rel="noopener noreferrer" className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground">recording</a></>}</span> },
-          { label: "Device", render: (r) => r.device ?? "—" },
-        ]} />
-      )}
+      {/* sidebar: "Recording notes" */}
+      <div id="notes" data-spy className="scroll-mt-4 space-y-8">
+        {(reviews ?? []).length > 0 && (
+          <ReportTable<Review> title="Recording observations (logged by reviewers)" empty="" rows={(reviews ?? []) as Review[]} columns={[
+            { label: "Page", render: (r) => <span className="break-all">{r.page_url}</span> },
+            { label: "Issue", render: (r) => r.friction_type.replace(/_/g, " ") },
+            { label: "Severity", render: (r) => r.severity },
+            { label: "Observation", render: (r) => <span>{r.observation}{r.recording_url && <> · <a href={r.recording_url} target="_blank" rel="noopener noreferrer" className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground">recording</a></>}</span> },
+            { label: "Device", render: (r) => r.device ?? "—" },
+          ]} />
+        )}
+      </div>
       <AiScreenTools screen="clarity" />
     </div>
   );

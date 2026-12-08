@@ -15,5 +15,17 @@ export function withParams(path: string, current: SearchParams, patch: Record<st
     else qs.set(k, v);
   }
   const s = qs.toString();
-  return s ? `${path}?${s}` : path;
+  // a `#section` on the path stays after the query (links inside one section of a long page)
+  const [base, hash] = path.split("#");
+  return `${s ? `${base}?${s}` : base}${hash ? `#${hash}` : ""}`;
+}
+
+/** Adds or replaces one query param on an href that may end in `#section`. */
+export function setParam(href: string, key: string, value: string | null) {
+  const [path, hash] = href.split("#");
+  const [base, query = ""] = path.split("?");
+  const qs = new URLSearchParams(query);
+  if (value) qs.set(key, value); else qs.delete(key);
+  const s = qs.toString();
+  return `${s ? `${base}?${s}` : base}${hash ? `#${hash}` : ""}`;
 }

@@ -74,7 +74,8 @@ export function pageOptions(nav: NavGroup[] = NAV): { group: string; sections: {
   return nav.map((g) => ({
     group: g.title,
     sections: g.items.filter((i) => !isAlwaysAllowed(i.href)).map((i) => {
-      const pages: PageOption[] = (i.children ?? []).map((c) => ({ href: c.href, label: c.label, section: i.label }));
+      // jump links into the section's own page (Clarity's parts) aren't pages of their own
+      const pages: PageOption[] = (i.children ?? []).filter((c) => !(c.jump && c.href === i.href)).map((c) => ({ href: c.href, label: c.label, section: i.label }));
       if (!pages.some((p) => p.href === i.href)) pages.unshift({ href: i.href, label: i.label });
       return { label: i.label, pages };
     }),

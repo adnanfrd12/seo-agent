@@ -18,5 +18,5 @@ export function QueryTable({ rows, limit = 15, empty, site }: { rows: QRow[]; li
 export const siteOf = (g: G) => { const u = g.inv[0]?.url; try { return u ? new URL(u).origin : `https://${g.meta.site.replace(/^sc-domain:/, "")}`; } catch { return undefined; } };
 
 export function Tasks({ screen, id, wins }: { screen: string; id: string; wins: GscWin[] }) {
-  return <ScreenTasks screen={screen} wins={gscForScreen(wins, id)} unit="clicks/mo" href="/search-console/quick-wins" />;
+  return <ScreenTasks screen={screen} wins={gscForScreen(wins, id)} unit="clicks/mo" href="/search-console#quick-wins" />;
 }

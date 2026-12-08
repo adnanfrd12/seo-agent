@@ -1,3 +1,8 @@
+import type { SearchParams } from "@/lib/analytics/url";
+import { Suspense } from "react";
+import { LongPageSections } from "@/components/dashboard/long-page";
+import { SECTIONS } from "./_sections";
+import { CmSectionsHeader } from "./_cm/screen";
 import Link from "next/link";
 import { SourceScope } from "@/components/dashboard/source";
 import { AlertTriangle, TrendingUp } from "lucide-react";
@@ -42,7 +47,7 @@ const H2H_COLS: Col[] = [
 ];
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }) : "—");
 
-export default async function CompetitorsPage() {
+async function Overview() {
   const page = await researchPage();
   if (!page) return null;
   const { client, canEdit, configured, budget } = page;
@@ -483,6 +488,23 @@ export default async function CompetitorsPage() {
           <p>Google Maps competitors, reviews and map rankings are on the <Link href="/local-seo" className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground">Local SEO &amp; Reviews</Link> tab.</p>
         </div>
       </div>
+    </>
+  );
+}
+
+export const maxDuration = 300;
+
+/**
+ * The whole competitors section on one scrolling page: the overview first, then every report as a section (the sidebar's
+ * sub-tabs jump to them). Each report streams in on its own, so the top shows without waiting for them.
+ */
+export default async function CompetitorsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const sp = await searchParams;
+  return (
+    <>
+      <Overview />
+      <Suspense fallback={null}><CmSectionsHeader /></Suspense>
+      <LongPageSections base="/competitors" sp={sp} sections={SECTIONS} />
     </>
   );
 }

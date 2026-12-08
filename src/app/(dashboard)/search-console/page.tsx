@@ -1,3 +1,7 @@
+import { Suspense } from "react";
+import { LongPageSections } from "@/components/dashboard/long-page";
+import { SECTIONS } from "./_sections";
+import { GscSectionsHeader } from "./_gscx/screen";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, Info } from "lucide-react";
 import { keywordHref } from "@/lib/keyword-href";
@@ -95,7 +99,7 @@ function PageLink({ url }: { url: string }) {
   );
 }
 
-export default async function SearchConsolePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+async function Overview({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const { client } = await getSession();
   if (!client) return null;
   const sp = await searchParams;
@@ -432,6 +436,23 @@ export default async function SearchConsolePage({ searchParams }: { searchParams
           />
         </div>
       </div>
+    </>
+  );
+}
+
+export const maxDuration = 120;
+
+/**
+ * The whole search-console section on one scrolling page: the overview first, then every report as a section (the sidebar's
+ * sub-tabs jump to them). Each report streams in on its own, so the top shows without waiting for them.
+ */
+export default async function SearchConsolePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const sp = await searchParams;
+  return (
+    <>
+      <Overview searchParams={Promise.resolve(sp)} />
+      <Suspense fallback={null}><GscSectionsHeader sp={sp} /></Suspense>
+      <LongPageSections base="/search-console" sp={sp} sections={SECTIONS} />
     </>
   );
 }

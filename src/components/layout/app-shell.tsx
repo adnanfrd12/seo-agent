@@ -10,6 +10,7 @@ import { filterNav } from "@/lib/org/pages";
 import { isRangePath } from "@/lib/analytics/range-paths";
 import type { ShellBrand } from "@/lib/org/branding-theme";
 import { RANGE_EVENT, savedRangeQuery } from "./range-memory";
+import { useActiveSection } from "./section-spy";
 import { SidebarBrand, SidebarBrandSquare } from "./sidebar-brand";
 import { cn } from "@/lib/utils";
 
@@ -67,7 +68,9 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
   const openRaw = useSyncExternalStore(subscribeOpen, readOpen, () => "{}");
   const openMap = (() => { try { return JSON.parse(openRaw) as Record<string, string>; } catch { return {}; } })();
   const rangeQs = useSyncExternalStore(subscribeRange, readRange, () => "");
-  const to = (path: string) => (rangeQs && isRangePath(path) ? `${path}?${rangeQs}` : path);
+  const to = (href: string) => { const [path, hash] = href.split("#"); return `${rangeQs && isRangePath(path) ? `${path}?${rangeQs}` : path}${hash ? `#${hash}` : ""}`; };
+  // the section of a long page that is on screen (its sub-tab is highlighted)
+  const spy = useActiveSection();
   return (
     <nav aria-label="Main" className={cn("pb-6", collapsed ? "px-2" : "px-3")}>
       {nav.map((group, gi) => (
@@ -94,11 +97,15 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
                     {open && (
                       <ul className="ml-[17px] mt-px space-y-px pl-2">
                         {children.map((c) => {
+                          // a section of a long page: highlighted while it is on screen
+                          const [jumpPath, jumpId] = (c.jump ?? "").split("#");
+                          const inSection = !!spy && children.some((x) => x.jump === `${pathname}#${spy}`);
                           // a sub-tab also stays highlighted on its own sub-pages (e.g. one audit under "All audits")
-                          const on = pathname === c.href || (c.href !== href && pathname.startsWith(`${c.href}/`));
+                          const on = c.jump ? pathname === jumpPath && spy === jumpId
+                            : (pathname === c.href && !inSection) || (c.href !== href && pathname.startsWith(`${c.href}/`));
                           return (
-                            <li key={c.href}>
-                              <NavLink href={to(c.href)} onClick={onNavigate} aria-current={on ? "page" : undefined}
+                            <li key={c.jump ?? c.href}>
+                              <NavLink href={to(c.jump ?? c.href)} onClick={onNavigate} aria-current={on ? (c.jump ? "location" : "page") : undefined}
                                 className={cn("relative flex h-7 items-center rounded-md px-2.5 text-[12.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
                                   on ? "bg-surface-muted font-medium text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground")}>
                                 {on && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-[var(--highlight,var(--accent))]" aria-hidden />}
