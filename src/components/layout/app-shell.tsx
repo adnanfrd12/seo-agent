@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronDown, Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
@@ -44,6 +44,22 @@ const subscribeOpen = (f: () => void) => { openListeners.add(f); return () => op
 const readRange = () => { try { return savedRangeQuery(document.cookie); } catch { return ""; } };
 const subscribeRange = (f: () => void) => { window.addEventListener(RANGE_EVENT, f); return () => window.removeEventListener(RANGE_EVENT, f); };
 
+/**
+ * A sidebar link that loads its whole page once the pointer rests on it (or it gets keyboard focus), so the page is
+ * usually ready by the click. Passing over the list doesn't load anything: the pointer has to stay ~120 ms.
+ */
+function NavLink(props: React.ComponentProps<typeof Link>) {
+  const [warm, setWarm] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { onMouseEnter, onMouseLeave, onFocus, ...rest } = props;
+  return (
+    <Link {...rest} prefetch={warm ? true : null}
+      onMouseEnter={(e) => { if (!warm) timer.current = setTimeout(() => setWarm(true), 120); onMouseEnter?.(e); }}
+      onMouseLeave={(e) => { if (timer.current) clearTimeout(timer.current); onMouseLeave?.(e); }}
+      onFocus={(e) => { setWarm(true); onFocus?.(e); }} />
+  );
+}
+
 function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; onNavigate?: () => void; enabledPages?: readonly string[] | null }) {
   // only the pages the organization may use (platform super-admins decide; null = all)
   const nav = useMemo(() => filterNav(NAV, enabledPages), [enabledPages]);
@@ -68,13 +84,13 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
                   <li key={href}>
                     {/* one row: icon, name and arrow together. A closed list opens and goes to the section's page;
                         an open list closes and stays on the current page */}
-                    <Link href={to(href)} onClick={(e) => { if (open) { e.preventDefault(); setOpen(href, false); } else setOpen(href, true); }} aria-expanded={open}
+                    <NavLink href={to(href)} onClick={(e) => { if (open) { e.preventDefault(); setOpen(href, false); } else setOpen(href, true); }} aria-expanded={open}
                       className={cn("relative flex h-8 min-w-0 items-center gap-2.5 rounded-md px-2.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
                         active ? "font-medium text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground")}>
                       <Icon className={cn("size-4 shrink-0", active ? "text-foreground" : "text-muted")} aria-hidden />
                       <span className="min-w-0 flex-1 truncate">{label}</span>
                       <ChevronDown className={cn("size-3.5 shrink-0 text-muted transition-transform", !open && "-rotate-90")} aria-hidden />
-                    </Link>
+                    </NavLink>
                     {open && (
                       <ul className="ml-[17px] mt-px space-y-px pl-2">
                         {children.map((c) => {
@@ -82,12 +98,12 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
                           const on = pathname === c.href || (c.href !== href && pathname.startsWith(`${c.href}/`));
                           return (
                             <li key={c.href}>
-                              <Link href={to(c.href)} onClick={onNavigate} aria-current={on ? "page" : undefined}
+                              <NavLink href={to(c.href)} onClick={onNavigate} aria-current={on ? "page" : undefined}
                                 className={cn("relative flex h-7 items-center rounded-md px-2.5 text-[12.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
                                   on ? "bg-surface-muted font-medium text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground")}>
                                 {on && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-[var(--highlight,var(--accent))]" aria-hidden />}
                                 <span className="truncate">{c.label}</span>
-                              </Link>
+                              </NavLink>
                             </li>
                           );
                         })}
@@ -98,7 +114,7 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
               }
               return (
                 <li key={href}>
-                  <Link
+                  <NavLink
                     href={to(href)} onClick={onNavigate} aria-current={active ? "page" : undefined} title={collapsed ? label : undefined}
                     className={cn(
                       "relative flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
@@ -109,7 +125,7 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
                     {active && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-[var(--highlight,var(--accent))]" aria-hidden />}
                     <Icon className={cn("size-4 shrink-0", active ? "text-foreground" : "text-muted")} aria-hidden />
                     {!collapsed && <span className="truncate">{label}</span>}
-                  </Link>
+                  </NavLink>
                 </li>
               );
             })}

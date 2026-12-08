@@ -7,7 +7,7 @@ import { EmptyState } from "@/components/dashboard/page-header";
 import { SyncButton } from "@/components/ga4x/info";
 import { getSession } from "@/lib/analytics/client-context";
 import { withParams, type SearchParams } from "@/lib/analytics/url";
-import { gscPage, TYPES, type GscView } from "@/lib/gscx/load";
+import { gscPage, TYPES, type GscNeeds, type GscView } from "@/lib/gscx/load";
 import { cn } from "@/lib/utils";
 import { syncGscxNow } from "../gscx-actions";
 
@@ -16,11 +16,13 @@ const ago = (iso: string) => { const m = Math.round((Date.now() - Date.parse(iso
 const sd = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 /** The frame of every Search Console screen: title, period, search type, provisional badge and Sync now. */
-export async function GscScreen({ sp, path, title, description, types = false, children }: {
+export async function GscScreen({ sp, path, title, description, types = false, needs, children }: {
   sp: SearchParams; path: string; title: string; description: string; types?: boolean;
+  /** the cubes / quick wins this screen uses (default: all) */
+  needs?: GscNeeds;
   children: (v: OkGsc) => React.ReactNode | Promise<React.ReactNode>;
 }) {
-  const v = await gscPage(sp);
+  const v = await gscPage(sp, needs);
   if (!v) return null;
   const { client } = await getSession();
   const canEdit = !!client && ["owner", "admin"].includes(client.role);

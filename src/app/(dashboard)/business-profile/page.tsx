@@ -16,6 +16,8 @@ import { dailySeries, type TrendData } from "@/lib/analytics/trend";
 import { first, type SearchParams } from "@/lib/analytics/url";
 import { ExternalLink, List, MapPin } from "lucide-react";
 import Link from "next/link";
+import { Suspense } from "react";
+import { SectionSkeleton } from "@/components/dashboard/section-skeleton";
 import { shiftDays } from "@/lib/analytics/range";
 import { redirect } from "next/navigation";
 import { effectiveResources } from "@/lib/google/gbp-view";
@@ -49,6 +51,8 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
   const compare = first(sp.compare) === "1";
   const title = "Google Business Profile";
 
+  // independent of the location scope: started now, awaited with the page's data
+  const replyP = replyStatus(client.id).catch(() => null);
   const scope = await resourceScope(client.id, sp);
   if (scope.gbp.length === 0) {
     return (
@@ -77,15 +81,15 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
   const gbpSrc = [...new Set(sectionResources.map((r) => (r.source === "lbm" ? "lbm" : "gbp")))];
   const gbpLabel = gbpSrc.length ? gbpSrc.join("+") : "gbp";
   const lbmIds = eff.all.filter((r) => r.source === "lbm" && (!scope.gbpPick || r.id === scope.gbpPick.id || eff.shadowedBy.get(r.id) === scope.gbpPick.id)).map((r) => r.id);
-  const replyBlocked = await replyStatus(client.id);
   const args = { p_client_id: client.id, p_start: range.start, p_end: range.end };
-  const [summary, trend, locations, conn] = await Promise.all([
+  const [summary, trend, locations, conn, replyBlocked] = await Promise.all([
     supabase.rpc("get_gbp_summary", { ...args, p_resource_id: scope.gbpPick?.id ?? null }),
     // always with the previous period: the actions chart compares against it; the other charts only when asked
     supabase.rpc("get_analytics_trends", { ...args, p_provider: "gbp", p_granularity: "day", p_compare: true }),
     supabase.rpc("get_gbp_locations", args),
     supabase.from("integration_connections").select("last_synced_at, last_error, status").eq("client_id", client.id).in("provider", ["gbp", "lbm"])
       .eq("status", "connected").order("last_synced_at", { ascending: false, nullsFirst: false }).limit(1).maybeSingle(),
+    replyP,
   ]);
 
   const lastSync = conn.data?.last_synced_at ? new Date(conn.data.last_synced_at).toLocaleString() : "never";
@@ -119,12 +123,15 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
     </div>
   );
 
+  // the long sections below the headline numbers stream in, so the top of the page shows at once
   const more = (
     <>
-      <SourceScope src={gbpLabel}><GbpSections supabase={supabase} clientId={client.id} resources={sectionResources} range={range} compare={compare}
-        canEdit={["owner", "admin"].includes(client.role)} replyBlocked={replyBlocked} /></SourceScope>
-      <GeoGridSummary supabase={supabase} clientId={client.id} />
-      <SourceScope src="lbm"><LbmSections supabase={supabase} resourceIds={lbmIds} /></SourceScope>
+      <Suspense fallback={<SectionSkeleton label="Loading charts, keywords, posts and reviews" blocks={2} />}>
+        <SourceScope src={gbpLabel}><GbpSections supabase={supabase} clientId={client.id} resources={sectionResources} range={range} compare={compare}
+          canEdit={["owner", "admin"].includes(client.role)} replyBlocked={replyBlocked} /></SourceScope>
+      </Suspense>
+      <Suspense fallback={<SectionSkeleton label="Loading local rankings" height="h-40" />}><GeoGridSummary supabase={supabase} clientId={client.id} /></Suspense>
+      <Suspense fallback={null}><SourceScope src="lbm"><LbmSections supabase={supabase} resourceIds={lbmIds} /></SourceScope></Suspense>
     </>
   );
 

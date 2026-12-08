@@ -46,7 +46,7 @@ export default async function GscPerformancePage({ searchParams }: { searchParam
   const sp = await searchParams;
   const tab: Tab = (TABS.map((t) => t[0]) as string[]).includes(first(sp.tab) ?? "") ? (first(sp.tab) as Tab) : "queries";
   return (
-    <GscScreen sp={sp} path={PATH} types title="Performance" description="Clicks, impressions, click rate and position, by query, page, country, device and date.">
+    <GscScreen sp={sp} path={PATH} types needs={{ cubes: ["totals", "q", "pg", "cd", "dev"], wins: false }} title="Performance" description="Clicks, impressions, click rate and position, by query, page, country, device and date.">
       {({ g }) => {
         const cur = g.totals(), prev = g.totals(true);
         const day = (p = false) => groupM(g.T.filter((x) => x.type === g.type && (p ? g.inPrev(x) : g.inCur(x))), (x) => String(x.date));

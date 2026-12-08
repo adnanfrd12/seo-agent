@@ -42,6 +42,10 @@ const SHARES = ["Device", "Browser", "OS", "Country"];
 const n = (v: unknown) => { const x = typeof v === "number" ? v : Number(v); return Number.isFinite(x) ? x : null; };
 const fmt = (v: number | null, digits = 0) => (v == null ? "—" : v.toLocaleString("en-US", { maximumFractionDigits: digits }));
 
+/** the keys of clarity_behavior_metrics.raw this page reads */
+const RAW_KEYS = ["totalSessionCount", "totalBotSessionCount", "distinctUserCount", "distantUserCount", "pagesPerSessionPercentage",
+  "PagesPerSessionPercentage", "averageScrollDepth", "activeTime", "sessionsWithMetricPercentage"];
+
 export default async function ClarityPage() {
   const { client } = await getSession();
   if (!client) return null;
@@ -54,8 +58,17 @@ export default async function ClarityPage() {
       const head = await supabase.from("clarity_behavior_metrics").select("id", { count: "exact", head: true }).eq("client_id", client.id).gte("metric_date", since);
       if (head.error) return { data: null, error: head.error };
       const pages = Math.min(30, Math.ceil((head.count ?? 0) / 1000));
-      const page = (i: number) => supabase.from("clarity_behavior_metrics").select("metric_date, dimension, value, metric, count, sessions_pct, sessions, raw")
-        .eq("client_id", client.id).gte("metric_date", since).order("metric_date", { ascending: false }).order("id").range(i * 1000, i * 1000 + 999);
+      // only the fields of raw this page reads (the full raw JSON made the 90 days several MB)
+      const page = async (i: number) => {
+        const r = await supabase.from("clarity_behavior_metrics").select(`metric_date, dimension, value, metric, count, sessions_pct, sessions, ${RAW_KEYS.map((k, j) => `r${j}:raw->${k}`).join(", ")}`)
+          .eq("client_id", client.id).gte("metric_date", since).order("metric_date", { ascending: false }).order("id").range(i * 1000, i * 1000 + 999);
+        const data = ((r.data ?? []) as unknown as Record<string, unknown>[]).map((row) => {
+          const raw: Record<string, unknown> = {};
+          RAW_KEYS.forEach((k, j) => { if (row[`r${j}`] != null) raw[k] = row[`r${j}`]; delete row[`r${j}`]; });
+          return { ...row, raw };
+        });
+        return { data: r.error ? null : data, error: r.error };
+      };
       // a few pages at a time (all at once could hit the database's statement timeout), and a failed page is retried once
       const parts: Awaited<ReturnType<typeof page>>[] = [];
       for (let i = 0; i < pages; i += 5) {

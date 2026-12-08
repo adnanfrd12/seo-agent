@@ -86,7 +86,13 @@ const g28Of = (read: Read, s: GscSettings, meta: GscMeta) => {
 const winsFor = (clientId: string, rid: string, read: Read, s: GscSettings, meta: GscMeta, g28?: G) =>
   memo(`gsc-wins|${clientId}|${rid}|${read.version}|${JSON.stringify(s)}`, 30 * 60_000, async () => gscQuickWins(g28 ?? g28Of(read, s, meta)));
 
-export async function gscPage(sp: SearchParams): Promise<GscView | null> {
+/**
+ * What one screen needs: by default every cube and the quick wins. A screen that uses fewer cubes names them, so a
+ * visit downloads only those (a client's cubes are several MB in all, query x page alone ~3 MB).
+ */
+export interface GscNeeds { cubes?: readonly GCube[]; wins?: boolean }
+
+export async function gscPage(sp: SearchParams, needs: GscNeeds = {}): Promise<GscView | null> {
   const { client } = await getSession();
   if (!client) return null;
   const admin = createAdminClient();
@@ -95,7 +101,8 @@ export async function gscPage(sp: SearchParams): Promise<GscView | null> {
   if (!t.ctx) return { state: "not_connected", clientName: client.name, property: t.resource.display_name };
   const rid = t.resource.id;
   // the synced rows (from memory when unchanged) and the settings sources, in parallel
-  const [first0, sources] = await Promise.all([readGscx(admin, client.id, rid, ALL, ONES), settingsSources(admin, client.id)]);
+  const cubeNames = needs.cubes ?? ALL;
+  const [first0, sources] = await Promise.all([readGscx(admin, client.id, rid, cubeNames, ONES), settingsSources(admin, client.id)]);
   let read = first0;
   let meta = partsOf(read).meta;
   if (!meta) {
@@ -104,7 +111,7 @@ export async function gscPage(sp: SearchParams): Promise<GscView | null> {
     if (!meta) return { state: "not_connected", clientName: client.name, property: t.resource.display_name };
     const id = client.id, ctx = t.ctx;
     after(() => loadCubes(createAdminClient(), id, rid, ["pg"]).then((c) => syncInventory(createAdminClient(), id, rid, ctx, c.pg.rows)).then(() => undefined, () => undefined));
-    read = await readGscx(admin, client.id, rid, ALL, ONES);
+    read = await readGscx(admin, client.id, rid, cubeNames, ONES);
   } else if (isStale(meta)) {
     const id = client.id;
     after(() => syncGscx(createAdminClient(), id, rid).then(() => undefined, () => undefined));
@@ -120,7 +127,7 @@ export async function gscPage(sp: SearchParams): Promise<GscView | null> {
   const type = TYPES.some(([k]) => k === first(sp.type)) ? String(first(sp.type)) : "web";
   const g = new G(meta, read.cubes, period, s, inv, insp, sitemaps, type);
   // quick wins always use the last 28 days vs the 28 before
-  const wins = await winsFor(client.id, rid, read, s, meta);
+  const wins = needs.wins === false ? [] : await winsFor(client.id, rid, read, s, meta);
   return { state: "ok", clientName: client.name, clientId: client.id, g, wins, period, settingsSource: src, ctx: t.ctx };
 }
 

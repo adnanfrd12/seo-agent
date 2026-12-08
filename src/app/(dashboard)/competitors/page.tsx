@@ -58,6 +58,13 @@ export default async function CompetitorsPage() {
     return <>{header}<EmptyState title="DataForSEO isn't set up" body="An owner of this organization adds the DataForSEO API login and password in Settings → Integrations." action={{ href: "/integrations", label: "Open Integrations" }} /></>;
   }
   const supabase = await createClient();
+  // the stored datasets need only the client: read alongside the competitor list instead of after it
+  const early = <T,>(p: Promise<T>) => { p.catch(() => undefined); return p; };
+  const ranksP = early(loadRanks(supabase, client.id)), aiP = early(loadAi(supabase, client.id)), cacheP = early(loadCache(supabase, client.id));
+  const localP = early(loadLocal(supabase, createAdminClient(), client.id));
+  const aiRecsP = early(Promise.resolve(supabase.from("analytics_insights")
+    .select("id, title, summary, priority, confidence, estimated_effort, recommended_action, expected_impact_hypothesis, success_metric, category, implementation_status")
+    .eq("client_id", client.id).in("category", ["competitor", "link_building"]).neq("implementation_status", "dismissed").order("created_at", { ascending: false }).limit(6)));
   const comp = await loadCompetitors(supabase, client.id);
   if (!comp.target) {
     return <>{header}<EmptyState title="No website to analyse yet" body="Connect Bing, Search Console or Business Profile so the website can be detected. If you just updated the app, ask an admin to confirm the latest database migration is applied." action={{ href: "/integrations", label: "Open Integrations" }} /></>;
@@ -66,9 +73,7 @@ export default async function CompetitorsPage() {
   if (!comp.tracked.length) {
     return <>{header}<EmptyState title="Set up your competitors first" body={`Nothing about competitors is loaded until you choose them. The setup finds the businesses that rank for ${target.domain}'s own keywords, shows the numbers behind each one, stars the AI's top picks and lets you choose up to 4.`} action={{ href: "/competitors/setup", label: "Set up competitors" }} /></>;
   }
-  const { data: aiRecs } = await supabase.from("analytics_insights")
-    .select("id, title, summary, priority, confidence, estimated_effort, recommended_action, expected_impact_hypothesis, success_metric, category, implementation_status")
-    .eq("client_id", client.id).in("category", ["competitor", "link_building"]).neq("implementation_status", "dismissed").order("created_at", { ascending: false }).limit(6);
+  const { data: aiRecs } = await aiRecsP;
   const next = nextRun("research");
   const today = todayIn("UTC");
   const analysedToday = comp.latestAt === today;
@@ -129,7 +134,7 @@ export default async function CompetitorsPage() {
   const self = bare(target.domain);
   const rivalsList = comp.tracked.slice(0, 4);
   const [ranks, ai, cache, local, extras] = await Promise.all([
-    loadRanks(supabase, client.id), loadAi(supabase, client.id), loadCache(supabase, client.id), loadLocal(supabase, createAdminClient(), client.id),
+    ranksP, aiP, cacheP, localP,
     loadCompetitorExtras(supabase, client.id, target.domain, comp.tracked),
   ]);
   const posIn = (top: { position: number; domain: string | null }[], d: string) => top.find((t) => { const x = bare(t.domain); return x === d || x.endsWith(`.${d}`); })?.position ?? null;

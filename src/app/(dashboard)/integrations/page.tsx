@@ -80,6 +80,17 @@ export default async function IntegrationsPage({
   const orgName = organization?.id === orgId ? organization.name : "this organization";
   const admin = createAdminClient();
   const supabase = await createClient();
+  // reads that need nothing else start at once and are awaited where they are used (they used to run one after another)
+  const canEditEarly = ["owner", "admin"].includes(client.role);
+  const liteEarly = { id: client.id, name: client.name, timezone: client.timezone ?? null, role: client.role };
+  const orgAccountsP = canEditEarly
+    ? Promise.all(ORDER.map(async (p) => [p, await orgGoogleAccounts(admin, client.id, p).catch(() => [])] as const)).then((e) => Object.fromEntries(e))
+    : Promise.resolve({});
+  const syncOptsP = syncOptions(admin, liteEarly).catch(() => []);
+  const setupP = Promise.all([readSchedule(admin, client.id), readRun(admin, client.id).catch(() => null)]);
+  // (a query builder only runs once awaited: Promise.resolve starts it now)
+  const compTargetP = Promise.resolve(supabase.from("research_targets").select("domain, competitors, competitors_excluded").eq("client_id", client.id).maybeSingle());
+  const gbpMetaP = Promise.resolve(supabase.from("integration_resources").select("id, metadata").eq("client_id", client.id).eq("provider", "gbp"));
   const connection = (provider: string) => supabase.from("integration_connections").select("id, status, last_synced_at, last_error")
     .eq("client_id", client.id).eq("provider", provider).maybeSingle();
   // the organization role is read fresh here (the session's copy can be a minute old); every action checks it again
@@ -104,9 +115,9 @@ export default async function IntegrationsPage({
     showOrg ? loadOrgIntegrations(admin, orgId, { owner }) : null,
     lbm ? supabase.from("integration_resources").select("id, external_id, display_name, is_selected, metadata").eq("connection_id", lbm.id) : { data: [] },
     bing ? supabase.from("integration_resources").select("external_id, is_selected").eq("connection_id", bing.id) : { data: [] },
-    supabase.from("research_targets").select("domain, competitors, competitors_excluded").eq("client_id", client.id).maybeSingle(),
+    compTargetP,
     // address and store code of each Business Profile location, so same-named locations can be told apart
-    supabase.from("integration_resources").select("id, metadata").eq("client_id", client.id).eq("provider", "gbp"),
+    gbpMetaP,
   ]);
   // Competitors: chosen in Set up competitors (never picked automatically)
   const compGone = new Set(((compTarget?.competitors_excluded ?? []) as string[]).map((d) => d.toLowerCase()));
@@ -192,9 +203,7 @@ export default async function IntegrationsPage({
   const nothingConfigured = orgData ? !orgData.integrations.some((i) => !i.perClient && (i.status === "configured" || i.status === "partial")) : false;
 
   // Google logins the organization's other clients hold, offered as "Use connected account"
-  const orgAccounts = canEdit
-    ? Object.fromEntries(await Promise.all(ORDER.map(async (p) => [p, await orgGoogleAccounts(admin, client.id, p).catch(() => [])] as const)))
-    : {};
+  const orgAccounts: Partial<Record<ProviderId, Awaited<ReturnType<typeof orgGoogleAccounts>>>> = await orgAccountsP;
   const accountOptions = (p: ProviderId) => (orgAccounts[p] ?? []).map((a) => ({
     id: a.sourceConnectionId,
     label: `${a.email ?? "Google account (email not available)"} · used by ${a.clients.slice(0, 2).join(", ")}${a.clients.length > 2 ? ` +${a.clients.length - 2}` : ""}`,
@@ -203,11 +212,11 @@ export default async function IntegrationsPage({
   after(() => backfillEmails(client.id).catch(() => undefined));
 
   const lite = { id: client.id, name: client.name, timezone: client.timezone ?? null, role: client.role };
-  const syncOpts = await syncOptions(admin, lite).catch(() => []);
+  const syncOpts = await syncOptsP;
   // the tool checks take a while: they stream into the menu instead of holding up the page
   const toolOpts = toolSyncOptions(admin, lite).catch(() => []);
   // first-time setup checklist: what is connected, the schedule, and the latest background run
-  const [schedule, setupRun] = await Promise.all([readSchedule(admin, client.id), readRun(admin, client.id).catch(() => null)]);
+  const [schedule, setupRun] = await setupP;
   const connectSteps = [
     ...ORDER.map((p) => ({ label: PROVIDER_META[p].label, done: status[p]?.connection?.status === "connected", detail: status[p]?.connection?.status ?? "not connected" })),
     { label: "Bing Webmaster Tools", done: bingConnected, detail: bing?.status ?? "not connected" },
