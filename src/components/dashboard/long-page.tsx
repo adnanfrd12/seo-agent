@@ -1,4 +1,3 @@
-import { HashScroll } from "./hash-scroll";
 import { LazySection } from "./lazy-section";
 import { getSession } from "@/lib/analytics/client-context";
 import { NAV } from "@/lib/analytics/nav";
@@ -12,12 +11,12 @@ export type SectionPage = (props: { searchParams: Promise<SearchParams> }) => Re
 
 /**
  * The reports of one sidebar section (e.g. Google Analytics 4) as sections of one long page, in sidebar order.
- * The page sends only their headings; each report loads when the reader scrolls or jumps near it (several at once in
- * one request), so the page opens as fast as its overview. Reports the organization has switched off are left out.
+ * The page sends only headings; report data loads when requested. Reports the organization
+ * has switched off are left out.
  */
 export async function LongPageSections({ base, sp, sections }: {
   base: string; sp: SearchParams;
-  /** the page imports its sections, so the client components they use ship with the page */
+  // Including these imports in the route registers their client components for the lazy action response.
   sections: Record<string, SectionPage>;
 }) {
   const { organization } = await getSession();
@@ -28,8 +27,7 @@ export async function LongPageSections({ base, sp, sections }: {
   const version = renderId();
   return (
     <>
-      <HashScroll />
-      {kids.filter((c) => c.jump?.startsWith(`${base}#`) && c.jump.split("#")[1] in sections && pageAllowed(organization?.enabledPages, c.href)).map((c) => {
+      {kids.filter((c) => c.jump?.startsWith(`${base}#`) && Object.hasOwn(sections, c.jump.split("#")[1]) && pageAllowed(organization?.enabledPages, c.href)).map((c) => {
         const id = c.jump!.split("#")[1];
         return <LazySection key={id} base={base} id={id} title={c.label} sp={plain} version={version} />;
       })}

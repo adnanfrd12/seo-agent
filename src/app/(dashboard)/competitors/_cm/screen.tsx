@@ -12,6 +12,7 @@ import { loadCompetitors } from "@/lib/dataforseo/competitors";
 import { marketLabel } from "@/lib/dataforseo/locations";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { memo } from "@/lib/memo";
 import { refreshModuleNow } from "../cm-actions";
 
 const short = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : "–");
@@ -20,12 +21,14 @@ const short = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("e
  * The stored competitor data, read once per request for every section loaded together. null when there is nothing
  * to show yet (DataForSEO not set up, no website, or fewer than one competitor): the overview above says why.
  */
-const sharedModule = cache(async (clientId: string): Promise<Module | null> => {
-  if (!(await dfsConfigured(clientId))) return null;
-  const supabase = await createClient();
-  const comp = await loadCompetitors(supabase, clientId);
-  const m = await loadModule(supabase, createAdminClient(), clientId, comp);
-  return m && m.sites.length >= 2 ? m : null;
+const sharedModule = cache((userId: string, clientId: string): Promise<Module | null> => {
+  return memo(`competitor-reports|${userId}|${clientId}`, 60_000, async () => {
+    const [configured, supabase] = await Promise.all([dfsConfigured(clientId), createClient()]);
+    if (!configured) return null;
+    const comp = await loadCompetitors(supabase, clientId);
+    const m = await loadModule(supabase, createAdminClient(), clientId, comp);
+    return m && m.sites.length >= 2 ? m : null;
+  });
 });
 
 /**
@@ -37,11 +40,15 @@ export async function CmScreen({ id, title, description, screen, children, actio
   /** extra buttons for this report */
   actions?: (m: Module, canEdit: boolean) => React.ReactNode;
 }) {
-  const { client } = await getSession();
+  const { client, user } = await getSession();
   if (!client) return null;
   const canEdit = ["owner", "admin"].includes(client.role);
-  const m = await sharedModule(client.id);
-  if (!m) return null;
+  const m = await sharedModule(user.id, client.id);
+  if (!m) return (
+    <PageSection id={id} title={title} description={description}>
+      <p className="text-sm text-muted">No competitor data is available for this report.</p>
+    </PageSection>
+  );
   const wins = screen ? m.wins.filter((w) => w.screen.includes(screen) || screen === "overview").map((w, i) => ({ ...w, rank: i + 1 })) : [];
   const extra = actions?.(m, canEdit);
   return (
@@ -57,9 +64,9 @@ export async function CmScreen({ id, title, description, screen, children, actio
 
 /** Above the reports: the sites compared, market, data dates and Refresh now (once for all of them). */
 export async function CmSectionsHeader() {
-  const { client } = await getSession();
+  const { client, user } = await getSession();
   if (!client) return null;
-  const m = await sharedModule(client.id);
+  const m = await sharedModule(user.id, client.id);
   if (!m) return null; // the overview above already explains what is missing
   const canEdit = ["owner", "admin"].includes(client.role);
   return (

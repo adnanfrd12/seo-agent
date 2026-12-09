@@ -16,10 +16,19 @@ import { Columns } from "@/components/charts/ai-charts";
 import { ShareDonut } from "@/components/charts/analytics-charts";
 import { BarList } from "@/components/charts/bar-list";
 import { cat } from "@/lib/charts/colors";
-import { HashScroll } from "@/components/dashboard/hash-scroll";
 import { getSession } from "@/lib/analytics/client-context";
 import { shiftDays, todayIn } from "@/lib/analytics/range";
 import { createClient } from "@/lib/supabase/server";
+import { PageSection } from "@/components/dashboard/page-section";
+
+function EmptyClaritySections({ all = false }: { all?: boolean }) {
+  const sections = [["summary", "Summary"], ["by-day", "By day"], ["pages", "Pages"], ["devices", "Devices"]];
+  if (all) sections.unshift(["issues", "Issues and recordings"]);
+  if (all) sections.push(["notes", "Recording notes"]);
+  return sections.map(([id, title]) => (
+    <PageSection key={id} id={id} title={title}><p className="text-sm text-muted">No Clarity data is available for this section yet.</p></PageSection>
+  ));
+}
 
 type MetricRow = {
   metric_date: string; dimension: string; value: string; metric: string;
@@ -133,13 +142,14 @@ export default async function ClarityPage() {
     const e = metrics.error as { code?: string; message?: string };
     const missing = e.code === "42P01" || e.code === "PGRST205";
     console.error("clarity metrics", e);
-    return <div>{header}<Unavailable title={missing ? "Database update needed" : "Couldn't load Clarity data"} body={missing ? "Apply migration 20261021000011 in Supabase to enable Clarity." : `${e.message ?? "The database didn't answer."} (${e.code ?? "no code"}). Reload the page; if it keeps happening, tell us this message.`} /></div>;
+    return <div>{header}<Unavailable title={missing ? "Database update needed" : "Couldn't load Clarity data"} body={missing ? "Apply migration 20261021000011 in Supabase to enable Clarity." : `${e.message ?? "The database didn't answer."} (${e.code ?? "no code"}). Reload the page; if it keeps happening, tell us this message.`} /><EmptyClaritySections all /></div>;
   }
   if (!connected && !(metrics.data ?? []).length) {
     return (
       <div>
         {header}
         <EmptyState title="Clarity isn't connected" body="Connect Clarity with a Data Export API token on the Integrations page." action={{ href: "/integrations", label: "Go to Integrations" }} />
+        <EmptyClaritySections all />
       </div>
     );
   }
@@ -276,7 +286,6 @@ export default async function ClarityPage() {
 
   return (
     <div className="space-y-8">
-      <HashScroll />
       {header}
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
         <p>
@@ -286,7 +295,8 @@ export default async function ClarityPage() {
       </div>
       {conn?.last_error && <p role="alert" className="rounded-lg bg-accent-soft p-3 text-sm text-negative">{conn.last_error}</p>}
       {/* sidebar: "Issues and recordings" */}
-      <div id="issues" data-spy className="scroll-mt-4 space-y-8">
+      <div id="issues" data-spy tabIndex={-1} className="scroll-mt-4 space-y-8">
+        {rows.length === 0 && <p className="text-sm text-muted">No issues or recordings are available yet.</p>}
         {frictionPages.length > 0 && (
           <PageIssues keys={frictionKeys} pages={frictionPages} recs={pageRecs} jsErrors={pageErrors} clickErrors={pageClicks} messages={messages}
             meta={errorDetails && { fetchedAt: errorDetails.fetchedAt, period: errorDetails.period, error: errorDetails.error }}
@@ -297,7 +307,7 @@ export default async function ClarityPage() {
       </div>
 
       {rows.length === 0 ? (
-        <Unavailable title="No Clarity data stored yet" body="The first import runs right after connecting (about a minute); each daily sync then adds a day." />
+        <><Unavailable title="No Clarity data stored yet" body="The first import runs right after connecting (about a minute); each daily sync then adds a day." /><EmptyClaritySections /></>
       ) : (
         <>
           {/* sidebar: "Summary" */}

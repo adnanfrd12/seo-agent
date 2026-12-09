@@ -9,6 +9,16 @@ import { createClient } from "@/lib/supabase/server";
 
 type Row = Record<string, unknown>;
 
+export async function researchBudget(client: NonNullable<Awaited<ReturnType<typeof getSession>>["client"]>, showBalance: boolean) {
+  const admin = createAdminClient();
+  const [spent, settings, balance] = await Promise.all([
+    orgSpendOrZero(admin, { orgId: client.organizationId }),
+    getSettings(admin, { orgId: client.organizationId }),
+    showBalance ? dfsBalance(client.id) : null,
+  ]);
+  return settings ? { spent, cap: settings.dailyBudget, balance } : null;
+}
+
 /**
  * Everything a research page needs, read from storage only (no paid calls). Owners/admins without a
  * saved target get one derived for free from the client's Bing / Search Console / Business Profile site.

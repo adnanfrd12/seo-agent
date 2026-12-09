@@ -100,15 +100,15 @@ export async function loadModule(supabase: SupabaseClient, admin: SupabaseClient
   comp ??= await loadCompetitors(supabase, clientId);
   if (!comp.target) return null;
   const target = comp.target;
-  const ms: ModuleSite[] = await moduleSites(supabase, clientId, target, comp.tracked);
-  const domains = ms.map((s) => s.domain);
-  const [ranks, local, posts, ai, { data: cache }, { data: checks }] = await Promise.all([
+  const [ms, ranks, local, posts, ai, { data: cache }, { data: checks }] = await Promise.all([
+    moduleSites(supabase, clientId, target, comp.tracked),
     loadRanks(supabase, clientId), loadLocal(supabase, admin, clientId), loadPosts(supabase, clientId), loadAi(supabase, clientId),
     supabase.from("dfs_cache").select("endpoint, params, data, fetched_at").eq("client_id", clientId)
       .in("endpoint", ["domain_overview", "comp_links", "summary", "relevant_pages", "comp_pages", "ranked_keywords", "history", "comp_history", "cm_hist", "cm_rd", "cm_anchors", "cm_dpages", "cm_linkgap", "cm_name", "cm_youtube", "cm_content", "cm_lighthouse"])
       .order("fetched_at", { ascending: false }).limit(400),
     supabase.from("rank_checks").select("keyword_id, checked_on, position, top, serp").eq("client_id", clientId).gte("checked_on", new Date(Date.now() - 91 * 86_400_000).toISOString().slice(0, 10)).order("checked_on").limit(6000),
   ]);
+  const domains = ms.map((s) => s.domain);
   const C = cache ?? [];
   const extraOf = (r: { params: unknown }) => { const p = r.params as Json; return String(p.competitor ?? p.target ?? ""); };
   const latest = (endpoint: string, key: string) => C.find((r) => r.endpoint === endpoint && bare(extraOf(r)) === key);

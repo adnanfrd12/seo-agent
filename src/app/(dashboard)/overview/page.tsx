@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { SectionSkeleton } from "@/components/dashboard/section-skeleton";
 import { memo } from "@/lib/memo";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
@@ -6,7 +8,7 @@ import { MetricTrend } from "@/components/charts/metric-trend";
 import { FilterSelect } from "@/components/dashboard/filter-select";
 import { AlertsPanel } from "@/components/overview/alerts-panel";
 import { Onboarding } from "@/components/overview/onboarding";
-import { ChangesPanel, CompetitorSnapshot, HealthPanel, Hero, KpiBand, NextActions, TopAndOpportunities, type NextAction } from "@/components/overview/command-center";
+import { ChangesPanel, CompetitorSnapshot, FreshnessChips, HealthPanel, Hero, KpiBand, NextActions, TopAndOpportunities, type NextAction } from "@/components/overview/command-center";
 import { ExportMenu } from "@/components/report/export-menu";
 import { getSession } from "@/lib/analytics/client-context";
 import { resolveRange } from "@/lib/analytics/range";
@@ -59,23 +61,20 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
 
   // all reads in parallel; the stored data only changes when a sync or a check runs, so a repeat
   // view within three minutes reuses it (the key holds the user, client, period and picked property/site)
-  const key = `overview|${user.id}|${client.id}|${range.start}|${range.end}|${compare}|${scope.ga4Pick?.id ?? ""}|${scope.gscPick?.id ?? ""}`;
+  const key = `overview|${user.id}|${client.id}|${range.start}|${range.end}|${compare}|${scope.ga4Pick?.id ?? ""}|${scope.gscPick?.id ?? ""}|${scope.gbpPick?.id ?? ""}|${scope.bingPick?.id ?? ""}`;
   let data: ReportData;
-  let comp: Awaited<ReturnType<typeof loadCompetitors>> | null, alerts: Awaited<ReturnType<typeof loadAlerts>>, status: Awaited<ReturnType<typeof loadDataStatus>>;
+  let alerts: Awaited<ReturnType<typeof loadAlerts>>;
+  const status = memo(`status|${user.id}|${client.id}`, 60_000, () => loadDataStatus(scope.supabase, client.id)).catch(() => []);
   try {
-    [data, comp, alerts, status] = await memo(key, 180_000, () => Promise.all([
-      loadReportData(scope.supabase, client.id, range, compare),
+    [data, alerts] = await memo(key, 180_000, () => Promise.all([
+      loadReportData(scope.supabase, client.id, range, compare, "headline"),
       // a missing table (migration not applied) just hides that panel
-      loadCompetitors(scope.supabase, client.id).catch(() => null),
       loadAlerts(scope.supabase, client.id).catch(() => []),
-      loadDataStatus(scope.supabase, client.id).catch(() => []),
     ]));
   } catch {
     return <p role="alert" className="rounded-lg bg-negative-soft p-3 text-sm text-negative">Could not load the overview. Please try again.</p>;
   }
   const growth = computeGrowth(data);
-  const health = computeHealth(data, { staleSources: status.filter((s) => s.health === "stale" || s.health === "error").map((s) => s.label) });
-  const nextActions = buildNextActions(data, comp);
 
   // export links carry the exact period and property/site so the report matches this screen
   const qs = new URLSearchParams({ start: range.start, end: range.end });
@@ -102,10 +101,11 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   ];
 
   // every provider this overview reads, for the source line under each panel
-  const ovSrc = [data.connected.ga4 && "ga4", data.connected.gsc && "gsc", data.connected.gbp && "gbp", data.connected.clarity && "clarity", data.bing?.totals.current?.has_data && "bing", data.research && "dfs"].filter((s): s is string => !!s);
+  const ovSrc = [data.connected.ga4 && "ga4", data.connected.gsc && "gsc", data.connected.gbp && "gbp", data.bing?.totals.current?.has_data && "bing"].filter((s): s is string => !!s);
   return (
     <SourceScope src={ovSrc}><div className="space-y-6">
-      <Hero clientName={client.name} rangeLabel={`${fmtDay(range.start)} – ${fmtDay(range.end)}`} growth={growth} status={status} comp={comp} unseenAlerts={alerts.filter((a) => !a.seen_at).length}
+      <Hero clientName={client.name} rangeLabel={`${fmtDay(range.start)} – ${fmtDay(range.end)}`} growth={growth} unseenAlerts={alerts.filter((a) => !a.seen_at).length}
+        competitor={<Suspense fallback={null}><OverviewCompetitorComparison scope={scope} clientId={client.id} cacheKey={key} /></Suspense>}
         actions={<ExportMenu fullPdf={pdfHref("full")} execPdf={pdfHref("executive")} fullPrint={reportHref("full", true)} execPrint={reportHref("executive", true)} reportPage={`/overview/report?${onScreen.toString()}`} fileBase={fileBase} />} />
 
       {(propertyOptions || siteOptions) && (
@@ -114,10 +114,58 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           {siteOptions && <FilterSelect label="Search Console site" name="site" value={scope.gscPick?.id ?? ""} path={PATH} sp={sp} options={siteOptions} />}
         </div>
       )}
-      <Onboarding status={status} />
+      <Suspense fallback={null}>{status.then((sources) => <><FreshnessChips status={sources} /><Onboarding status={sources} /></>)}</Suspense>
       <KpiBand d={data} />
       {trend.length > 0 && <MetricTrend title="Traffic and search" source={[data.connected.ga4 && "ga4", data.connected.gsc && "gsc"].filter(Boolean).join("+")} options={trend} />}
-      {/* the action list is the taller column: the channel chart under "What changed" grows to its height */}
+      <Suspense fallback={<SectionSkeleton label="Loading recommendations and detailed analytics" blocks={2} />}>
+        <OverviewDetails scope={scope} clientId={client.id} cacheKey={key} range={range} compare={compare} headline={data} status={status} />
+      </Suspense>
+      <div id="alerts" className="scroll-mt-6"><AlertsPanel alerts={alerts} /></div>
+      <Link href={`/overview/report?${onScreen.toString()}`}
+        className="group flex items-center justify-between gap-4 rounded-[10px] border border-border bg-surface px-4 py-4 transition-colors hover:border-border-strong sm:px-5">
+        <span>
+          <span className="block text-[15px] font-semibold">Full report</span>
+          <span className="mt-0.5 block text-[13px] text-secondary">Every metric, as in the PDF.</span>
+        </span>
+        <ArrowRight className="size-4 shrink-0 text-faint transition-colors group-hover:text-foreground" aria-hidden />
+      </Link>
+    </div></SourceScope>
+  );
+}
+
+function overviewCompetitors(scope: Awaited<ReturnType<typeof resourceScope>>, clientId: string, cacheKey: string) {
+  return memo(`competitors|${cacheKey}`, 180_000, () => loadCompetitors(scope.supabase, clientId)).catch(() => null);
+}
+
+async function OverviewCompetitorComparison({ scope, clientId, cacheKey }: {
+  scope: Awaited<ReturnType<typeof resourceScope>>; clientId: string; cacheKey: string;
+}) {
+  const data = await overviewCompetitors(scope, clientId, cacheKey);
+  const latest = new Map(data?.snapshots.map((s) => [s.domain, s]));
+  const me = [...latest.values()].find((s) => s.is_self);
+  const strongest = [...latest.values()].filter((s) => !s.is_self).sort((a, b) => (b.traffic ?? 0) - (a.traffic ?? 0))[0];
+  if (!me || !strongest) return null;
+  return <li className="flex flex-wrap items-baseline gap-x-2"><span className="w-12 shrink-0 text-muted">vs</span><span className="text-foreground">{strongest.domain}</span><span className="text-muted">you rank for {me.keywords?.toLocaleString("en-US") ?? "—"} keywords, they rank for {strongest.keywords?.toLocaleString("en-US") ?? "—"} (DataForSEO estimate)</span></li>;
+}
+
+async function OverviewDetails({ scope, clientId, cacheKey, range, compare, headline, status }: {
+  scope: Awaited<ReturnType<typeof resourceScope>>;
+  clientId: string;
+  cacheKey: string;
+  range: ReturnType<typeof resolveRange>;
+  compare: boolean;
+  headline: ReportData;
+  status: Promise<Awaited<ReturnType<typeof loadDataStatus>>>;
+}) {
+  const result = await memo(`details|${cacheKey}`, 180_000, () => Promise.all([
+    loadReportData(scope.supabase, clientId, range, compare, "overview", headline),
+    overviewCompetitors(scope, clientId, cacheKey),
+  ])).catch(() => null);
+  if (!result) return <p role="alert" className="text-sm text-negative">Could not load the detailed analytics. Please refresh to try again.</p>;
+  const [data, comp] = result;
+  const nextActions = buildNextActions(data, comp);
+  return (
+    <SourceScope src={[data.connected.ga4 && "ga4", data.connected.gsc && "gsc", data.connected.gbp && "gbp", data.bing?.totals.current?.has_data && "bing", data.research && "dfs"].filter((s): s is string => !!s)}>
       <div className="grid gap-6 lg:grid-cols-5">
         <div className="flex min-w-0 flex-col gap-6 lg:col-span-3">
           <ChangesPanel d={data} />
@@ -128,24 +176,16 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
         </div>
         <div className="lg:col-span-2"><NextActions items={nextActions} /></div>
       </div>
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid gap-6 lg:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-6">
           <CompetitorSnapshot comp={comp} />
           {data.devices.length > 0 && <SourceScope src="ga4"><ShareDonut title="Sessions by device" sub="Google Analytics 4 · this period" centerLabel="sessions" items={data.devices.map((x) => ({ label: x.value, value: Number(x.sessions) }))} /></SourceScope>}
         </div>
-        <HealthPanel checks={health} />
-        <div id="alerts" className="scroll-mt-6"><AlertsPanel alerts={alerts} /></div>
+        <Suspense fallback={<SectionSkeleton label="Loading health checks" />}>
+          {status.then((sources) => <HealthPanel checks={computeHealth(data, { staleSources: sources.filter((s) => s.health === "stale" || s.health === "error").map((s) => s.label) })} />)}
+        </Suspense>
       </div>
       <TopAndOpportunities d={data} />
-
-      <Link href={`/overview/report?${onScreen.toString()}`}
-        className="group flex items-center justify-between gap-4 rounded-[10px] border border-border bg-surface px-4 py-4 transition-colors hover:border-border-strong sm:px-5">
-        <span>
-          <span className="block text-[15px] font-semibold">Full report</span>
-          <span className="mt-0.5 block text-[13px] text-secondary">Every metric, as in the PDF.</span>
-        </span>
-        <ArrowRight className="size-4 shrink-0 text-faint transition-colors group-hover:text-foreground" aria-hidden />
-      </Link>
-    </div></SourceScope>
+    </SourceScope>
   );
 }

@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { loadSectionsAction } from "@/app/(dashboard)/long-page-actions";
 import type { SearchParams } from "@/lib/analytics/url";
-import { PageSectionSkeleton } from "./page-section";
+import { PageSection, PageSectionSkeleton } from "./page-section";
+import { SECTION_JUMP, sectionHash } from "./hash-scroll";
 
 /* Sections that come into view together are asked for in one request. */
 type Wait = { id: string; resolve: (n: React.ReactNode) => void; reject: (e: unknown) => void };
@@ -17,10 +18,10 @@ function load(base: string, sp: SearchParams, id: string): Promise<React.ReactNo
     queues.set(key, batch);
     setTimeout(() => {
       queues.delete(key);
-      loadSectionsAction(base, batch.map((w) => w.id), sp)
+      loadSectionsAction(base, [...new Set(batch.map((w) => w.id))], sp)
         .then((got) => batch.forEach((w) => w.resolve(got[w.id] ?? null)))
         .catch((e) => batch.forEach((w) => w.reject(e)));
-    }, 40);
+    }, 16);
   });
 }
 
@@ -34,14 +35,25 @@ export function LazySection({ base, id, title, sp, version }: { base: string; id
   const [near, setNear] = useState(false);
   const [got, setGot] = useState<{ version: string; node: React.ReactNode } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const el = ref.current;
     if (!el || near) return;
-    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { setNear(true); io.disconnect(); } }, { root: document.querySelector("main"), rootMargin: "300px 0px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [near]);
+    const checkHash = () => { if (sectionHash() === id) setNear(true); };
+    const io = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setNear(true);
+    }, { root: el.closest("[data-dashboard-scroll]"), rootMargin: "300px 0px" });
+    if (io) io.observe(el);
+    else setNear(true);
+    const events = [SECTION_JUMP, "hashchange", "popstate"];
+    for (const event of events) window.addEventListener(event, checkHash);
+    checkHash();
+    return () => {
+      io?.disconnect();
+      for (const event of events) window.removeEventListener(event, checkHash);
+    };
+  }, [near, id]);
 
   const spKey = JSON.stringify(sp);
   useEffect(() => {
@@ -50,17 +62,22 @@ export function LazySection({ base, id, title, sp, version }: { base: string; id
     load(base, JSON.parse(spKey) as SearchParams, id).then((node) => { if (alive) { setGot({ version, node }); setFailed(null); } })
       .catch(() => { if (alive) setFailed(version); });
     return () => { alive = false; };
-  }, [near, version, got?.version, base, id, spKey]);
+  }, [near, version, got?.version, base, id, spKey, attempt]);
 
-  if (got) return <>{got.node}</>;
+  const error = failed === version;
+  const busy = near && !error && got?.version !== version;
   return (
-    <div ref={ref}>
-      {failed ? (
-        <section id={id} data-spy className="mt-12 scroll-mt-4 border-t border-border pt-8">
-          <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-          <p className="mt-2 text-sm text-negative">This report couldn&apos;t load. <button type="button" className="font-medium underline" onClick={() => { setFailed(null); setGot(null); setNear(false); }}>Try again</button></p>
-        </section>
-      ) : <PageSectionSkeleton id={id} title={title} />}
+    <div ref={ref} className="flow-root" aria-busy={busy || undefined}>
+      {got ? got.node ?? <PageSection id={id} title={title}><p className="text-sm text-muted">No data is available for this report.</p></PageSection>
+        : error ? null : <PageSectionSkeleton id={id} title={title} />}
+      {error && (
+        <PageSection id={got ? undefined : id} title={got ? "Report update failed" : title}>
+          <p role="alert" className="text-sm text-negative">
+            {got ? "Showing the previous results. " : "This report couldn’t load. "}
+            <button type="button" className="font-medium underline" onClick={() => { setFailed(null); setAttempt((n) => n + 1); }}>Try again</button>
+          </p>
+        </PageSection>
+      )}
     </div>
   );
 }

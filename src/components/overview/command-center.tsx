@@ -61,14 +61,12 @@ function Ring({ score, band, className = "size-12" }: { score: number; band: Gro
   );
 }
 
-export function Hero({ clientName, rangeLabel, growth, status, comp, unseenAlerts, actions }: {
-  clientName: string; rangeLabel: string; growth: Growth | null; status: SourceStatus[]; comp: CompetitorData | null; unseenAlerts: number;
+export function Hero({ clientName, rangeLabel, growth, competitor, unseenAlerts, actions }: {
+  clientName: string; rangeLabel: string; growth: Growth | null; competitor?: React.ReactNode; unseenAlerts: number;
   /** page actions (export) shown at the top right */
   actions?: React.ReactNode;
 }) {
   const movers = growth ? [...growth.factors].sort((a, b) => Math.abs(b.changePct) - Math.abs(a.changePct)).slice(0, 3) : [];
-  const me = comp?.snapshots.filter((s) => s.is_self).at(-1);
-  const strongest = comp ? [...new Set(comp.snapshots.filter((s) => !s.is_self).map((s) => s.domain))].map((d) => comp.snapshots.filter((s) => s.domain === d).at(-1)!).sort((a, b) => (b.traffic ?? 0) - (a.traffic ?? 0))[0] : null;
   const fmtF = (f: Growth["factors"][number], n: number) => (f.key === "gsc_pos" || f.key === "ga4_eng" ? fmtDecimal(n * (f.key === "ga4_eng" ? 100 : 1)) : fmtInt(n));
   return (
     <section aria-label="Performance summary" className="space-y-4">
@@ -79,7 +77,7 @@ export function Hero({ clientName, rangeLabel, growth, status, comp, unseenAlert
           <h1 className="mt-1 text-2xl font-semibold tracking-[-0.015em]">
             {growth ? <>Search performance is <span className={growth.band === "Growing" ? "text-positive" : growth.band === "Declining" ? "text-negative" : "text-warn"}>{growth.band.toLowerCase()}</span></> : "Your performance at a glance"}
           </h1>
-          {(movers.length > 0 || (me && strongest) || unseenAlerts > 0) && (
+          {(movers.length > 0 || competitor || unseenAlerts > 0) && (
             <ul className="mt-2.5 space-y-1 text-sm text-secondary">
               {movers.map((f) => (
                 <li key={f.key} className="flex flex-wrap items-baseline gap-x-2">
@@ -88,9 +86,7 @@ export function Hero({ clientName, rangeLabel, growth, status, comp, unseenAlert
                   <span className="text-muted">{f.source} · {fmtF(f, f.previous)} → {fmtF(f, f.current)}</span>
                 </li>
               ))}
-              {me && strongest && (
-                <li className="flex flex-wrap items-baseline gap-x-2"><span className="w-12 shrink-0 text-muted">vs</span><span className="text-foreground">{strongest.domain}</span><span className="text-muted">you rank for {fmtInt(me.keywords)} keywords, they rank for {fmtInt(strongest.keywords)} (DataForSEO estimate)</span></li>
-              )}
+              {competitor}
               {unseenAlerts > 0 && <li><Link href="#alerts" className="font-medium text-foreground underline underline-offset-2">{unseenAlerts} new alert{unseenAlerts > 1 ? "s" : ""} to review</Link></li>}
             </ul>
           )}
@@ -130,7 +126,6 @@ export function Hero({ clientName, rangeLabel, growth, status, comp, unseenAlert
           </div>
         </details>
       )}
-      <FreshnessChips status={status} />
     </section>
   );
 }

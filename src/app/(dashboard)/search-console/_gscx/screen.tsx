@@ -33,7 +33,11 @@ export async function GscScreen({ sp, path, title, description, needs, children 
 }) {
   const id = path.split("#")[1] ?? path.split("/").pop() ?? "section";
   const v = await gscShared(sp, needs ? JSON.stringify(needs) : "");
-  if (!v || v.state !== "ok") return null; // the header above the sections says why
+  if (!v || v.state !== "ok") return (
+    <PageSection id={id} title={title} description={description}>
+      <p className="text-sm text-muted">No Search Console data is available for this report.</p>
+    </PageSection>
+  );
   return (
     <PageSection id={id} title={title} description={description}>
       <SourceScope src="gsc">{await children(v)}</SourceScope>

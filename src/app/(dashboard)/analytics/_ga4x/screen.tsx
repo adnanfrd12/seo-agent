@@ -31,7 +31,11 @@ export async function Ga4xScreen({ sp, path, title, description, users, children
 }) {
   const id = path.split("#")[1] ?? path.split("/").pop() ?? "section";
   const v = await gaShared(sp, !!users);
-  if (!v || v.state !== "ok") return null; // the header above the sections says why
+  if (!v || v.state !== "ok") return (
+    <PageSection id={id} title={title} description={description}>
+      <p className="text-sm text-muted">No Google Analytics data is available for this report.</p>
+    </PageSection>
+  );
   return (
     <PageSection id={id} title={title} description={description}>
       {users && v.g.users?.error && <p className="mb-4 rounded-lg bg-negative-soft px-3 py-2 text-xs text-negative" title={v.g.users.error}>User counts couldn&apos;t be read.</p>}

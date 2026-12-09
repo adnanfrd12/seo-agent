@@ -18,6 +18,7 @@ import { resourceOptions, resourceScope } from "@/lib/analytics/resource-scope";
 import { dailySeries, type TrendData } from "@/lib/analytics/trend";
 import { first, type SearchParams } from "@/lib/analytics/url";
 import { bingDate, bingDateTime } from "@/lib/bing/api";
+import { memo } from "@/lib/memo";
 
 const PATH = "/bing";
 type Totals = { has_data: boolean } & Record<string, unknown>;
@@ -83,7 +84,7 @@ function Table<T>({ title, rows, cols, empty, max = 25 }: {
 }
 
 export default async function BingPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const { client } = await getSession();
+  const { client, user } = await getSession();
   if (!client) return null;
   const sp = await searchParams;
   const range = resolveRange({ range: first(sp.range), start: first(sp.start), end: first(sp.end) }, client.timezone, client.defaultRangeDays);
@@ -101,11 +102,14 @@ export default async function BingPage({ searchParams }: { searchParams: Promise
   }
   const supabase = scope.supabase;
   const sites = scope.bingPick ? [scope.bingPick] : scope.bing;
-  const [summary, res, conn] = await Promise.all([
-    supabase.rpc("get_bing_summary", { p_client_id: client.id, p_start: range.start, p_end: range.end }),
+  const [summary, res, conn] = await memo(`bing-page|${user.id}|${client.id}|${range.start}|${range.end}|${scope.bingPick?.id ?? "all"}`, 60_000, () => Promise.all([
+    supabase.rpc("get_bing_summary", { p_client_id: client.id, p_start: range.start, p_end: range.end }).then((r) => {
+      if (r.error) throw r.error;
+      return r;
+    }),
     supabase.from("integration_resources").select("id, display_name, external_id, metadata").in("id", sites.map((s) => s.id)),
     supabase.from("integration_connections").select("last_synced_at, last_error").eq("client_id", client.id).eq("provider", "bing").maybeSingle(),
-  ]);
+  ])).catch(() => [null, null, null] as const);
   const siteOptions = resourceOptions(scope.bing, "All sites (combined)");
   const header = (
     <TabHeader source="bing" title={title}
@@ -120,7 +124,7 @@ export default async function BingPage({ searchParams }: { searchParams: Promise
   const filters = siteOptions && (
     <div className="mb-5 flex flex-wrap items-end gap-3"><FilterSelect label="Site" name="bsite" value={scope.bingPick?.id ?? ""} path={PATH} sp={sp} options={siteOptions} /></div>
   );
-  if (summary.error) {
+  if (!summary || !res || !conn) {
     return <>{header}<p role="alert" className="rounded-lg bg-accent-soft p-3 text-sm text-negative">Could not load Bing data (has migration 20261027000015 been applied?).</p></>;
   }
   const s = summary.data as Summary;
@@ -144,7 +148,11 @@ export default async function BingPage({ searchParams }: { searchParams: Promise
     crawlErrPct != null && crawlErrPct >= 5 && { tone: "bad" as const, title: `${crawlErrPct.toFixed(0)}% of pages Bing crawled had errors`, detail: "Pages Bing can't read can't rank.", action: "Open Crawl health below and fix broken pages (4xx) or server errors (5xx)." },
   ]);
   const pq = new Map<string, Summary["page_queries"]>();
-  for (const r of s.page_queries) pq.set(r.page, [...(pq.get(r.page) ?? []), r]);
+  for (const r of s.page_queries) {
+    const rows = pq.get(r.page);
+    if (rows) rows.push(r);
+    else pq.set(r.page, [r]);
+  }
 
   return (
     <>

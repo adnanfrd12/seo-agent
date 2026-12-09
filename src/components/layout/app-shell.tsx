@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronDown, Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
@@ -13,6 +13,7 @@ import { RANGE_EVENT, savedRangeQuery } from "./range-memory";
 import { useActiveSection } from "./section-spy";
 import { SidebarBrand, SidebarBrandSquare } from "./sidebar-brand";
 import { cn } from "@/lib/utils";
+import { HashScroll } from "@/components/dashboard/hash-scroll";
 
 function activeItem(pathname: string) {
   for (const g of NAV) for (const i of g.items) {
@@ -45,22 +46,6 @@ const subscribeOpen = (f: () => void) => { openListeners.add(f); return () => op
 const readRange = () => { try { return savedRangeQuery(document.cookie); } catch { return ""; } };
 const subscribeRange = (f: () => void) => { window.addEventListener(RANGE_EVENT, f); return () => window.removeEventListener(RANGE_EVENT, f); };
 
-/**
- * A sidebar link that loads its whole page once the pointer rests on it (or it gets keyboard focus), so the page is
- * usually ready by the click. Passing over the list doesn't load anything: the pointer has to stay ~120 ms.
- */
-function NavLink(props: React.ComponentProps<typeof Link>) {
-  const [warm, setWarm] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { onMouseEnter, onMouseLeave, onFocus, ...rest } = props;
-  return (
-    <Link {...rest} prefetch={warm ? true : null}
-      onMouseEnter={(e) => { if (!warm) timer.current = setTimeout(() => setWarm(true), 120); onMouseEnter?.(e); }}
-      onMouseLeave={(e) => { if (timer.current) clearTimeout(timer.current); onMouseLeave?.(e); }}
-      onFocus={(e) => { setWarm(true); onFocus?.(e); }} />
-  );
-}
-
 function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; onNavigate?: () => void; enabledPages?: readonly string[] | null }) {
   // only the pages the organization may use (platform super-admins decide; null = all)
   const nav = useMemo(() => filterNav(NAV, enabledPages), [enabledPages]);
@@ -85,15 +70,19 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
                 const open = openMap[href] ? openMap[href] === "1" : active;
                 return (
                   <li key={href}>
-                    {/* one row: icon, name and arrow together. A closed list opens and goes to the section's page;
-                        an open list closes and stays on the current page */}
-                    <NavLink href={to(href)} onClick={(e) => { if (open) { e.preventDefault(); setOpen(href, false); } else setOpen(href, true); }} aria-expanded={open}
-                      className={cn("relative flex h-8 min-w-0 items-center gap-2.5 rounded-md px-2.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
-                        active ? "font-medium text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground")}>
-                      <Icon className={cn("size-4 shrink-0", active ? "text-foreground" : "text-muted")} aria-hidden />
-                      <span className="min-w-0 flex-1 truncate">{label}</span>
-                      <ChevronDown className={cn("size-3.5 shrink-0 text-muted transition-transform", !open && "-rotate-90")} aria-hidden />
-                    </NavLink>
+                    <div className="flex items-center">
+                      <Link href={to(href)} onNavigate={() => { if (!open) setOpen(href, true); onNavigate?.(); }}
+                        title={label}
+                        className={cn("relative flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
+                          active ? "font-medium text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground")}>
+                        <Icon className={cn("size-4 shrink-0", active ? "text-foreground" : "text-muted")} aria-hidden />
+                        <span className="min-w-0 flex-1 truncate">{label}</span>
+                      </Link>
+                      <button type="button" aria-label={`${open ? "Hide" : "Show"} ${label} reports`} aria-expanded={open} onClick={() => setOpen(href, !open)}
+                        className="grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-accent">
+                        <ChevronDown className={cn("size-3.5 transition-transform", !open && "-rotate-90")} aria-hidden />
+                      </button>
+                    </div>
                     {open && (
                       <ul className="ml-[17px] mt-px space-y-px pl-2">
                         {children.map((c) => {
@@ -103,14 +92,20 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
                           // a sub-tab also stays highlighted on its own sub-pages (e.g. one audit under "All audits")
                           const on = c.jump ? pathname === jumpPath && spy === jumpId
                             : (pathname === c.href && !inSection) || (c.href !== href && pathname.startsWith(`${c.href}/`));
+                          const attrs = {
+                            "aria-current": on ? (c.jump ? "location" as const : "page" as const) : undefined,
+                            className: cn("relative flex h-7 items-center rounded-md px-2.5 text-[12.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
+                              on ? "bg-surface-muted font-medium text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground"),
+                          };
+                          const content = <>
+                            {on && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-[var(--highlight,var(--accent))]" aria-hidden />}
+                            <span className="truncate">{c.label}</span>
+                          </>;
                           return (
                             <li key={c.jump ?? c.href}>
-                              <NavLink href={to(c.jump ?? c.href)} onClick={onNavigate} aria-current={on ? (c.jump ? "location" : "page") : undefined}
-                                className={cn("relative flex h-7 items-center rounded-md px-2.5 text-[12.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
-                                  on ? "bg-surface-muted font-medium text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground")}>
-                                {on && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-[var(--highlight,var(--accent))]" aria-hidden />}
-                                <span className="truncate">{c.label}</span>
-                              </NavLink>
+                              {jumpId && pathname === jumpPath
+                                ? <a href={`#${jumpId}`} onClick={onNavigate} {...attrs}>{content}</a>
+                                : <Link href={to(c.jump ?? c.href)} prefetch={c.jump ? false : undefined} onNavigate={onNavigate} {...attrs}>{content}</Link>}
                             </li>
                           );
                         })}
@@ -121,8 +116,8 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
               }
               return (
                 <li key={href}>
-                  <NavLink
-                    href={to(href)} onClick={onNavigate} aria-current={active ? "page" : undefined} title={collapsed ? label : undefined}
+                  <Link
+                    href={to(href)} onNavigate={onNavigate} aria-current={active ? "page" : undefined} title={collapsed ? label : undefined}
                     className={cn(
                       "relative flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
                       active ? "bg-surface-muted font-medium text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground",
@@ -132,7 +127,7 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
                     {active && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-[var(--highlight,var(--accent))]" aria-hidden />}
                     <Icon className={cn("size-4 shrink-0", active ? "text-foreground" : "text-muted")} aria-hidden />
                     {!collapsed && <span className="truncate">{label}</span>}
-                  </NavLink>
+                  </Link>
                 </li>
               );
             })}
@@ -212,8 +207,9 @@ export function AppShell({ sidebarTop, header, children, brand = null, enabledPa
           </p>
           <header className="ml-auto flex items-center gap-2 md:gap-3">{header}</header>
         </div>
-        <main className="relative flex-1 overflow-y-auto overscroll-contain">
+        <main data-dashboard-scroll className="relative flex-1 overflow-y-auto overscroll-contain">
           <div className="w-full px-4 py-6 md:px-6 md:py-8 xl:px-8 2xl:px-10">{children}</div>
+          <HashScroll />
         </main>
       </div>
     </div>

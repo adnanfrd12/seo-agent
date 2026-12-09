@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { LongPageSections } from "@/components/dashboard/long-page";
+import DashboardLoading from "../loading";
 import { SECTIONS } from "./_sections";
 import { Ga4SectionsHeader } from "./_ga4x/screen";
 import Link from "next/link";
@@ -103,7 +104,7 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
   const args = { p_client_id: client.id, p_start: range.start, p_end: range.end };
   // Unfiltered totals come from the exact daily report; any filter uses the channel x device x
   // country breakdown (which also feeds the filter options and breakdown panels).
-  const [summary, trend, breakdown, sources, pages] = await Promise.all([
+  const [summary, trend, breakdown, sources, pages, cityRes, userTypeRes, eventsRes, campaignRes, termRes, itemRes] = await Promise.all([
     supabase.rpc("get_ga4_summary", args),
     filtered
       ? Promise.resolve({ data: null, error: null })
@@ -115,6 +116,13 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
     supabase.rpc("get_ga4_top_pages", {
       ...args, p_kind: pageKind, p_sort: tpSort, p_dir: tpDir, p_limit: PAGE_SIZE, p_offset: (tpPage - 1) * PAGE_SIZE,
     }),
+    supabase.rpc("get_ga4_dimension", { ...args, p_dim: "city", p_limit: 15 }),
+    supabase.rpc("get_ga4_dimension", { ...args, p_dim: "user_type", p_limit: 5 }),
+    supabase.rpc("get_ga4_events", args),
+    // campaigns / site search / ecommerce items (all traffic); absent until migration 22 is applied
+    supabase.rpc("get_ga4_dimension_totals", { ...args, p_dim: "campaign", p_limit: 50 }),
+    supabase.rpc("get_ga4_dimension_totals", { ...args, p_dim: "search_term", p_limit: 100 }),
+    supabase.rpc("get_ga4_dimension_totals", { ...args, p_dim: "item", p_limit: 100 }),
   ]);
 
   const header = (
@@ -209,16 +217,6 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
   ];
   const kpis = all;
 
-  // extra breakdowns (cities, new vs returning); absent until the latest migration is applied and a sync has run
-  const [cityRes, userTypeRes, eventsRes, campaignRes, termRes, itemRes] = await Promise.all([
-    supabase.rpc("get_ga4_dimension", { ...args, p_dim: "city", p_limit: 15 }),
-    supabase.rpc("get_ga4_dimension", { ...args, p_dim: "user_type", p_limit: 5 }),
-    supabase.rpc("get_ga4_events", args),
-    // campaigns / site search / ecommerce items (all traffic); absent until migration 22 is applied
-    supabase.rpc("get_ga4_dimension_totals", { ...args, p_dim: "campaign", p_limit: 50 }),
-    supabase.rpc("get_ga4_dimension_totals", { ...args, p_dim: "search_term", p_limit: 100 }),
-    supabase.rpc("get_ga4_dimension_totals", { ...args, p_dim: "item", p_limit: 100 }),
-  ]);
   type DimTotal = { value: string; sessions: number; users: number; key_events: number; event_count: number; revenue: number };
   const dimRows = (r: { data: unknown; error: unknown }) => (r.error ? null : ((r.data ?? []) as DimTotal[]));
   const campaignsRaw = dimRows(campaignRes);
@@ -455,7 +453,7 @@ export default async function Ga4Page({ searchParams }: { searchParams: Promise<
   const sp = await searchParams;
   return (
     <>
-      <Overview searchParams={Promise.resolve(sp)} />
+      <Suspense fallback={<DashboardLoading />}><Overview searchParams={Promise.resolve(sp)} /></Suspense>
       <Suspense fallback={null}><Ga4SectionsHeader sp={sp} /></Suspense>
       <LongPageSections base="/analytics" sp={sp} sections={SECTIONS} />
     </>

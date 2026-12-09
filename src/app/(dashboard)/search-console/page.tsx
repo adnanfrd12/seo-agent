@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { LongPageSections } from "@/components/dashboard/long-page";
+import DashboardLoading from "../loading";
 import { SECTIONS } from "./_sections";
 import { GscSectionsHeader } from "./_gscx/screen";
 import Link from "next/link";
@@ -145,7 +146,15 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
   // Query/page detail is stored for web search (by device and country; see lib/sync/gsc.ts),
   // so the tables ignore a non-web search type rather than showing empty results.
   const tableArgs = { ...args, p_search_type: "web", p_device: device, p_country: country };
-  const [summary, trend, keywords, pages] = await Promise.all([
+  // Brand terms depend on settings, but the other reports can load alongside them.
+  const brandData = async () => {
+    const { data: clientRow } = await supabase.from("clients").select("settings").eq("id", client.id).maybeSingle();
+    const savedTerms = ((clientRow?.settings as { brand_terms?: string[] } | null)?.brand_terms ?? []).filter(Boolean);
+    const brandTerms = savedTerms.length ? savedTerms : defaultBrandTerms(client.name, resources.map((r) => r.display_name));
+    const brandRes = await supabase.rpc("get_gsc_brand_split", { ...args, p_terms: brandTerms });
+    return { savedTerms, brandTerms, brandRes };
+  };
+  const [summary, trend, keywords, pages, { savedTerms, brandTerms, brandRes }, bdRes, saRes] = await Promise.all([
     supabase.rpc("get_gsc_summary", { ...args, p_search_type: searchType, p_device: device, p_country: country }),
     supabase.rpc("get_analytics_trends", {
       ...args, p_provider: "gsc", p_granularity: "day", p_compare: compare,
@@ -157,6 +166,9 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
     supabase.rpc("get_gsc_top_pages", {
       ...tableArgs, p_search: pgSearch, p_sort: pgSort, p_dir: pgDir, p_limit: PAGE_SIZE, p_offset: (pgPage - 1) * PAGE_SIZE,
     }),
+    brandData(),
+    supabase.rpc("get_gsc_breakdowns", args),
+    supabase.rpc("get_gsc_search_appearance", args),
   ]);
 
   const header = (
@@ -246,19 +258,12 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
     up && (toNum(up.position_change) ?? 0) >= 3 && { tone: "good" as const, title: `“${up.query}” climbed ${(toNum(up.position_change) ?? 0).toFixed(0)} positions`, detail: `Now averaging position ${fmtDecimal(toNum(up.position))} with ${fmtInt(up.clicks)} clicks.`, action: "Build on it: add internal links and fresh content to the page ranking for it." },
     down && (toNum(down.position_change) ?? 0) <= -3 && { tone: "bad" as const, title: `“${down.query}” dropped ${Math.abs(toNum(down.position_change) ?? 0).toFixed(0)} positions`, detail: `Now averaging position ${fmtDecimal(toNum(down.position))}.`, action: "Check the page that ranks for it: has it changed, or has a competitor overtaken it?" },
   ]);
-  // branded vs non-branded: terms come from the client's saved list, else the site and client names
-  const { data: clientRow } = await supabase.from("clients").select("settings").eq("id", client.id).maybeSingle();
-  const savedTerms = ((clientRow?.settings as { brand_terms?: string[] } | null)?.brand_terms ?? []).filter(Boolean);
-  const brandTerms = savedTerms.length ? savedTerms : defaultBrandTerms(client.name, resources.map((r) => r.display_name));
-  const brandRes = await supabase.rpc("get_gsc_brand_split", { ...args, p_terms: brandTerms });
   const brand = brandRes.error ? null : (brandRes.data as BrandSplitData | null);
   // device / country / new-query breakdowns (web search, all filters off); absent until migration 21 is applied
-  const bdRes = await supabase.rpc("get_gsc_breakdowns", args);
   type Bd = { value: string; clicks: number; impressions: number; ctr: number | null; position: number | null };
   const bd = bdRes.error ? null : (bdRes.data as { devices: Bd[]; countries: Bd[]; new_queries: { query: string; clicks: number; impressions: number; position: number | null }[]; recent_start: string });
   const bdRows = (list: Bd[]) => list.map((x) => ({ value: x.value.length <= 3 ? x.value.toUpperCase() : cap(x.value.toLowerCase()), clicks: Number(x.clicks), impressions: Number(x.impressions), ctr: x.ctr == null ? null : Number((Number(x.ctr) * 100).toFixed(2)), position: x.position == null ? null : Number(Number(x.position).toFixed(1)) }));
   // search appearance (rich results etc., web search); absent until migration 22 is applied
-  const saRes = await supabase.rpc("get_gsc_search_appearance", args);
   type SaType = { appearance: string; clicks: number; impressions: number; ctr: number | null; position: number | null; days: number };
   const sa = saRes.error ? null : (saRes.data as { types: SaType[]; series: { date: string; appearance: string; impressions: number }[]; synced: boolean });
   const saTypes = sa?.types ?? [];
@@ -450,7 +455,7 @@ export default async function SearchConsolePage({ searchParams }: { searchParams
   const sp = await searchParams;
   return (
     <>
-      <Overview searchParams={Promise.resolve(sp)} />
+      <Suspense fallback={<DashboardLoading />}><Overview searchParams={Promise.resolve(sp)} /></Suspense>
       <Suspense fallback={null}><GscSectionsHeader sp={sp} /></Suspense>
       <LongPageSections base="/search-console" sp={sp} sections={SECTIONS} />
     </>

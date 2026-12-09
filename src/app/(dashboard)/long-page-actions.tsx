@@ -10,18 +10,18 @@ import { SECTIONS as GA4 } from "./analytics/_sections";
 import { SECTIONS as COMPETITORS } from "./competitors/_sections";
 
 /** Every long page and its sections (the reports that used to be sub-pages). */
-const PAGES: Record<string, Record<string, SectionPage>> = {
-  "/search-console": GSC,
-  "/analytics": GA4,
-  "/competitors": COMPETITORS,
-};
+const PAGES = new Map<string, Record<string, SectionPage>>([
+  ["/search-console", GSC],
+  ["/analytics", GA4],
+  ["/competitors", COMPETITORS],
+]);
 
 /**
  * Renders the sections of a long page that are on (or near) the screen. The page itself sends only their headings,
  * so it opens at once; the reports load as the reader gets to them.
  */
 export async function loadSectionsAction(base: string, ids: string[], sp: SearchParams): Promise<Record<string, React.ReactNode>> {
-  const sections = PAGES[base];
+  const sections = PAGES.get(base);
   if (!sections || !Array.isArray(ids)) return {};
   const { client, organization } = await getSession();
   if (!client) return {};

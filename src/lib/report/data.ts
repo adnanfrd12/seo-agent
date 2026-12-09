@@ -100,33 +100,37 @@ const shift = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:0
  */
 export async function loadReportData(
   supabase: SupabaseClient, clientId: string, range: { start: string; end: string }, compare = true,
+  mode: "full" | "overview" | "headline" = "full",
+  headline?: ReportData,
 ): Promise<ReportData> {
+  const full = mode === "full";
+  const detail = mode !== "headline";
   const args = { p_client_id: clientId, p_start: range.start, p_end: range.end };
   const len = Math.round((Date.parse(range.end) - Date.parse(range.start)) / DAY) + 1;
   const prev = { p_client_id: clientId, p_start: shift(range.start, -len), p_end: shift(range.start, -1) };
 
   // everything in one parallel batch: each read is a round trip to the database
   const [overview, ga4Trend, gscTrend, ga4Summary, chCur, chPrev, landing, queries, pages, opps, gbpTrend, gbpSummary, gbpExtras, bing, research, competitors, ai, clarity, blog, technical] = await Promise.all([
-    supabase.rpc("get_seo_overview", args),
-    supabase.rpc("get_analytics_trends", { ...args, p_provider: "ga4", p_granularity: "day", p_compare: compare }),
-    supabase.rpc("get_analytics_trends", { ...args, p_provider: "gsc", p_granularity: "day", p_compare: compare, p_search_type: "web" }),
-    supabase.rpc("get_ga4_summary", args),
-    supabase.rpc("get_ga4_traffic_sources", { ...args, p_group_by: "channel", p_sort: "sessions", p_dir: "desc", p_limit: 50, p_offset: 0 }),
-    supabase.rpc("get_ga4_traffic_sources", { ...prev, p_group_by: "channel", p_sort: "sessions", p_dir: "desc", p_limit: 50, p_offset: 0 }),
-    supabase.rpc("get_ga4_top_pages", { ...args, p_kind: "landing", p_sort: "sessions", p_dir: "desc", p_limit: 10, p_offset: 0 }),
-    supabase.rpc("get_gsc_keywords", { ...args, p_search_type: "web", p_sort: "clicks", p_dir: "desc", p_limit: 10, p_offset: 0 }),
-    supabase.rpc("get_gsc_top_pages", { ...args, p_search_type: "web", p_sort: "clicks", p_dir: "desc", p_limit: 10, p_offset: 0 }),
-    supabase.rpc("get_gsc_opportunities", args),
-    supabase.rpc("get_analytics_trends", { ...args, p_provider: "gbp", p_granularity: "day", p_compare: compare }),
-    supabase.rpc("get_gbp_summary", args),
-    loadGbpExtras(supabase, clientId, range),
-    loadBing(supabase, clientId, range, compare),
-    loadResearch(supabase, clientId),
-    loadCompetitorsForReport(supabase, clientId),
-    loadAi(supabase, clientId),
-    loadClarity(supabase, clientId, range),
-    loadBlogForReport(supabase, clientId, range),
-    loadTechnical(supabase, clientId).then((t) => (t.score.overall == null ? null : t.score)).catch(() => null),
+    headline ? { data: headline, error: null } : supabase.rpc("get_seo_overview", args),
+    headline ? { data: headline.ga4Trend, error: null } : supabase.rpc("get_analytics_trends", { ...args, p_provider: "ga4", p_granularity: "day", p_compare: compare }),
+    headline ? { data: headline.gscTrend, error: null } : supabase.rpc("get_analytics_trends", { ...args, p_provider: "gsc", p_granularity: "day", p_compare: compare, p_search_type: "web" }),
+    detail ? supabase.rpc("get_ga4_summary", args) : { data: null },
+    detail ? supabase.rpc("get_ga4_traffic_sources", { ...args, p_group_by: "channel", p_sort: "sessions", p_dir: "desc", p_limit: 50, p_offset: 0 }) : { data: null },
+    detail ? supabase.rpc("get_ga4_traffic_sources", { ...prev, p_group_by: "channel", p_sort: "sessions", p_dir: "desc", p_limit: 50, p_offset: 0 }) : { data: null },
+    full ? supabase.rpc("get_ga4_top_pages", { ...args, p_kind: "landing", p_sort: "sessions", p_dir: "desc", p_limit: 10, p_offset: 0 }) : { data: null },
+    detail ? supabase.rpc("get_gsc_keywords", { ...args, p_search_type: "web", p_sort: "clicks", p_dir: "desc", p_limit: 10, p_offset: 0 }) : { data: null },
+    detail ? supabase.rpc("get_gsc_top_pages", { ...args, p_search_type: "web", p_sort: "clicks", p_dir: "desc", p_limit: 10, p_offset: 0 }) : { data: null },
+    detail ? supabase.rpc("get_gsc_opportunities", args) : { data: null, error: null },
+    full ? supabase.rpc("get_analytics_trends", { ...args, p_provider: "gbp", p_granularity: "day", p_compare: compare }) : { data: null },
+    full ? supabase.rpc("get_gbp_summary", args) : { data: null },
+    detail ? loadGbpExtras(supabase, clientId, range, full) : { gbpReviews: null, gbpRanks: [], gbpRecentReviews: [], gbpCoverage: null },
+    headline ? headline.bing : loadBing(supabase, clientId, range, compare),
+    detail ? loadResearch(supabase, clientId) : null,
+    full ? loadCompetitorsForReport(supabase, clientId) : null,
+    detail ? loadAi(supabase, clientId, full) : null,
+    full ? loadClarity(supabase, clientId, range) : null,
+    detail ? loadBlogForReport(supabase, clientId, range) : null,
+    detail ? loadTechnical(supabase, clientId).then((t) => (t.score.overall == null ? null : t.score)).catch(() => null) : null,
   ]);
 
   const errors = [overview, ga4Trend, gscTrend].filter((r) => r.error).map((r) => r.error!.message);
@@ -259,21 +263,20 @@ async function loadBing(supabase: SupabaseClient, clientId: string, range: { sta
   };
 }
 
-async function loadGbpExtras(supabase: SupabaseClient, clientId: string, range: { start: string; end: string }) {
+async function loadGbpExtras(supabase: SupabaseClient, clientId: string, range: { start: string; end: string }, full: boolean) {
   const { data: res } = await supabase.from("integration_resources").select("id").eq("client_id", clientId).eq("provider", "gbp").eq("is_selected", true);
   const ids = (res ?? []).map((r) => r.id);
   if (!ids.length) return { gbpReviews: null, gbpRanks: [], gbpRecentReviews: [], gbpCoverage: null };
-  const [{ data: rv, error: rvErr }, { data: gg }] = await Promise.all([
-    supabase.from("gbp_reviews").select("rating, reply_text, reviewed_at, text, reviewer_name").in("resource_id", ids)
-      .order("reviewed_at", { ascending: false }).limit(10000),
-    supabase.from("gbp_geogrids").select("search_term, scanned_at, agr, atgr, solv, state, public_url").in("resource_id", ids)
-      .neq("state", "error").order("scanned_at", { ascending: false }).limit(2000),
+  const [{ data: rv, error: rvErr }, { data: gg }, { data: firstDay }, { data: lastDay }] = await Promise.all([
+    supabase.from("gbp_reviews").select(full ? "rating, reply_text, reviewed_at, text, reviewer_name" : "rating, reply_text, reviewed_at").in("resource_id", ids)
+      .order("reviewed_at", { ascending: false }).limit(10000)
+      .overrideTypes<{ rating: number | null; reply_text: string | null; reviewed_at: string | null; text?: string | null; reviewer_name?: string | null }[], { merge: false }>(),
+    full ? supabase.from("gbp_geogrids").select("search_term, scanned_at, agr, atgr, solv, state, public_url").in("resource_id", ids)
+      .neq("state", "error").order("scanned_at", { ascending: false }).limit(2000) : { data: null },
+    full ? supabase.from("gbp_daily_metrics").select("metric_date").in("resource_id", ids).order("metric_date").limit(1).maybeSingle() : { data: null },
+    full ? supabase.from("gbp_daily_metrics").select("metric_date").in("resource_id", ids).order("metric_date", { ascending: false }).limit(1).maybeSingle() : { data: null },
   ]);
   const reviews = rvErr ? [] : rv ?? [];
-  const [{ data: firstDay }, { data: lastDay }] = await Promise.all([
-    supabase.from("gbp_daily_metrics").select("metric_date").in("resource_id", ids).order("metric_date").limit(1).maybeSingle(),
-    supabase.from("gbp_daily_metrics").select("metric_date").in("resource_id", ids).order("metric_date", { ascending: false }).limit(1).maybeSingle(),
-  ]);
   const rated = reviews.filter((r) => r.rating != null);
   const fresh = rated.filter((r) => r.reviewed_at && r.reviewed_at.slice(0, 10) >= range.start && r.reviewed_at.slice(0, 10) <= range.end);
   const mean = (xs: { rating: number | null }[]) => (xs.length ? xs.reduce((a, r) => a + (r.rating ?? 0), 0) / xs.length : null);
@@ -286,7 +289,7 @@ async function loadGbpExtras(supabase: SupabaseClient, clientId: string, range: 
       replyRate: reviews.filter((r) => r.reply_text).length / reviews.length,
     } : null,
     gbpRecentReviews: reviews.filter((r) => r.text).slice(0, 6).map((r) => ({
-      rating: r.rating, text: String(r.text), reviewer: r.reviewer_name, date: r.reviewed_at?.slice(0, 10) ?? null, reply: r.reply_text,
+      rating: r.rating, text: String(r.text), reviewer: r.reviewer_name ?? null, date: r.reviewed_at?.slice(0, 10) ?? null, reply: r.reply_text,
     })),
     gbpCoverage: firstDay && lastDay ? { first: firstDay.metric_date, last: lastDay.metric_date } : null,
     gbpRanks: [...byTerm.entries()].map(([term, list]) => ({
@@ -296,10 +299,12 @@ async function loadGbpExtras(supabase: SupabaseClient, clientId: string, range: 
   };
 }
 
-async function loadAi(supabase: SupabaseClient, clientId: string): Promise<AiSection | null> {
-  const { data: run, error } = await supabase.from("ai_analysis_runs").select("id, created_at, model, range_start, range_end, output")
-    .eq("client_id", clientId).eq("kind", "insights").eq("status", "succeeded").order("created_at", { ascending: false }).limit(1).maybeSingle();
-  const { data: plan } = await supabase.from("seo_strategy_plans").select("id, summary").eq("client_id", clientId).order("created_at", { ascending: false }).limit(1).maybeSingle();
+async function loadAi(supabase: SupabaseClient, clientId: string, full: boolean): Promise<AiSection | null> {
+  const [{ data: run, error }, { data: plan }] = await Promise.all([
+    supabase.from("ai_analysis_runs").select("id, created_at, model, range_start, range_end, output")
+      .eq("client_id", clientId).eq("kind", "insights").eq("status", "succeeded").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    full ? supabase.from("seo_strategy_plans").select("id, summary").eq("client_id", clientId).order("created_at", { ascending: false }).limit(1).maybeSingle() : { data: null },
+  ]);
   if (error || (!run && !plan)) return null;
   const [{ data: recs }, { data: tasks }] = await Promise.all([
     run ? supabase.from("analytics_insights").select("title, summary, priority, category, target_url, recommended_action, success_metric, implementation_status, evidence_references")

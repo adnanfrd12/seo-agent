@@ -1,6 +1,8 @@
+import { SectionSkeleton } from "@/components/dashboard/section-skeleton";
 import type { SearchParams } from "@/lib/analytics/url";
 import { Suspense } from "react";
 import { LongPageSections } from "@/components/dashboard/long-page";
+import DashboardLoading from "../loading";
 import { SECTIONS } from "./_sections";
 import { CmSectionsHeader } from "./_cm/screen";
 import Link from "next/link";
@@ -26,11 +28,13 @@ import { cat } from "@/lib/charts/colors";
 import { brandStats, ENGINES, loadAi, type EngineKey } from "@/lib/ai/visibility";
 import { loadLocal, reviewStats } from "@/lib/dataforseo/local";
 import { loadRanks } from "@/lib/dataforseo/rank";
-import { loadCache } from "@/lib/dataforseo/research";
+import { loadCache, resolveTarget } from "@/lib/dataforseo/research";
+import { dfsConfigured } from "@/lib/dataforseo/client";
+import { getSession } from "@/lib/analytics/client-context";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { marketLabel } from "@/lib/dataforseo/locations";
 import { nextRun } from "@/lib/jobs/log";
-import { researchPage } from "@/lib/dataforseo/view";
+import { researchBudget } from "@/lib/dataforseo/view";
 import { createClient } from "@/lib/supabase/server";
 
 type Row = Record<string, unknown>;
@@ -48,9 +52,10 @@ const H2H_COLS: Col[] = [
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }) : "—");
 
 async function Overview() {
-  const page = await researchPage();
-  if (!page) return null;
-  const { client, canEdit, configured, budget } = page;
+  const { client, organization } = await getSession();
+  if (!client) return null;
+  const canEdit = ["owner", "admin"].includes(client.role);
+  const [configured, supabase] = await Promise.all([dfsConfigured(client.id), createClient()]);
   const header = <TabHeader source="dfs" title="Competitor Intelligence" description="Your search visibility against the competitors you chose, updated daily." actions={<Link href="/competitors/setup" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-surface-muted">Set up competitors</Link>} guide={[
     { term: "Ranking keywords", text: "Google keywords a site ranks for in the top 100. A modelled estimate from DataForSEO's index." },
     { term: "Estimated traffic", text: "Visits the rankings would bring, based on search volume and position. A consistent yardstick, not measured visits." },
@@ -62,7 +67,8 @@ async function Overview() {
   if (!configured) {
     return <>{header}<EmptyState title="DataForSEO isn't set up" body="An owner of this organization adds the DataForSEO API login and password in Settings → Integrations." action={{ href: "/integrations", label: "Open Integrations" }} /></>;
   }
-  const supabase = await createClient();
+  const showBalance = organization?.id === client.organizationId && ["owner", "admin"].includes(organization.role);
+  const budget = canEdit ? researchBudget(client, showBalance).catch(() => null) : Promise.resolve(null);
   // the stored datasets need only the client: read alongside the competitor list instead of after it
   const early = <T,>(p: Promise<T>) => { p.catch(() => undefined); return p; };
   const ranksP = early(loadRanks(supabase, client.id)), aiP = early(loadAi(supabase, client.id)), cacheP = early(loadCache(supabase, client.id));
@@ -70,7 +76,10 @@ async function Overview() {
   const aiRecsP = early(Promise.resolve(supabase.from("analytics_insights")
     .select("id, title, summary, priority, confidence, estimated_effort, recommended_action, expected_impact_hypothesis, success_metric, category, implementation_status")
     .eq("client_id", client.id).in("category", ["competitor", "link_building"]).neq("implementation_status", "dismissed").order("created_at", { ascending: false }).limit(6)));
-  const comp = await loadCompetitors(supabase, client.id);
+  let comp = await loadCompetitors(supabase, client.id);
+  if (!comp.target && canEdit && await resolveTarget(createAdminClient(), client.id)) {
+    comp = await loadCompetitors(supabase, client.id);
+  }
   if (!comp.target) {
     return <>{header}<EmptyState title="No website to analyse yet" body="Connect Bing, Search Console or Business Profile so the website can be detected. If you just updated the app, ask an admin to confirm the latest database migration is applied." action={{ href: "/integrations", label: "Open Integrations" }} /></>;
   }
@@ -78,7 +87,6 @@ async function Overview() {
   if (!comp.tracked.length) {
     return <>{header}<EmptyState title="Set up your competitors first" body={`Nothing about competitors is loaded until you choose them. The setup finds the businesses that rank for ${target.domain}'s own keywords, shows the numbers behind each one, stars the AI's top picks and lets you choose up to 4.`} action={{ href: "/competitors/setup", label: "Set up competitors" }} /></>;
   }
-  const { data: aiRecs } = await aiRecsP;
   const next = nextRun("research");
   const today = todayIn("UTC");
   const analysedToday = comp.latestAt === today;
@@ -88,7 +96,7 @@ async function Overview() {
     return (
       <>
         {header}
-        <div className="mb-5"><SpendLine budget={budget} /></div>
+        <div className="mb-5"><Suspense fallback={null}>{budget.then((value) => <SpendLine budget={value} />)}</Suspense></div>
         <EmptyState title={`No competitor analysis for ${target.domain} yet`} body={`The first analysis runs automatically at the next scheduled update (${when(next.toISOString())}). Nothing needs to be done, or an owner/admin can start it now for about 12 cents.`} />
         <div className="mt-4">{reanalyze}</div>
       </>
@@ -134,6 +142,42 @@ async function Overview() {
   ];
   const winnable = mergedGaps.filter((r) => Number(r.difficulty) <= 35 && Number(r.volume) >= 100).length;
 
+  const beatenBy = mergedShared.filter((r) => Number(r.delta) <= -1).length;
+
+  /* ---------------------------------------------------------------- charts from the rows above */
+  // identity slots follow the summary order (you first), so a site keeps its colour across charts
+  const slot = new Map(summary.map((s, i) => [s.domain, i]));
+  const label = (s: { domain: string; you: boolean }) => (s.you ? `${s.domain} (you)` : s.domain);
+  const byTraffic = [...summary].filter((s) => (s.traffic ?? 0) > 0).sort((a, b) => (b.traffic ?? 0) - (a.traffic ?? 0));
+  const trafficTotal = byTraffic.reduce((a, s) => a + (s.traffic ?? 0), 0);
+  const shareItems = [
+    ...byTraffic.slice(0, 5).map((s) => ({ label: label(s), value: s.traffic ?? 0, color: cat(slot.get(s.domain) ?? 8) })),
+    ...(byTraffic.length > 5 ? [{ label: "Other", value: byTraffic.slice(5).reduce((a, s) => a + (s.traffic ?? 0), 0), color: "var(--cat-other)" }] : []),
+  ];
+  const myShare = me?.traffic && trafficTotal ? Math.round((me.traffic / trafficTotal) * 100) : null;
+  const footprint = summary.filter((s) => s.keywords != null).map((s) => ({
+    label: label(s), values: { top10: s.top10 ?? 0, rest: Math.max(0, (s.keywords ?? 0) - (s.top10 ?? 0)) },
+  }));
+  const h2hRows = sharedBy.map((g) => {
+    const rows = withDelta(g);
+    return { label: g.competitor, values: { ahead: rows.filter((r) => Number(r.delta) >= 1).length, tied: rows.filter((r) => r.delta === 0).length, behind: rows.filter((r) => Number(r.delta) <= -1).length } };
+  }).filter((r) => r.values.ahead + r.values.tied + r.values.behind > 0);
+  const gapIntent = new Map<string, number>();
+  for (const r of mergedGaps) { const k = String(r.intent ?? "unknown"); gapIntent.set(k, (gapIntent.get(k) ?? 0) + 1); }
+  const INTENTS = ["informational", "navigational", "commercial", "transactional"];
+  const gapIntentItems = [...gapIntent].sort((a, b) => b[1] - a[1]).map(([k, v]) => {
+    const i = INTENTS.indexOf(k);
+    return { label: `${k[0].toUpperCase()}${k.slice(1)} · ${fmtInt(v)}`, value: v, color: i >= 0 ? cat(i) : "var(--cat-other)" };
+  });
+  const charts2 = [
+    h2hRows.length > 0 && <StackedBars key="h2h" title="Head to head on shared keywords" valueLabel="Keywords"
+      keys={[{ key: "ahead", label: "You rank higher", color: "var(--positive)" }, { key: "tied", label: "Same position", color: "var(--series-prev)" }, { key: "behind", label: "They rank higher", color: "var(--negative)" }]} rows={h2hRows} />,
+    gapIntentItems.length > 0 && <Donut key="intent" title="What the keyword gaps are for" sub={`${fmtInt(mergedGaps.length)} gap keywords by search intent`} items={gapIntentItems}
+      center={`${Math.round((gapIntentItems[0].value / Math.max(1, mergedGaps.length)) * 100)}%`} centerLabel={gapIntentItems[0].label.split(" · ")[0]} />,
+  ].filter(Boolean);
+
+  async function renderDetails() {
+  const { data: aiRecs } = await aiRecsP;
   /* ---------------------------------------------------------------- competitor research from the other stored datasets (no extra calls) */
   const bare = (d: string | null | undefined) => (d ?? "").replace(/^www\./, "").toLowerCase();
   const self = bare(target.domain);
@@ -174,39 +218,6 @@ async function Overview() {
     ...(local.profile ? [{ business: `${local.profile.data.title ?? "You"} (you)`, rating: local.profile.data.rating, reviews: local.profile.data.votes, reply: local.reviews ? reviewStats(local.reviews.items).replyRate : null, last90: local.reviews ? reviewStats(local.reviews.items).last90 : null }] : []),
     ...local.rivals.filter((r) => r.profile).map((r) => ({ business: r.profile!.title, rating: r.profile!.rating, reviews: r.profile!.votes, reply: r.reviews ? reviewStats(r.reviews.items).replyRate : null, last90: r.reviews ? reviewStats(r.reviews.items).last90 : null })),
   ].map((r) => ({ ...r, reply: r.reply == null ? null : Math.round(Number(r.reply) * 100) }));
-  const beatenBy = mergedShared.filter((r) => Number(r.delta) <= -1).length;
-
-  /* ---------------------------------------------------------------- charts from the rows above */
-  // identity slots follow the summary order (you first), so a site keeps its colour across charts
-  const slot = new Map(summary.map((s, i) => [s.domain, i]));
-  const label = (s: { domain: string; you: boolean }) => (s.you ? `${s.domain} (you)` : s.domain);
-  const byTraffic = [...summary].filter((s) => (s.traffic ?? 0) > 0).sort((a, b) => (b.traffic ?? 0) - (a.traffic ?? 0));
-  const trafficTotal = byTraffic.reduce((a, s) => a + (s.traffic ?? 0), 0);
-  const shareItems = [
-    ...byTraffic.slice(0, 5).map((s) => ({ label: label(s), value: s.traffic ?? 0, color: cat(slot.get(s.domain) ?? 8) })),
-    ...(byTraffic.length > 5 ? [{ label: "Other", value: byTraffic.slice(5).reduce((a, s) => a + (s.traffic ?? 0), 0), color: "var(--cat-other)" }] : []),
-  ];
-  const myShare = me?.traffic && trafficTotal ? Math.round((me.traffic / trafficTotal) * 100) : null;
-  const footprint = summary.filter((s) => s.keywords != null).map((s) => ({
-    label: label(s), values: { top10: s.top10 ?? 0, rest: Math.max(0, (s.keywords ?? 0) - (s.top10 ?? 0)) },
-  }));
-  const h2hRows = sharedBy.map((g) => {
-    const rows = withDelta(g);
-    return { label: g.competitor, values: { ahead: rows.filter((r) => Number(r.delta) >= 1).length, tied: rows.filter((r) => r.delta === 0).length, behind: rows.filter((r) => Number(r.delta) <= -1).length } };
-  }).filter((r) => r.values.ahead + r.values.tied + r.values.behind > 0);
-  const gapIntent = new Map<string, number>();
-  for (const r of mergedGaps) { const k = String(r.intent ?? "unknown"); gapIntent.set(k, (gapIntent.get(k) ?? 0) + 1); }
-  const INTENTS = ["informational", "navigational", "commercial", "transactional"];
-  const gapIntentItems = [...gapIntent].sort((a, b) => b[1] - a[1]).map(([k, v]) => {
-    const i = INTENTS.indexOf(k);
-    return { label: `${k[0].toUpperCase()}${k.slice(1)} · ${fmtInt(v)}`, value: v, color: i >= 0 ? cat(i) : "var(--cat-other)" };
-  });
-  const charts2 = [
-    h2hRows.length > 0 && <StackedBars key="h2h" title="Head to head on shared keywords" valueLabel="Keywords"
-      keys={[{ key: "ahead", label: "You rank higher", color: "var(--positive)" }, { key: "tied", label: "Same position", color: "var(--series-prev)" }, { key: "behind", label: "They rank higher", color: "var(--negative)" }]} rows={h2hRows} />,
-    gapIntentItems.length > 0 && <Donut key="intent" title="What the keyword gaps are for" sub={`${fmtInt(mergedGaps.length)} gap keywords by search intent`} items={gapIntentItems}
-      center={`${Math.round((gapIntentItems[0].value / Math.max(1, mergedGaps.length)) * 100)}%`} centerLabel={gapIntentItems[0].label.split(" · ")[0]} />,
-  ].filter(Boolean);
 
   /* ---------------------------------------------------------------- trends: rank history, link growth, reviews, content */
   const extraDomains = [self, ...comp.tracked.slice(0, EXTRAS_MAX).map(bare)];
@@ -251,82 +262,7 @@ async function Overview() {
   const extrasAt = [...extras.links.filter((l) => !l.own).map((l) => l.fetchedAt), ...extras.content.filter((c) => !c.own).map((c) => c.fetchedAt ?? "")].filter(Boolean).sort().at(-1)?.slice(0, 10) ?? null;
   const dashed = "rounded-[10px] border border-dashed border-border p-4 text-sm text-muted";
 
-  return (
-    <>
-      {header}
-      <div className="mb-5 space-y-2">
-        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-          <span>Latest analysis: <strong className="text-foreground">{comp.latestAt}</strong>{stale ? " (older than 2 days: the daily run may have been skipped; see Integrations)" : ""}</span>
-          <span>Next automatic update: {when(next.toISOString())}</span>
-          <span>Market: {marketLabel(target.location_code)}</span>
-        </p>
-        <SpendLine budget={budget} />
-      </div>
-
-      <section aria-label="Headline comparison" className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-4">
-        <KpiCard label="Your ranking keywords" source="DFS" format={fmtInt} value={me?.keywords ?? null} previous={me && me.change !== null && me.keywords !== null ? me.keywords - me.change : null} hint="Keywords you rank for in Google's top 100; change is since the first stored snapshot." />
-        <KpiCard label="Your est. traffic / month" kind="est" source="DFS" format={fmtInt} value={me?.traffic ?? null} previous={null} hint="Modelled from search volume and position." />
-        <KpiCard label="Competitors tracked" source="DFS" format={fmtInt} value={rivals.length} previous={null} />
-        <KpiCard label="Keyword opportunities" kind="calc" source="DFS" format={fmtInt} value={mergedGaps.length} previous={null} hint="Keywords competitors rank top-20 for (50+ searches/month) that you don't rank for." />
-      </section>
-
-      {(comp.threats.length > 0 || beatenBy > 0 || winnable > 0) && (
-        <section aria-label="What stands out" className="mt-6 flex flex-wrap gap-3 [&>*]:min-w-[16rem] [&>*]:flex-1">
-          {comp.threats.map((t) => (
-            <div key={t.domain} className="rounded-[10px] border border-negative/40 bg-negative/5 p-4 text-sm">
-              <p className="flex items-center gap-2 font-semibold text-negative"><AlertTriangle className="size-4" aria-hidden /> {t.kind === "overtaking" ? `${t.domain} overtook you` : `${t.domain} is rising`}</p>
-              <p className="mt-1 text-muted">Ranking keywords {fmtInt(t.keywordsFrom)} → {fmtInt(t.keywordsTo)} in {Math.round(t.days)} days (estimate).</p>
-            </div>
-          ))}
-          {winnable > 0 && (
-            <div className="rounded-[10px] border border-positive/40 bg-positive/5 p-4 text-sm">
-              <p className="flex items-center gap-2 font-semibold text-positive"><TrendingUp className="size-4" aria-hidden /> {fmtInt(winnable)} easier opportunities</p>
-              <p className="mt-1 text-muted">100+ searches a month, difficulty ≤ 35, a competitor ranks and you don&apos;t.</p>
-            </div>
-          )}
-          {beatenBy > 0 && (
-            <div className="rounded-[10px] border border-border bg-surface p-4 text-sm">
-              <p className="font-semibold">{fmtInt(beatenBy)} shared keywords where a competitor outranks you</p>
-            </div>
-          )}
-        </section>
-      )}
-
-      <TrackedCompetitors canEdit={canEdit} tracked={comp.tracked} removed={target.competitors_excluded} />
-
-      <div className="mt-6"><CompareTrend snapshots={comp.snapshots} /></div>
-
-      <div className="mt-6 grid gap-4 lg:grid-cols-2">
-        <SourceScope src="dfs" kind="est"><Donut title="Estimated traffic share" sub="You and your tracked competitors" items={shareItems}
-          center={myShare == null ? "—" : `${myShare}%`} centerLabel="your share" /></SourceScope>
-        <StackedBars title="Keyword footprint" sub="Ranking keywords per site" valueLabel="Keywords"
-          keys={[{ key: "top10", label: "Top 10", color: "var(--series)" }, { key: "rest", label: "Positions 11–100", color: "color-mix(in oklab, var(--series) 35%, var(--surface))" }]} rows={footprint} />
-      </div>
-      {charts2.length > 0 && <div className={`mt-4 grid gap-4 ${charts2.length > 1 ? "lg:grid-cols-2" : ""}`}>{charts2}</div>}
-
-      <div className="mt-6 overflow-x-auto rounded-[10px] border border-border bg-surface" role="region" aria-label="Visibility comparison">
-        <h2 className="px-4 pt-4 text-sm font-semibold">Side by side <span className="ml-1 rounded bg-surface-muted px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-secondary">estimate</span></h2>
-        <table className="mt-2 w-full min-w-[44rem] text-sm">
-          <thead><tr className="text-left text-xs text-muted">
-            {["Site", "Ranking keywords", "Top-10", "Est. traffic / mo", "Shared with you", "Change", "Updated"].map((h, i) => <th key={h} className={`px-4 py-2 font-medium ${i && i < 6 ? "text-right" : ""}`}>{h}</th>)}
-          </tr></thead>
-          <tbody>
-            {summary.map((s) => (
-              <tr key={s.domain} className={`border-t border-border ${s.you ? "bg-accent-soft/40 font-medium" : ""}`}>
-                <td className="px-4 py-2">{s.domain}{s.you && <span className="ml-2 rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold uppercase text-accent-foreground">you</span>}{!s.you && strongest?.domain === s.domain && <span className="ml-2 rounded bg-surface-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase text-muted">largest</span>}</td>
-                <td className="px-4 py-2 text-right tabular-nums">{fmtInt(s.keywords)}</td>
-                <td className="px-4 py-2 text-right tabular-nums">{fmtInt(s.top10)}</td>
-                <td className="px-4 py-2 text-right tabular-nums">{fmtInt(s.traffic)}</td>
-                <td className="px-4 py-2 text-right tabular-nums">{s.you ? "—" : fmtInt(s.shared)}</td>
-                <td className={`px-4 py-2 text-right tabular-nums ${s.change === null ? "text-muted" : s.change >= 0 ? "text-positive" : "text-negative"}`}>{s.change === null ? "—" : `${s.change > 0 ? "+" : ""}${fmtInt(s.change)}`}</td>
-                <td className="px-4 py-2 text-xs text-muted">{s.at}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="px-4 pb-3 pt-1 text-xs text-muted">Change = ranking keywords gained or lost since {summary[0]?.since}.</p>
-      </div>
-
+  return <>
       <section aria-label="Competitor trends" className="mt-8">
         <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0">
@@ -488,6 +424,86 @@ async function Overview() {
           <p>Google Maps competitors, reviews and map rankings are on the <Link href="/local-seo" className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground">Local SEO &amp; Reviews</Link> tab.</p>
         </div>
       </div>
+    </>;
+  }
+
+  return (
+    <>
+      {header}
+      <div className="mb-5 space-y-2">
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+          <span>Latest analysis: <strong className="text-foreground">{comp.latestAt}</strong>{stale ? " (older than 2 days: the daily run may have been skipped; see Integrations)" : ""}</span>
+          <span>Next automatic update: {when(next.toISOString())}</span>
+          <span>Market: {marketLabel(target.location_code)}</span>
+        </p>
+        <Suspense fallback={null}>{budget.then((value) => <SpendLine budget={value} />)}</Suspense>
+      </div>
+
+      <section aria-label="Headline comparison" className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-4">
+        <KpiCard label="Your ranking keywords" source="DFS" format={fmtInt} value={me?.keywords ?? null} previous={me && me.change !== null && me.keywords !== null ? me.keywords - me.change : null} hint="Keywords you rank for in Google's top 100; change is since the first stored snapshot." />
+        <KpiCard label="Your est. traffic / month" kind="est" source="DFS" format={fmtInt} value={me?.traffic ?? null} previous={null} hint="Modelled from search volume and position." />
+        <KpiCard label="Competitors tracked" source="DFS" format={fmtInt} value={rivals.length} previous={null} />
+        <KpiCard label="Keyword opportunities" kind="calc" source="DFS" format={fmtInt} value={mergedGaps.length} previous={null} hint="Keywords competitors rank top-20 for (50+ searches/month) that you don't rank for." />
+      </section>
+
+      {(comp.threats.length > 0 || beatenBy > 0 || winnable > 0) && (
+        <section aria-label="What stands out" className="mt-6 flex flex-wrap gap-3 [&>*]:min-w-[16rem] [&>*]:flex-1">
+          {comp.threats.map((t) => (
+            <div key={t.domain} className="rounded-[10px] border border-negative/40 bg-negative/5 p-4 text-sm">
+              <p className="flex items-center gap-2 font-semibold text-negative"><AlertTriangle className="size-4" aria-hidden /> {t.kind === "overtaking" ? `${t.domain} overtook you` : `${t.domain} is rising`}</p>
+              <p className="mt-1 text-muted">Ranking keywords {fmtInt(t.keywordsFrom)} → {fmtInt(t.keywordsTo)} in {Math.round(t.days)} days (estimate).</p>
+            </div>
+          ))}
+          {winnable > 0 && (
+            <div className="rounded-[10px] border border-positive/40 bg-positive/5 p-4 text-sm">
+              <p className="flex items-center gap-2 font-semibold text-positive"><TrendingUp className="size-4" aria-hidden /> {fmtInt(winnable)} easier opportunities</p>
+              <p className="mt-1 text-muted">100+ searches a month, difficulty ≤ 35, a competitor ranks and you don&apos;t.</p>
+            </div>
+          )}
+          {beatenBy > 0 && (
+            <div className="rounded-[10px] border border-border bg-surface p-4 text-sm">
+              <p className="font-semibold">{fmtInt(beatenBy)} shared keywords where a competitor outranks you</p>
+            </div>
+          )}
+        </section>
+      )}
+
+      <TrackedCompetitors canEdit={canEdit} tracked={comp.tracked} removed={target.competitors_excluded} />
+
+      <div className="mt-6"><CompareTrend snapshots={comp.snapshots} /></div>
+
+      <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        <SourceScope src="dfs" kind="est"><Donut title="Estimated traffic share" sub="You and your tracked competitors" items={shareItems}
+          center={myShare == null ? "—" : `${myShare}%`} centerLabel="your share" /></SourceScope>
+        <StackedBars title="Keyword footprint" sub="Ranking keywords per site" valueLabel="Keywords"
+          keys={[{ key: "top10", label: "Top 10", color: "var(--series)" }, { key: "rest", label: "Positions 11–100", color: "color-mix(in oklab, var(--series) 35%, var(--surface))" }]} rows={footprint} />
+      </div>
+      {charts2.length > 0 && <div className={`mt-4 grid gap-4 ${charts2.length > 1 ? "lg:grid-cols-2" : ""}`}>{charts2}</div>}
+
+      <div className="mt-6 overflow-x-auto rounded-[10px] border border-border bg-surface" role="region" aria-label="Visibility comparison">
+        <h2 className="px-4 pt-4 text-sm font-semibold">Side by side <span className="ml-1 rounded bg-surface-muted px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-secondary">estimate</span></h2>
+        <table className="mt-2 w-full min-w-[44rem] text-sm">
+          <thead><tr className="text-left text-xs text-muted">
+            {["Site", "Ranking keywords", "Top-10", "Est. traffic / mo", "Shared with you", "Change", "Updated"].map((h, i) => <th key={h} className={`px-4 py-2 font-medium ${i && i < 6 ? "text-right" : ""}`}>{h}</th>)}
+          </tr></thead>
+          <tbody>
+            {summary.map((s) => (
+              <tr key={s.domain} className={`border-t border-border ${s.you ? "bg-accent-soft/40 font-medium" : ""}`}>
+                <td className="px-4 py-2">{s.domain}{s.you && <span className="ml-2 rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold uppercase text-accent-foreground">you</span>}{!s.you && strongest?.domain === s.domain && <span className="ml-2 rounded bg-surface-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase text-muted">largest</span>}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{fmtInt(s.keywords)}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{fmtInt(s.top10)}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{fmtInt(s.traffic)}</td>
+                <td className="px-4 py-2 text-right tabular-nums">{s.you ? "—" : fmtInt(s.shared)}</td>
+                <td className={`px-4 py-2 text-right tabular-nums ${s.change === null ? "text-muted" : s.change >= 0 ? "text-positive" : "text-negative"}`}>{s.change === null ? "—" : `${s.change > 0 ? "+" : ""}${fmtInt(s.change)}`}</td>
+                <td className="px-4 py-2 text-xs text-muted">{s.at}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="px-4 pb-3 pt-1 text-xs text-muted">Change = ranking keywords gained or lost since {summary[0]?.since}.</p>
+      </div>
+
+      <Suspense fallback={<SectionSkeleton label="Loading competitor trends and research" blocks={2} />}>{renderDetails()}</Suspense>
     </>
   );
 }
@@ -502,7 +518,7 @@ export default async function CompetitorsPage({ searchParams }: { searchParams: 
   const sp = await searchParams;
   return (
     <>
-      <Overview />
+      <Suspense fallback={<DashboardLoading />}><Overview /></Suspense>
       <Suspense fallback={null}><CmSectionsHeader /></Suspense>
       <LongPageSections base="/competitors" sp={sp} sections={SECTIONS} />
     </>

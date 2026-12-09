@@ -12,10 +12,15 @@ let frame = 0;
 
 function measure() {
   frame = 0;
-  const els = document.querySelectorAll<HTMLElement>("[data-spy]");
-  const top = (document.querySelector("main")?.getBoundingClientRect().top ?? 0) + 96;
+  const main = document.querySelector<HTMLElement>("[data-dashboard-scroll]");
+  const els = main?.querySelectorAll<HTMLElement>("[data-spy][id]");
+  const top = (main?.getBoundingClientRect().top ?? 0) + 96;
   let id: string | null = null;
-  for (const el of els) { if (el.getBoundingClientRect().top <= top) id = el.id; else break; }
+  for (const el of els ?? []) { if (el.getBoundingClientRect().top <= top) id = el.id; else break; }
+  // The last report may be shorter than the viewport and never reach the activation line.
+  if (main && els?.length && main.scrollTop > 0 && main.scrollHeight - main.clientHeight - main.scrollTop <= 2) {
+    id = els[els.length - 1].id;
+  }
   if (id !== current) { current = id; listeners.forEach((f) => f()); }
 }
 const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
@@ -28,7 +33,8 @@ function subscribe(f: () => void) {
     window.addEventListener("resize", schedule);
     window.addEventListener("hashchange", schedule);
     mo = new MutationObserver(schedule);
-    mo.observe(document.body, { childList: true, subtree: true });
+    const main = document.querySelector("[data-dashboard-scroll]");
+    if (main) mo.observe(main, { childList: true, subtree: true });
   }
   listeners.add(f);
   schedule();
