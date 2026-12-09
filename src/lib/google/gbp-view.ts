@@ -25,10 +25,10 @@ export async function effectiveResources(supabase: SupabaseClient, clientId: str
   const fresh = new Set<string>();
   if (google.length) {
     const since = new Date(Date.now() - 45 * 86_400_000).toISOString().slice(0, 10);
-    for (const g of google) {
+    await Promise.all(google.map(async (g) => {
       const { data: hit } = await supabase.from("gbp_daily_metrics").select("resource_id").eq("resource_id", g.id).gte("metric_date", since).limit(1);
       if (hit?.length) fresh.add(g.id);
-    }
+    }));
   }
   /** LBM resource id -> the Google resource that replaces it */
   const shadowedBy = new Map<string, string>();
@@ -41,14 +41,20 @@ export async function effectiveResources(supabase: SupabaseClient, clientId: str
   return { all, effective, shadowedBy, googleFresh: fresh };
 }
 
-/** All rows of a query, 1000 at a time (PostgREST caps a response at 1000 rows). */
+/**
+ * All rows of a query, 1000 at a time (PostgREST caps a response at 1000 rows). Pages are asked for in waves (two,
+ * then four at a time) instead of one after another; a short page ends the read.
+ */
 export async function allRows<T>(q: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>, max = 20000): Promise<T[]> {
   const out: T[] = [];
-  for (let from = 0; from < max; from += 1000) {
-    const { data, error } = await q(from, from + 999);
-    if (error || !data) break;
-    out.push(...data);
-    if (data.length < 1000) break;
+  for (let from = 0, wave = 2; from < max; from += wave * 1000, wave = 4) {
+    const n = Math.min(wave, Math.ceil((max - from) / 1000));
+    const pages = await Promise.all(Array.from({ length: n }, (_, i) => q(from + i * 1000, from + i * 1000 + 999)));
+    for (const { data, error } of pages) {
+      if (error || !data) return out;
+      out.push(...data);
+      if (data.length < 1000) return out;
+    }
   }
   return out;
 }

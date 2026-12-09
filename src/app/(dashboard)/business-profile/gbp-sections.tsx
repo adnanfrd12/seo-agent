@@ -48,7 +48,7 @@ export function loadGbpSectionsData(supabase: SupabaseClient, clientId: string, 
     allRows<{ month: string; keyword: string; impressions: number | null; impressions_threshold: number | null }>((a, b) =>
       supabase.from("gbp_keyword_metrics").select("month, keyword, impressions, impressions_threshold").in("resource_id", ids).order("month").range(a, b), 50000),
     loadVolumes(supabase, clientId),
-    siteDomain(supabase, clientId).catch(() => null).then((host) => loadAreaIndex(supabase, clientId, host)),
+    loadAreaIndex(supabase, clientId, siteDomain(supabase, clientId).catch(() => null)),
     dfsConfigured(clientId),
   ]);
 }

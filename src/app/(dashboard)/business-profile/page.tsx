@@ -20,12 +20,13 @@ import { Suspense } from "react";
 import { SectionSkeleton } from "@/components/dashboard/section-skeleton";
 import { shiftDays } from "@/lib/analytics/range";
 import { redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
 import { effectiveResources } from "@/lib/google/gbp-view";
 import { replyStatus } from "@/lib/google/gbp-reply";
 import { GbpSections, loadGbpSectionsData } from "./gbp-sections";
 import { GeoGridSummary } from "@/components/geogrid/summary-card";
 import { LbmSections, loadLbmData } from "./lbm-sections";
-import { loadScans } from "@/lib/geogrid/run";
+import { loadLatestScans } from "@/lib/geogrid/run";
 import { ViewsByWhere } from "./views-by-where";
 import { SourceScope } from "@/components/dashboard/source";
 
@@ -54,6 +55,10 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
 
   // independent of the location scope: started now, awaited with the page's data
   const replyP = replyStatus(client.id).catch(() => null);
+  // the tracked locations and which one serves each (Google or Local Brand Manager) are looked up together; both are
+  // plain table reads, so the second doesn't need the scoped client the first returns
+  const effP = createClient().then((db) => effectiveResources(db, client.id));
+  effP.catch(() => {}); // awaited below; this only keeps an early return from leaving it unhandled
   const scope = await resourceScope(client.id, sp);
   if (scope.gbp.length === 0) {
     return (
@@ -70,7 +75,7 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
   const supabase = scope.supabase;
   // one source per location: a Local Brand Manager location is replaced by the same location from the Google API
   // once that has fresh data (same rule as _selected_resources in the database)
-  const eff = await effectiveResources(supabase, client.id);
+  const eff = await effP;
   if (scope.gbpPick && eff.shadowedBy.has(scope.gbpPick.id)) {
     const q = new URLSearchParams(Object.entries(sp).flatMap(([k, v]) => (v == null ? [] : (Array.isArray(v) ? v : [v]).map((x) => [k, x] as [string, string]))));
     q.set("location", eff.shadowedBy.get(scope.gbpPick.id)!);
@@ -86,7 +91,7 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
   // them (a rejection is handled where the section awaits it; the catch only keeps an unused one from being reported)
   const early = <T,>(p: Promise<T>) => { p.catch(() => {}); return p; };
   const gbpData = sectionResources.length ? early(loadGbpSectionsData(supabase, client.id, sectionResources.map((r) => r.id), range, compare)) : undefined;
-  const geoData = early(loadScans(supabase, client.id));
+  const geoData = early(loadLatestScans(supabase, client.id, 3));
   const lbmData = early(loadLbmData(supabase, lbmIds));
   const args = { p_client_id: client.id, p_start: range.start, p_end: range.end };
   const [summary, trend, locations, conn, replyBlocked] = await Promise.all([

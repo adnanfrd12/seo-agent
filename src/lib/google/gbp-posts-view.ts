@@ -94,8 +94,9 @@ export interface AreaIndex {
 }
 const pathOf = (u: string) => { try { return new URL(u).pathname.replace(/\/+$/, "") || "/"; } catch { return null; } };
 
-export async function loadAreaIndex(supabase: SupabaseClient, clientId: string, host: string | null): Promise<AreaIndex> {
-  const { data } = await supabase.from("blog_posts").select("id, url, title, geo").eq("client_id", clientId).limit(2000);
+export async function loadAreaIndex(supabase: SupabaseClient, clientId: string, hostIn: string | null | PromiseLike<string | null>): Promise<AreaIndex> {
+  // the site's domain may still be being looked up: the blog posts are read meanwhile
+  const [{ data }, host] = await Promise.all([supabase.from("blog_posts").select("id, url, title, geo").eq("client_id", clientId).limit(2000), hostIn]);
   const seen = new Map<string, AreaIndex["names"][number]>();
   const blog: AreaIndex["blog"] = new Map();
   const add = (name: unknown, kind: AreaIndex["names"][number]["kind"]) => {

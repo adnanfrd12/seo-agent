@@ -142,25 +142,68 @@ function lbmRanks(v: unknown): Ranks {
   return v.map((row) => (Array.isArray(row) ? row.map((x) => { const k = Number(x); return Number.isFinite(k) && k >= 1 && k <= 20 ? k : null; }) : []));
 }
 
+const OWN_COLS = "id, keyword, business_name, is_self, grid_size, radius_miles, center_lat, center_lng, ranks, agr, atgr, solv, sov, found, searched, scanned_at, tag, source, cost";
+const LBM_COLS = "id, search_term, scanned_at, state, agr, atgr, solv, grid_size, point_distance, distance_measure, ranks, public_url";
+
 /** Every scan of the client: this tab's own (DataForSEO) and Local Brand Manager's, newest first. */
 export async function loadScans(db: SupabaseClient, clientId: string): Promise<{ scans: ScanView[]; ready: boolean; businessName: string | null; businessAddress: string | null; hasLocation: boolean }> {
   const [own, lbm, me, res] = await Promise.all([
-    db.from("geogrid_scans").select("id, keyword, business_name, is_self, grid_size, radius_miles, center_lat, center_lng, ranks, agr, atgr, solv, sov, found, searched, scanned_at, tag, source, cost")
-      .eq("client_id", clientId).order("scanned_at", { ascending: false }).limit(1000),
-    db.from("gbp_geogrids").select("id, search_term, scanned_at, state, agr, atgr, solv, grid_size, point_distance, distance_measure, ranks, public_url")
-      .eq("client_id", clientId).order("scanned_at", { ascending: false }).limit(1000),
+    db.from("geogrid_scans").select(OWN_COLS).eq("client_id", clientId).order("scanned_at", { ascending: false }).limit(1000),
+    db.from("gbp_geogrids").select(LBM_COLS).eq("client_id", clientId).order("scanned_at", { ascending: false }).limit(1000),
     localIdentity(db, clientId).catch(() => null),
     db.from("integration_resources").select("metadata").eq("client_id", clientId).eq("provider", "gbp").eq("is_selected", true).limit(1).maybeSingle(),
   ]);
+  return buildScans(own, lbm, me, res);
+}
+
+/**
+ * The latest scan of the business for each keyword, newest first, up to `limit` (the Business Profile card). It finds
+ * them from the scan list without the ranks, then reads the full rows of those scans only; the result is the same as
+ * picking them from loadScans, which it falls back to if a chosen Local Brand Manager scan turns out to have no grid.
+ */
+export async function loadLatestScans(db: SupabaseClient, clientId: string, limit = 3): Promise<ScanView[]> {
+  const [own, lbm, me] = await Promise.all([
+    db.from("geogrid_scans").select("id, keyword, scanned_at").eq("client_id", clientId).eq("is_self", true).order("scanned_at", { ascending: false }).limit(1000),
+    db.from("gbp_geogrids").select("id, search_term, scanned_at, state").eq("client_id", clientId).order("scanned_at", { ascending: false }).limit(1000),
+    localIdentity(db, clientId).catch(() => null),
+  ]);
+  const cands = [
+    ...((own.error ? [] : own.data ?? []) as { id: string; keyword: string; scanned_at: string }[]).map((s) => ({ src: "own" as const, id: s.id, kw: s.keyword, at: s.scanned_at })),
+    ...((lbm.error ? [] : lbm.data ?? []) as { id: string; search_term: string; scanned_at: string | null; state: string | null }[])
+      .filter((g) => g.state !== "error" && g.scanned_at).map((g) => ({ src: "lbm" as const, id: g.id, kw: g.search_term, at: g.scanned_at! })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  const picked: typeof cands = [];
+  const seen = new Set<string>();
+  for (const c of cands) { const k = c.kw.toLowerCase(); if (!seen.has(k)) { seen.add(k); picked.push(c); if (picked.length === limit) break; } }
+  if (!picked.length) return [];
+  const ids = (src: "own" | "lbm") => picked.filter((c) => c.src === src).map((c) => c.id);
+  const none = Promise.resolve({ data: [], error: null });
+  const [ownFull, lbmFull] = await Promise.all([
+    ids("own").length ? db.from("geogrid_scans").select(OWN_COLS).in("id", ids("own")) : none,
+    ids("lbm").length ? db.from("gbp_geogrids").select(LBM_COLS).in("id", ids("lbm")) : none,
+  ]);
+  const { scans } = buildScans(ownFull, lbmFull, me, { data: null });
+  // a Local Brand Manager scan without a grid is skipped by loadScans, which then shows that keyword's older scan
+  if (scans.length < picked.length) {
+    const all = (await loadScans(db, clientId)).scans;
+    const latest = new Map<string, ScanView>();
+    for (const s of all) if (s.isSelf && !latest.has(s.keyword.toLowerCase())) latest.set(s.keyword.toLowerCase(), s);
+    return [...latest.values()].slice(0, limit);
+  }
+  return scans;
+}
+
+type Read = { data: unknown; error?: unknown };
+function buildScans(own: Read, lbm: Read, me: Awaited<ReturnType<typeof localIdentity>> | null, res: { data: { metadata?: unknown } | null }) {
   const meta = (res.data?.metadata ?? {}) as { address?: unknown; lbm_location?: { address?: unknown } };
   const businessAddress = typeof meta.address === "string" ? meta.address : typeof meta.lbm_location?.address === "string" ? meta.lbm_location.address : null;
   const center = me?.lat != null && me.lng != null ? { lat: me.lat, lng: me.lng } : null;
-  const scans: ScanView[] = ((own.error ? [] : own.data ?? []) as DbScan[]).map((s) => ({
+  const scans: ScanView[] = ((own.error ? [] : (own.data ?? []) as DbScan[])).map((s) => ({
     id: s.id, source: "dataforseo", keyword: s.keyword, business: s.business_name, isSelf: s.is_self, size: s.grid_size, radiusMiles: n(s.radius_miles),
     center: { lat: s.center_lat, lng: s.center_lng }, ranks: s.ranks ?? [], agr: n(s.agr), atgr: n(s.atgr), solv: n(s.solv), sov: n(s.sov),
     found: s.found, searched: s.searched, scannedAt: s.scanned_at, tag: s.tag, auto: s.source === "monthly", cost: Number(s.cost ?? 0), publicUrl: null,
   }));
-  for (const g of (lbm.error ? [] : lbm.data ?? []) as LbmScan[]) {
+  for (const g of (lbm.error ? [] : (lbm.data ?? []) as LbmScan[])) {
     if (g.state === "error" || !g.scanned_at) continue;
     const ranks = lbmRanks(g.ranks);
     if (!ranks.length) continue;
