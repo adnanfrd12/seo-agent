@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { avgTone } from "@/lib/rank-tracker/shared";
@@ -101,8 +101,29 @@ export function RunProgress({ status, done, failed, total }: { status: string; d
   return <span className={cn("text-[11px] font-medium", tone)}>{text}</span>;
 }
 
-export const fmtDate = (iso: string | null | undefined, withTime = false) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", ...(withTime ? { hour: "numeric", minute: "2-digit" } : {}) }) : "—");
-export const fmtShort = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+export const fmtDate = (iso: string | null | undefined, withTime = false, tz?: string) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", ...(withTime ? { hour: "numeric", minute: "2-digit" } : {}), timeZone: tz }) : "—");
+export const fmtShort = (iso: string, tz?: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: tz });
+export const fmtTime = (iso: string, tz?: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz });
+
+const noSubscribe = () => () => {};
+/**
+ * Date formatters that agree between the server and the browser. The server can't know the reader's time zone, so
+ * the first draw (server, then hydration) uses UTC and the browser then redraws in its own time zone. Without this,
+ * React reports a hydration mismatch (#418) whenever the two zones put a run on different days or hours.
+ */
+export function useDates() {
+  const local = useSyncExternalStore(noSubscribe, () => true, () => false);
+  return useMemo(() => {
+    const tz = local ? undefined : "UTC";
+    return {
+      fmtDate: (iso: string | null | undefined, withTime = false) => fmtDate(iso, withTime, tz),
+      fmtShort: (iso: string) => fmtShort(iso, tz),
+      fmtTime: (iso: string) => fmtTime(iso, tz),
+      fmtZoned: (iso: string, zone?: string) => fmtZoned(iso, zone || tz),
+      tz,
+    };
+  }, [local]);
+}
 
 export function downloadCsv(name: string, rows: (string | number | null | undefined)[][]) {
   const esc = (v: string | number | null | undefined) => { const s = v == null ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -119,7 +140,7 @@ export function fmtZoned(iso: string, tz?: string) {
     const v = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
     const off = v("timeZoneName").replace("GMT", "") || "+00:00";
     return `${v("month")} ${v("day")}, ${v("year")} ${v("hour")}:${v("minute")} ${v("dayPeriod")} ${off}`;
-  } catch { return fmtDate(iso, true); }
+  } catch { return fmtDate(iso, true, tz); }
 }
 
 /** An on/off switch. */

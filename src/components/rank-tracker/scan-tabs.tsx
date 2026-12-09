@@ -12,13 +12,14 @@ import { gridPng, LineChart } from "./charts";
 import { PointMap } from "./point-map";
 import { ConfigurePanel, ExportPreview, isProgress, KeywordChooser, PROGRESS_DEFAULT, ProgressView, type ProgressCfg } from "./progress";
 import type { ViewCtx } from "./scan-view";
-import { Chip, Delta, downloadCsv, fmtDate, fmtShort, Menu, MenuItem, RankPill, Spark } from "./ui";
+import { Chip, Delta, downloadCsv, Menu, MenuItem, RankPill, Spark, useDates } from "./ui";
 
 const card = "rounded-xl border border-border bg-surface p-4";
 const h3 = "text-sm font-semibold";
 
 /* ------------------------------------------------------------------ Overview */
 export function OverviewTab({ c }: { c: ViewCtx }) {
+  const { fmtShort } = useDates();
   const cur = c.res(c.run?.id), prev = c.res(c.cmp?.id);
   const [rivals, setRivals] = useState<Competitor[] | null>(null);
   useEffect(() => {
@@ -164,6 +165,7 @@ export function CompetitorsTab({ c }: { c: ViewCtx }) {
 
 /* ------------------------------------------------------------------ Keywords */
 export function KeywordsTab({ c, runKeyword, runKeywords, addKeywords }: { c: ViewCtx; runKeyword: (id: string) => void; runKeywords: (ids: string[]) => void; addKeywords: (text: string, tags: string[]) => Promise<boolean> }) {
+  const { fmtDate } = useDates();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<"" | "on" | "paused">("");
   const [tag, setTag] = useState("");
@@ -276,6 +278,7 @@ export function KeywordsTab({ c, runKeyword, runKeywords, addKeywords }: { c: Vi
 
 /* ------------------------------------------------------------------ Spot */
 export function SpotTab({ c, spot }: { c: ViewCtx; spot: Spot | null }) {
+  const { fmtDate, fmtShort } = useDates();
   if (!c.run) return <p className="text-sm text-muted">No results yet.</p>;
   const pts = c.run.config.points;
   const cur = c.res(c.run.id), prevRes = c.res(c.cmp?.id);
@@ -324,6 +327,7 @@ export function SpotTab({ c, spot }: { c: ViewCtx; spot: Spot | null }) {
 
 /* ------------------------------------------------------------------ History */
 export function HistoryTab({ c }: { c: ViewCtx }) {
+  const { fmtDate, tz } = useDates();
   const [range, setRange] = useState<"all" | "30" | "90" | "365">("all");
   const mode = c.hmode, setMode = c.setHmode;
   const saved = c.d.reports.find((r) => isProgress(r.config));
@@ -350,7 +354,7 @@ export function HistoryTab({ c }: { c: ViewCtx }) {
   const shown = tl.slice(first, first + WIN);
   const earlier = first, later = Math.max(0, tl.length - first - WIN);
   const year = new Date().getFullYear();
-  const label = (at: string) => { const d = new Date(at); return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(d.getFullYear() !== year ? { year: "numeric" } : {}) }); };
+  const label = (at: string) => { const d = new Date(at); return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(d.getFullYear() !== year ? { year: "numeric" } : {}), timeZone: tz }); };
   const notes = c.d.runs.filter((r) => r.note);
   const cmpOptions = c.doneRuns.filter((r) => r.id !== c.run?.id);
   const before = c.run ? c.doneRuns[c.doneRuns.findIndex((r) => r.id === c.run!.id) + 1] : undefined;

@@ -9,7 +9,7 @@ import { SourceNote } from "@/components/dashboard/source";
 import type { ScanSummary } from "@/lib/rank-tracker/load";
 import { fmtDist, freqLabel, type List, type Unit } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
-import { Chip, Delta, downloadCsv, fmtDate, Menu, MenuItem, RankPill, RunProgress, Spark, Switch } from "./ui";
+import { Chip, Delta, downloadCsv, Menu, MenuItem, RankPill, RunProgress, Spark, Switch, useDates } from "./ui";
 
 type Col = "maps" | "pack" | "finder" | "solv" | "trend" | "keywords" | "schedule" | "last" | "next";
 const COLS: { id: Col; label: string }[] = [
@@ -20,6 +20,7 @@ const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-borde
 const chipBtn = (on: boolean) => cn("inline-flex h-8 items-center rounded-md px-2.5 text-[13px] font-medium", on ? "bg-surface-muted text-foreground ring-1 ring-border" : "text-secondary hover:bg-surface-muted");
 
 export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: ScanSummary[]; groups: { id: string; name: string }[]; canEdit: boolean; ready: boolean }) {
+  const { fmtDate } = useDates();
   const router = useRouter();
   const [tab, setTab] = useState<"reports" | "groups">("reports");
   const [q, setQ] = useState("");

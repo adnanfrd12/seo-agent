@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ListFilter, Plus, Search, SlidersHorizontal } from "lucide-react";
 import type { ResultInfo } from "@/lib/rank-tracker/load";
 import { cn } from "@/lib/utils";
-import { Delta, fmtShort } from "./ui";
+import { Delta, useDates } from "./ui";
 
 export interface PickRow { k: { id: string; keyword: string; tags: string[]; tracking: boolean }; last: ResultInfo | null; before: ResultInfo | null; at: string | null; hist: ResultInfo[] }
 type Sort = "worst" | "best" | "drop" | "gain" | "name";
@@ -18,6 +18,7 @@ export function KeywordPicker({ rows, value, onPick, canEdit, addKeywords, onMan
   /** adds the keywords and runs them right away */
   addKeywords: (text: string) => Promise<boolean>; onManage: () => void;
 }) {
+  const { fmtShort } = useDates();
   const [maxH, setMaxH] = useState<number | null>(null);
   const open = maxH !== null;
   const setOpen = (v: boolean) => {

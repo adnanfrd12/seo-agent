@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { gridPng } from "./charts";
 import { GMap, type MapDot } from "./gmap";
 import { DotLegend, PointMap } from "./point-map";
-import { downloadCsv, fmtDate, fmtZoned, Menu, Switch } from "./ui";
+import { downloadCsv, Menu, Switch, useDates } from "./ui";
 
 const DONE = ["complete", "partial"];
 
@@ -20,6 +20,7 @@ const DONE = ["complete", "partial"];
  * and the change against the first, on the real map. With "Show change at each point", later maps show the change per point.
  */
 export function CompareView({ d, apiKey }: { d: Detail; canEdit: boolean; apiKey?: string | null }) {
+  const { fmtDate, fmtZoned } = useDates();
   const sp = useSearchParams();
   const done = d.runs.filter((r) => DONE.includes(r.status));
   const [kwId, setKw] = useState(sp.get("kw") || d.keywords[0]?.id || "");

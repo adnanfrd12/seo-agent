@@ -12,7 +12,7 @@ import { isProgress } from "./progress";
 import { cn } from "@/lib/utils";
 import { gridPng, LineChart } from "./charts";
 import { DotLegend, PointMap } from "./point-map";
-import { Delta, downloadCsv, fmtDate, RankPill } from "./ui";
+import { Delta, downloadCsv, RankPill, useDates } from "./ui";
 
 interface Cfg { from: string; to: string; kind: "month" | "week"; anchorDay: number; list: List; keywordIds: string[]; picks: Record<string, string>; labels: Record<string, string> }
 const DONE = ["complete", "partial"];
@@ -23,6 +23,7 @@ const day = (iso: string) => iso.slice(0, 10);
  * day, and editable. Every column shows the real date the chosen scan ran, so a month never claims a scan it didn't have.
  */
 export function ReportView({ d, canEdit }: { d: Detail; canEdit: boolean }) {
+  const { fmtDate } = useDates();
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);

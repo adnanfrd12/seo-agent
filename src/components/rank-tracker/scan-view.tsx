@@ -15,7 +15,7 @@ import { DotLegend, PointMap } from "./point-map";
 import { KeywordPicker } from "./keyword-picker";
 import { KeywordChooser } from "./progress";
 import { CompetitorsTab, HistoryTab, KeywordsTab, OverviewTab, SpotTab } from "./scan-tabs";
-import { Delta, downloadCsv, fmtDate, fmtShort, fmtZoned, Menu, MenuItem, RunProgress } from "./ui";
+import { Delta, downloadCsv, Menu, MenuItem, RunProgress, useDates } from "./ui";
 
 export type Tab = "overview" | "competitors" | "keywords" | "spot" | "history";
 const DONE = ["complete", "partial"];
@@ -42,6 +42,7 @@ function withRunData(base: Detail, more: RunData | null): Detail {
 }
 
 export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEdit: boolean; apiKey: string | null; scans: { id: string; name: string }[] }) {
+  const { fmtDate, fmtShort, fmtZoned, fmtTime } = useDates();
   const router = useRouter();
   // the first screen has the latest run of each keyword; the older runs' grids and ranks load right after
   const [more, setMore] = useState<RunData | null>(null);
@@ -540,7 +541,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
                             <div key={r.id} className={cn("group relative w-[88px] shrink-0 snap-start rounded-lg border p-1 transition-colors sm:w-[96px]", here ? "border-accent bg-accent-soft/60 ring-1 ring-accent/30" : "border-border hover:border-foreground/30")}>
                               <button type="button" onClick={() => { setRunId(r.id); setCmpId(undefined); }} aria-current={here} className="block w-full text-center" title={`${fmtDate(r.at, true)} · AGR ${x?.agr?.toFixed(2) ?? "—"} · ATGR ${x?.atgr?.toFixed(2) ?? "—"} · SoLV ${x?.solv?.toFixed(0) ?? 0}%`}>
                                 {x && !x.lite && !r.lite ? <PointMap points={r.config.points} ranks={x.ranks} labels={false} dot={Math.min(14, 66 / Math.max(2, Math.sqrt(r.config.points.length) - 1))} className="aspect-square rounded-md" /> : x ? <span aria-label="Loading this run's map" className="block aspect-square animate-pulse rounded-md bg-surface-muted" /> : <span className="grid aspect-square place-items-center rounded-md bg-surface-muted text-[10px] text-muted">—</span>}
-                                <p className="mt-1 truncate text-[11px] font-semibold leading-tight">{fmtShort(r.at)} <span className="font-normal text-muted">{new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span></p>
+                                <p className="mt-1 truncate text-[11px] font-semibold leading-tight">{fmtShort(r.at)} <span className="font-normal text-muted">{fmtTime(r.at)}</span></p>
                                 <p className="text-[10.5px] leading-tight text-secondary">Avg: {x?.agr?.toFixed(2) ?? "—"}</p>
                               </button>
                               <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-1.5 top-1.5 size-3.5 rounded-sm bg-surface accent-[var(--accent)]" />
@@ -604,6 +605,7 @@ type KwRow = { k: { id: string; keyword: string; tracking: boolean }; last: Resu
 
 /** One search term: date, keyword, AGR / ATGR / SOLV switch, the value with its change and average, and its trend. */
 function TermCard({ row, on, metric, setMetric, onPick }: { row: KwRow; on: boolean; metric: Metric; setMetric: (m: Metric) => void; onPick: () => void }) {
+  const { fmtDate } = useDates();
   const { k, last, before, at, hist, cfg } = row;
   const val = last?.[metric] ?? null, was = before?.[metric] ?? null;
   const vals = hist.map((h) => h[metric]).filter((v): v is number => v != null);
