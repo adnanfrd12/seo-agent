@@ -27,28 +27,39 @@ const safeUrl = (u: unknown) => (typeof u === "string" && u.startsWith("https://
  * report links. (Reviews, keywords and business information are shown from one source per location in gbp-sections.)
  */
 /**
- * The reads behind LbmSections, startable early by the page (see GbpSections). The scan history is read without the
- * per-point ranks (they were most of the data); the ranks are then read for the latest scan of each term only, the
- * one whose grid is drawn.
+ * The reads behind LbmSections, startable early by the page (see GbpSections). The scan history comes without the
+ * per-point ranks (they were most of the data), plus the ranks of the latest scan of each term, the grids that are
+ * drawn: in one call to get_lbm_geogrids (migration 20261209000046), or, until that is applied, in two reads.
  */
 export async function loadLbmData(supabase: SupabaseClient, resourceIds: string[]) {
   if (resourceIds.length === 0) return null;
-  const [gg, res] = await Promise.all([
-    supabase.from("gbp_geogrids").select("id, search_term, scanned_at, state, agr, atgr, solv, grid_size, point_distance, distance_measure, image_url, public_url")
-      .in("resource_id", resourceIds).order("scanned_at", { ascending: false }).limit(5000),
+  const [one, res] = await Promise.all([
+    supabase.rpc("get_lbm_geogrids", { p_resource_ids: resourceIds }),
     supabase.from("integration_resources").select("id, display_name, metadata").in("id", resourceIds),
   ]);
-  // tables missing (migration not applied) => render nothing rather than break the page
-  const grids = (gg.error ? [] : gg.data ?? []).map((g) => ({ ...g, ranks: null })) as Geogrid[];
+  const resources = (res.data ?? []) as Resource[];
+  let grids: Geogrid[];
+  let ranks: Map<string, Geogrid["ranks"]>;
+  if (!one.error && one.data) {
+    const d = one.data as { grids: Omit<Geogrid, "ranks">[]; ranks: Record<string, Geogrid["ranks"]> };
+    grids = (d.grids ?? []).map((g) => ({ ...g, ranks: null }));
+    ranks = new Map(Object.entries(d.ranks ?? {}));
+  } else {
+    const gg = await supabase.from("gbp_geogrids").select("id, search_term, scanned_at, state, agr, atgr, solv, grid_size, point_distance, distance_measure, image_url, public_url")
+      .in("resource_id", resourceIds).order("scanned_at", { ascending: false }).limit(5000);
+    // tables missing (migration not applied) => render nothing rather than break the page
+    grids = (gg.error ? [] : gg.data ?? []).map((g) => ({ ...g, ranks: null })) as Geogrid[];
+    ranks = new Map();
+  }
   const latestByTerm = new Map<string, Geogrid>();
   for (const g of grids) if (g.state !== "error" && !latestByTerm.has(g.search_term)) latestByTerm.set(g.search_term, g);
-  const latestIds = [...latestByTerm.values()].map((g) => g.id);
-  if (latestIds.length) {
-    const { data } = await supabase.from("gbp_geogrids").select("id, ranks").in("id", latestIds);
-    const ranks = new Map((data ?? []).map((r) => [r.id as string, r.ranks as Geogrid["ranks"]]));
-    for (const g of latestByTerm.values()) g.ranks = ranks.get(g.id) ?? null;
+  const missing = [...latestByTerm.values()].filter((g) => !ranks.has(g.id)).map((g) => g.id);
+  if (missing.length) {
+    const { data } = await supabase.from("gbp_geogrids").select("id, ranks").in("id", missing);
+    for (const r of data ?? []) ranks.set(r.id as string, r.ranks as Geogrid["ranks"]);
   }
-  return { grids, latestByTerm, resources: (res.data ?? []) as Resource[] };
+  for (const g of latestByTerm.values()) g.ranks = ranks.get(g.id) ?? null;
+  return { grids, latestByTerm, resources };
 }
 
 export async function LbmSections({ supabase, resourceIds, pending }: {
