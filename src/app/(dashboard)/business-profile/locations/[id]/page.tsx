@@ -408,7 +408,7 @@ export default async function LocationPage({ params, searchParams }: { params: P
     const missing = staleKeywords(kt.list.map((k) => k.keyword), volumes);
     const rows: KeywordTrendRow[] = kt.list.map((k) => {
       const v = volumes.get(normKw(k.keyword));
-      return { keyword: k.keyword, inPrevious: k.inPrevious, months: k.months.map((m) => ({ v: m.impressions, thr: m.threshold })), volume: v?.volume ?? null, volumeTrend: v?.trend ?? [], hasVolume: Boolean(v) };
+      return { keyword: k.keyword, inPrevious: k.inPrevious, months: k.months.map((m) => (m.impressions == null && m.threshold == null ? null : { v: m.impressions, thr: m.threshold })), volume: v?.volume ?? null, volumeTrend: v?.trend ?? [], hasVolume: Boolean(v) };
     });
     body = (
       <section className={cn(card, "mt-5")} aria-labelledby="kw-h">

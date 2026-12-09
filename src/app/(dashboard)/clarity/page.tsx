@@ -56,30 +56,50 @@ export default async function ClarityPage() {
     supabase.from("integration_connections").select("status, last_synced_at, last_error").eq("client_id", client.id).eq("provider", "clarity").maybeSingle(),
     // the API returns at most 1,000 rows per request (a day is ~150 rows), so the 90 days are read in pages
     (async () => {
-      const head = await supabase.from("clarity_behavior_metrics").select("id", { count: "exact", head: true }).eq("client_id", client.id).gte("metric_date", since);
-      if (head.error) return { data: null, error: head.error };
-      const pages = Math.min(30, Math.ceil((head.count ?? 0) / 1000));
       // only the fields of raw this page reads (the full raw JSON made the 90 days several MB)
-      const page = async (i: number) => {
-        const r = await supabase.from("clarity_behavior_metrics").select(`metric_date, dimension, value, metric, count, sessions_pct, sessions, ${RAW_KEYS.map((k, j) => `r${j}:raw->${k}`).join(", ")}`)
-          .eq("client_id", client.id).gte("metric_date", since).order("metric_date", { ascending: false }).order("id").range(i * 1000, i * 1000 + 999);
-        const data = ((r.data ?? []) as unknown as Record<string, unknown>[]).map((row) => {
-          const raw: Record<string, unknown> = {};
-          RAW_KEYS.forEach((k, j) => { if (row[`r${j}`] != null) raw[k] = row[`r${j}`]; delete row[`r${j}`]; });
-          return { ...row, raw };
-        });
-        return { data: r.error ? null : data, error: r.error };
+      const cols = `metric_date, dimension, value, metric, count, sessions_pct, sessions, ${RAW_KEYS.map((k, j) => `r${j}:raw->${k}`).join(", ")}`;
+      const read = async (dims: string[]) => {
+        const head = await supabase.from("clarity_behavior_metrics").select("id", { count: "exact", head: true }).eq("client_id", client.id).gte("metric_date", since).in("dimension", dims);
+        if (head.error) return { data: null, error: head.error };
+        const pages = Math.min(30, Math.ceil((head.count ?? 0) / 1000));
+        const page = async (i: number) => {
+          const r = await supabase.from("clarity_behavior_metrics").select(cols).eq("client_id", client.id).gte("metric_date", since).in("dimension", dims)
+            .order("metric_date", { ascending: false }).order("id").range(i * 1000, i * 1000 + 999);
+          const data = ((r.data ?? []) as unknown as Record<string, unknown>[]).map((row) => {
+            const raw: Record<string, unknown> = {};
+            RAW_KEYS.forEach((k, j) => { if (row[`r${j}`] != null) raw[k] = row[`r${j}`]; delete row[`r${j}`]; });
+            return { ...row, raw };
+          });
+          return { data: r.error ? null : data, error: r.error };
+        };
+        // a few pages at a time (all at once could hit the database's statement timeout), and a failed page is retried once
+        const parts: Awaited<ReturnType<typeof page>>[] = [];
+        for (let i = 0; i < pages; i += 5) {
+          parts.push(...await Promise.all(Array.from({ length: Math.min(5, pages - i) }, async (_, k) => {
+            const r = await page(i + k);
+            return r.error ? page(i + k) : r;
+          })));
+        }
+        const failed = parts.find((r) => r.error);
+        return failed ? { data: null, error: failed.error } : { data: parts.flatMap((r) => (r.data ?? []) as MetricRow[]), error: null };
       };
-      // a few pages at a time (all at once could hit the database's statement timeout), and a failed page is retried once
-      const parts: Awaited<ReturnType<typeof page>>[] = [];
-      for (let i = 0; i < pages; i += 5) {
-        parts.push(...await Promise.all(Array.from({ length: Math.min(5, pages - i) }, async (_, k) => {
-          const r = await page(i + k);
-          return r.error ? page(i + k) : r;
-        })));
+      // the per-page rows (~85% of the data) are only shown added up over the days, so the database adds them up
+      // (migration 20261209000045); until that is applied they are read row by row as before
+      const [base, agg] = await Promise.all([
+        read(["total", "device"]),
+        supabase.rpc("get_clarity_url_totals", { p_client_id: client.id, p_since: since }),
+      ]);
+      if (base.error || !base.data) return base;
+      if (agg.error) {
+        const urls = await read(["url"]);
+        return urls.error || !urls.data ? urls : { data: [...base.data, ...urls.data], error: null, urlDates: [] as string[] };
       }
-      const failed = parts.find((r) => r.error);
-      return failed ? { data: null, error: failed.error } : { data: parts.flatMap((r) => (r.data ?? []) as MetricRow[]), error: null };
+      const a = agg.data as { dates: string[]; rows: { value: string; metric: string; count: number | null; sessions: number | null }[] };
+      const urlRows: MetricRow[] = a.rows.map((r) => ({
+        metric_date: "", dimension: "url", value: r.value, metric: r.metric, count: r.count, sessions_pct: null, sessions: null,
+        raw: r.sessions == null ? {} : { totalSessionCount: r.sessions },
+      }));
+      return { data: [...base.data, ...urlRows], error: null, urlDates: a.dates };
     })(),
     supabase.from("clarity_recording_reviews").select("*").eq("client_id", client.id).order("created_at", { ascending: false }).limit(50),
     supabase.from("dfs_cache").select("data, fetched_at").eq("client_id", client.id).eq("endpoint", RECORDINGS_ENDPOINT).eq("params_hash", "all").maybeSingle(),
@@ -126,7 +146,8 @@ export default async function ClarityPage() {
 
   const rows = (metrics.data ?? []) as MetricRow[];
   const totals = rows.filter((r) => r.dimension === "total");
-  const dates = [...new Set(rows.map((r) => r.metric_date))].sort().reverse();
+  // per-page rows added up in the database carry no day; their days come separately
+  const dates = [...new Set([...rows.map((r) => r.metric_date), ...("urlDates" in metrics ? metrics.urlDates ?? [] : [])].filter(Boolean))].sort().reverse();
   const sum = (metric: string, field: (r: MetricRow) => number | null) =>
     totals.filter((r) => r.metric === metric && !r.value).reduce((a, r) => a + (field(r) ?? 0), 0);
   const avg = (metric: string, key: string) => {

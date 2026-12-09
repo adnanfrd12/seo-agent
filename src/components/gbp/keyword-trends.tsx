@@ -9,15 +9,15 @@ import { cn } from "@/lib/utils";
 
 export type KeywordTrendRow = {
   keyword: string;
-  /** per stored month, oldest first: exact count, or the "< N" threshold when Google withholds it */
-  months: { v: number | null; thr: number | null }[];
+  /** per stored month, oldest first: exact count, or the "< N" threshold when Google withholds it; null = not reported */
+  months: ({ v: number | null; thr: number | null } | null)[];
   inPrevious: boolean;
   volume: number | null;
   volumeTrend: number[];
   hasVolume: boolean;
 };
 
-type M = { v: number | null; thr: number | null } | undefined;
+type M = { v: number | null; thr: number | null } | null | undefined;
 const nf = new Intl.NumberFormat("en-US");
 const has = (m: M) => !!m && (m.v != null || m.thr != null);
 const cell = (m: M) => (!m ? "—" : m.v != null ? nf.format(m.v) : m.thr != null ? `< ${nf.format(m.thr)}` : "—");

@@ -1,4 +1,5 @@
 import { GeoCards, type GeoCard } from "./geo-cards";
+import { GeoHistory, type GeoHistoryRow } from "./geo-history";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fmtInt } from "@/lib/analytics/format";
 import { SourceNote } from "@/components/dashboard/source";
@@ -25,22 +26,39 @@ const safeUrl = (u: unknown) => (typeof u === "string" && u.startsWith("https://
  * What only Local Brand Manager provides: geogrid local-rank scans and their schedule, legacy insights and LBM
  * report links. (Reviews, keywords and business information are shown from one source per location in gbp-sections.)
  */
-export async function LbmSections({ supabase, resourceIds }: {
-  supabase: SupabaseClient; resourceIds: string[];
-}) {
+/**
+ * The reads behind LbmSections, startable early by the page (see GbpSections). The scan history is read without the
+ * per-point ranks (they were most of the data); the ranks are then read for the latest scan of each term only, the
+ * one whose grid is drawn.
+ */
+export async function loadLbmData(supabase: SupabaseClient, resourceIds: string[]) {
   if (resourceIds.length === 0) return null;
   const [gg, res] = await Promise.all([
-    supabase.from("gbp_geogrids").select("id, search_term, scanned_at, state, agr, atgr, solv, grid_size, point_distance, distance_measure, ranks, image_url, public_url")
+    supabase.from("gbp_geogrids").select("id, search_term, scanned_at, state, agr, atgr, solv, grid_size, point_distance, distance_measure, image_url, public_url")
       .in("resource_id", resourceIds).order("scanned_at", { ascending: false }).limit(5000),
     supabase.from("integration_resources").select("id, display_name, metadata").in("id", resourceIds),
   ]);
   // tables missing (migration not applied) => render nothing rather than break the page
-  const grids = (gg.error ? [] : gg.data ?? []) as Geogrid[];
-  const resources = (res.data ?? []) as Resource[];
-
-  /* ------------------------------------------------------------ geogrids */
+  const grids = (gg.error ? [] : gg.data ?? []).map((g) => ({ ...g, ranks: null })) as Geogrid[];
   const latestByTerm = new Map<string, Geogrid>();
   for (const g of grids) if (g.state !== "error" && !latestByTerm.has(g.search_term)) latestByTerm.set(g.search_term, g);
+  const latestIds = [...latestByTerm.values()].map((g) => g.id);
+  if (latestIds.length) {
+    const { data } = await supabase.from("gbp_geogrids").select("id, ranks").in("id", latestIds);
+    const ranks = new Map((data ?? []).map((r) => [r.id as string, r.ranks as Geogrid["ranks"]]));
+    for (const g of latestByTerm.values()) g.ranks = ranks.get(g.id) ?? null;
+  }
+  return { grids, latestByTerm, resources: (res.data ?? []) as Resource[] };
+}
+
+export async function LbmSections({ supabase, resourceIds, pending }: {
+  supabase: SupabaseClient; resourceIds: string[]; pending?: ReturnType<typeof loadLbmData>;
+}) {
+  const loaded = await (pending ?? loadLbmData(supabase, resourceIds));
+  if (!loaded) return null;
+  const { grids, latestByTerm, resources } = loaded;
+
+  /* ------------------------------------------------------------ geogrids */
   const historyByTerm = new Map<string, Geogrid[]>();
   for (const g of grids) historyByTerm.set(g.search_term, [...(historyByTerm.get(g.search_term) ?? []), g]);
 
@@ -88,24 +106,7 @@ export async function LbmSections({ supabase, resourceIds }: {
                 </div>
               </article>
             } />
-            <details className="mt-4">
-              <summary className="cursor-pointer text-sm font-medium text-accent">Show all {fmtInt(grids.length)} scans (history)</summary>
-              <div className="mt-2 max-h-[30rem] overflow-auto">
-                <table className="w-full min-w-[36rem] text-sm">
-                  <thead><tr className="text-left text-xs text-muted">{["Search term", "Scanned", "AGR", "ATGR", "SoLV", ""].map((h, i) => <th key={i} className="px-2 py-1 font-medium">{h}</th>)}</tr></thead>
-                  <tbody>
-                    {grids.map((g) => (
-                      <tr key={g.id} className="border-t border-border">
-                        <td className="px-2 py-1">{g.search_term}</td><td className="px-2 py-1">{day(g.scanned_at)}</td>
-                        <td className="px-2 py-1 tabular-nums">{num(g.agr)?.toFixed(1) ?? "—"}</td><td className="px-2 py-1 tabular-nums">{num(g.atgr)?.toFixed(1) ?? "—"}</td>
-                        <td className="px-2 py-1 tabular-nums">{solvPct(g.solv)}</td>
-                        <td className="px-2 py-1">{safeUrl(g.public_url) && <a href={safeUrl(g.public_url)!} target="_blank" rel="noopener noreferrer" className="text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground">view</a>}{g.state === "error" && <span className="text-negative">scan failed</span>}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
+            <GeoHistory rows={grids.map((g): GeoHistoryRow => [g.id, g.search_term, day(g.scanned_at), num(g.agr)?.toFixed(1) ?? "—", num(g.atgr)?.toFixed(1) ?? "—", solvPct(g.solv), safeUrl(g.public_url), g.state === "error"])} />
           </>
         )}
         <SourceNote />

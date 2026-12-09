@@ -8,8 +8,9 @@ import { SourceNote } from "@/components/dashboard/source";
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 /** Business Profile tab: the latest geo-grid scan of each keyword (up to 3), linking to the Geo-Grid Scans tab. */
-export async function GeoGridSummary({ supabase, clientId }: { supabase: SupabaseClient; clientId: string }) {
-  const { scans } = await loadScans(supabase, clientId).catch(() => ({ scans: [] }));
+export async function GeoGridSummary({ supabase, clientId, pending }: { supabase: SupabaseClient; clientId: string; pending?: ReturnType<typeof loadScans> }) {
+  // the page may start the read early (pending), in parallel with its headline numbers
+  const { scans } = await (pending ?? loadScans(supabase, clientId)).catch(() => ({ scans: [] }));
   const latest = new Map<string, (typeof scans)[number]>();
   for (const s of scans) if (s.isSelf && !latest.has(s.keyword.toLowerCase())) latest.set(s.keyword.toLowerCase(), s);
   const list = [...latest.values()].slice(0, 3);

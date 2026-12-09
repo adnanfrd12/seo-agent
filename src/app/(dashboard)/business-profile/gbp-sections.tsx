@@ -34,21 +34,13 @@ async function loadReviews(supabase: SupabaseClient, ids: string[]) {
 }
 
 /**
- * Everything the direct Google API adds to the Business Profile page, read from ONE source per location (Google when
- * it has fresh data, else Local Brand Manager): a chart per metric, how customers find the profile and on which
- * devices, business information, posts, reviews with replies, and keyword trends with search volume.
+ * The reads behind GbpSections. The page starts them as soon as it knows the locations, in parallel with the
+ * headline numbers, and passes the promise in (`pending`), so this section doesn't wait for the top of the page.
  */
-export async function GbpSections({ supabase, clientId, resources, range, compare, canEdit, replyBlocked }: {
-  supabase: SupabaseClient; clientId: string; resources: GbpResource[]; range: { start: string; end: string }; compare: boolean;
-  canEdit: boolean; replyBlocked: string | null;
-}) {
-  const ids = resources.map((r) => r.id);
-  if (!ids.length) return null;
+export function loadGbpSectionsData(supabase: SupabaseClient, clientId: string, ids: string[], range: { start: string; end: string }, compare: boolean) {
   const len = days(range.start, range.end);
   const prevStart = shiftDays(range.start, -len), prevEnd = shiftDays(range.start, -1);
-  const names = new Map(resources.map((r) => [r.id, r.display_name]));
-
-  const [daily, prevDaily, rv, gp, kwRows, volumes, areaIdx] = await Promise.all([
+  return Promise.all([
     loadDaily(supabase, ids, range.start, range.end),
     compare ? loadDaily(supabase, ids, prevStart, prevEnd) : Promise.resolve(new Map<string, DayTotals>()),
     loadReviews(supabase, ids),
@@ -57,7 +49,26 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
       supabase.from("gbp_keyword_metrics").select("month, keyword, impressions, impressions_threshold").in("resource_id", ids).order("month").range(a, b), 50000),
     loadVolumes(supabase, clientId),
     siteDomain(supabase, clientId).catch(() => null).then((host) => loadAreaIndex(supabase, clientId, host)),
+    dfsConfigured(clientId),
   ]);
+}
+
+/**
+ * Everything the direct Google API adds to the Business Profile page, read from ONE source per location (Google when
+ * it has fresh data, else Local Brand Manager): a chart per metric, how customers find the profile and on which
+ * devices, business information, posts, reviews with replies, and keyword trends with search volume.
+ */
+export async function GbpSections({ supabase, clientId, resources, range, compare, canEdit, replyBlocked, pending }: {
+  supabase: SupabaseClient; clientId: string; resources: GbpResource[]; range: { start: string; end: string }; compare: boolean;
+  canEdit: boolean; replyBlocked: string | null; pending?: ReturnType<typeof loadGbpSectionsData>;
+}) {
+  const ids = resources.map((r) => r.id);
+  if (!ids.length) return null;
+  const len = days(range.start, range.end);
+  const prevStart = shiftDays(range.start, -len);
+  const names = new Map(resources.map((r) => [r.id, r.display_name]));
+
+  const [daily, prevDaily, rv, gp, kwRows, volumes, areaIdx, volumeAvailable] = await (pending ?? loadGbpSectionsData(supabase, clientId, ids, range, compare));
 
   /* ------------------------------------------------------------ per-metric series */
   const lastDay = [...daily.keys()].sort().pop() ?? null;
@@ -99,7 +110,7 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
   const kwRowsOut: KeywordTrendRow[] = kt.list.map((k) => {
     const v = volumes.get(normKw(k.keyword));
     return {
-      keyword: k.keyword, inPrevious: k.inPrevious, months: k.months.map((m) => ({ v: m.impressions, thr: m.threshold })),
+      keyword: k.keyword, inPrevious: k.inPrevious, months: k.months.map((m) => (m.impressions == null && m.threshold == null ? null : { v: m.impressions, thr: m.threshold })),
       volume: v?.volume ?? null, volumeTrend: v?.trend ?? [], hasVolume: Boolean(v),
     };
   });
@@ -136,7 +147,7 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
             The search keywords people used on Google Search and Maps when this profile showed up, with how many people saw it for each keyword per month ·{" "}
             {fmtInt(kt.list.length)} keywords over {kt.months.length} stored month{kt.months.length === 1 ? "" : "s"}, every month Google reported is kept
           </p>
-          <KeywordTrends months={kt.months} rows={kwRowsOut} canEdit={canEdit} missing={missing} estimate={estimateCost(missing.length)} volumeAvailable={await dfsConfigured(clientId)} />
+          <KeywordTrends months={kt.months} rows={kwRowsOut} canEdit={canEdit} missing={missing} estimate={estimateCost(missing.length)} volumeAvailable={volumeAvailable} />
           <SourceNote src={[...new Set(resources.map((r) => (r.source === "lbm" ? "lbm" : "gbp"))), "dfs"]} />
         </section>
       )}

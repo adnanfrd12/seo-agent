@@ -22,9 +22,10 @@ import { shiftDays } from "@/lib/analytics/range";
 import { redirect } from "next/navigation";
 import { effectiveResources } from "@/lib/google/gbp-view";
 import { replyStatus } from "@/lib/google/gbp-reply";
-import { GbpSections } from "./gbp-sections";
+import { GbpSections, loadGbpSectionsData } from "./gbp-sections";
 import { GeoGridSummary } from "@/components/geogrid/summary-card";
-import { LbmSections } from "./lbm-sections";
+import { LbmSections, loadLbmData } from "./lbm-sections";
+import { loadScans } from "@/lib/geogrid/run";
 import { ViewsByWhere } from "./views-by-where";
 import { SourceScope } from "@/components/dashboard/source";
 
@@ -81,6 +82,12 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
   const gbpSrc = [...new Set(sectionResources.map((r) => (r.source === "lbm" ? "lbm" : "gbp")))];
   const gbpLabel = gbpSrc.length ? gbpSrc.join("+") : "gbp";
   const lbmIds = eff.all.filter((r) => r.source === "lbm" && (!scope.gbpPick || r.id === scope.gbpPick.id || eff.shadowedBy.get(r.id) === scope.gbpPick.id)).map((r) => r.id);
+  // the sections below the headline numbers start their reads now, in parallel with the numbers, instead of after
+  // them (a rejection is handled where the section awaits it; the catch only keeps an unused one from being reported)
+  const early = <T,>(p: Promise<T>) => { p.catch(() => {}); return p; };
+  const gbpData = sectionResources.length ? early(loadGbpSectionsData(supabase, client.id, sectionResources.map((r) => r.id), range, compare)) : undefined;
+  const geoData = early(loadScans(supabase, client.id));
+  const lbmData = early(loadLbmData(supabase, lbmIds));
   const args = { p_client_id: client.id, p_start: range.start, p_end: range.end };
   const [summary, trend, locations, conn, replyBlocked] = await Promise.all([
     supabase.rpc("get_gbp_summary", { ...args, p_resource_id: scope.gbpPick?.id ?? null }),
@@ -128,10 +135,10 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
     <>
       <Suspense fallback={<SectionSkeleton label="Loading charts, keywords, posts and reviews" blocks={2} />}>
         <SourceScope src={gbpLabel}><GbpSections supabase={supabase} clientId={client.id} resources={sectionResources} range={range} compare={compare}
-          canEdit={["owner", "admin"].includes(client.role)} replyBlocked={replyBlocked} /></SourceScope>
+          canEdit={["owner", "admin"].includes(client.role)} replyBlocked={replyBlocked} pending={gbpData} /></SourceScope>
       </Suspense>
-      <Suspense fallback={<SectionSkeleton label="Loading local rankings" height="h-40" />}><GeoGridSummary supabase={supabase} clientId={client.id} /></Suspense>
-      <Suspense fallback={null}><SourceScope src="lbm"><LbmSections supabase={supabase} resourceIds={lbmIds} /></SourceScope></Suspense>
+      <Suspense fallback={<SectionSkeleton label="Loading local rankings" height="h-40" />}><GeoGridSummary supabase={supabase} clientId={client.id} pending={geoData} /></Suspense>
+      <Suspense fallback={null}><SourceScope src="lbm"><LbmSections supabase={supabase} resourceIds={lbmIds} pending={lbmData} /></SourceScope></Suspense>
     </>
   );
 

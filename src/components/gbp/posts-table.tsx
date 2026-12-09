@@ -39,15 +39,15 @@ export function GbpPostsTable({ posts, idx, source }: { posts: GbpPostFull[]; id
     const a = postArea(p, idx);
     return {
       published: p.postedAt?.slice(0, 10) ?? "", title: postTitle(p), title_href: `/business-profile/posts/${encodeURIComponent(p.id)}`, title_img: postImage(p),
-      title_desc: p.summary ?? "", title_facts: postFacts(p, idx),
+      title_desc: p.summary ?? "", title_facts: postFacts(p, idx).filter((f) => f.value),
       type: nice(p.topic) ?? "", status: nice(p.state) ?? "", button: nice(p.ctaType) ?? "", linking: a.link?.label ?? "", link: p.ctaUrl ?? "",
-      area: [...a.neighbourhoods, ...a.cities].slice(0, 2).join(", "), media: p.media.length, text: p.summary ?? "",
+      area: [...a.neighbourhoods, ...a.cities].slice(0, 2).join(", "), media: p.media.length,
     };
   });
   return (
     <ResearchTable title="Posts" rows={rows} pageSize={12} defaultLayout="grid" csvName="business-profile-posts"
       grid={{ title: "title", meta: ["published", "type", "status", "area", "button"] }}
-      searchKeys={["title", "text", "type", "area", "linking"]} initialSort={{ key: "published", dir: "desc" }}
+      searchKeys={["title", "title_desc", "type", "area", "linking"]} initialSort={{ key: "published", dir: "desc" }}
       facets={[{ key: "type", label: "Type" }, { key: "status", label: "Status" }, { key: "button", label: "Button" }]}
       note={`Source: ${source}. Google doesn't report views or clicks per post; each post page shows the profile's actions before and after it.`}
       columns={[

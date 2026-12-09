@@ -13,11 +13,12 @@ export interface GbpPostFull {
   postedAt: string | null; updatedAt: string | null; alertType: string | null; source: "google" | "dataforseo";
 }
 
-const COLS = "id, resource_id, remote_id, summary, topic_type, state, language_code, cta_type, cta_url, search_url, media, event, offer, metrics, posted_at, post_updated_at, raw";
+// only the one field of raw the dashboard shows (raw is most of the row)
+const COLS = "id, resource_id, remote_id, summary, topic_type, state, language_code, cta_type, cta_url, search_url, media, event, offer, metrics, posted_at, post_updated_at, alert_type:raw->>alertType";
 type DbPost = {
   id: string; resource_id: string; remote_id: string; summary: string | null; topic_type: string | null; state: string | null; language_code: string | null;
   cta_type: string | null; cta_url: string | null; search_url: string | null; media: GbpMedia[] | null; event: Record<string, unknown> | null;
-  offer: Record<string, unknown> | null; metrics: Record<string, number> | null; posted_at: string | null; post_updated_at: string | null; raw: Record<string, unknown> | null;
+  offer: Record<string, unknown> | null; metrics: Record<string, number> | null; posted_at: string | null; post_updated_at: string | null; alert_type: string | null;
 };
 type DfsPost = { date: string | null; type: string; text: string; image: string | null; cta: string | null; url: string | null; googleUrl: string | null };
 
@@ -25,7 +26,7 @@ const fromDb = (p: DbPost): GbpPostFull => ({
   id: p.id, resourceId: p.resource_id, remoteId: p.remote_id, summary: p.summary, topic: p.topic_type, state: p.state, language: p.language_code,
   ctaType: p.cta_type, ctaUrl: p.cta_url, searchUrl: p.search_url, media: Array.isArray(p.media) ? p.media : [], event: p.event, offer: p.offer,
   metrics: p.metrics && Object.keys(p.metrics).length ? p.metrics : null, postedAt: p.posted_at, updatedAt: p.post_updated_at,
-  alertType: typeof p.raw?.alertType === "string" ? p.raw.alertType : null, source: "google",
+  alertType: p.alert_type || null, source: "google",
 });
 const fromDfs = (p: DfsPost, i: number): GbpPostFull => ({
   id: `dfs-${i}`, resourceId: null, remoteId: null, summary: p.text, topic: p.type === "Offer" ? "OFFER" : p.type === "Event" ? "EVENT" : "STANDARD", state: null,
