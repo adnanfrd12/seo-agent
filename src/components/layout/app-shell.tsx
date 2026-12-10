@@ -106,7 +106,7 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
                             <li key={c.jump ?? c.href}>
                               {jumpId && pathname === jumpPath
                                 ? <a href={`#${jumpId}`} onClick={onNavigate} {...attrs}>{content}</a>
-                                : <Link href={to(c.jump ?? c.href)} prefetch={c.jump === "/competitors#rankings" ? true : c.jump ? false : undefined} onNavigate={onNavigate} {...attrs}>{content}</Link>}
+                                : <Link href={to(c.jump ?? c.href)} prefetch={c.jump ? false : undefined} onNavigate={onNavigate} {...attrs}>{content}</Link>}
                             </li>
                           );
                         })}
