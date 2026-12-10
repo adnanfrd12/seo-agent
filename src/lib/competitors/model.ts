@@ -1,4 +1,5 @@
 import "server-only";
+import { cache as requestCache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { brandStats, loadAi, type EngineKey } from "@/lib/ai/visibility";
 import { loadCompetitors, pageType, type CompetitorData } from "@/lib/dataforseo/competitors";
@@ -96,35 +97,19 @@ export interface Module {
   fetched: Record<string, string | null>;
 }
 
-export async function loadModule(supabase: SupabaseClient, admin: SupabaseClient, clientId: string, comp?: CompetitorData): Promise<Module | null> {
-  comp ??= await loadCompetitors(supabase, clientId);
-  if (!comp.target) return null;
-  const target = comp.target;
-  const [ms, ranks, local, posts, ai, { data: cache }, { data: checks }] = await Promise.all([
-    moduleSites(supabase, clientId, target, comp.tracked),
-    loadRanks(supabase, clientId), loadLocal(supabase, admin, clientId), loadPosts(supabase, clientId), loadAi(supabase, clientId),
-    supabase.from("dfs_cache").select("endpoint, params, data, fetched_at").eq("client_id", clientId)
-      .in("endpoint", ["domain_overview", "comp_links", "summary", "relevant_pages", "comp_pages", "ranked_keywords", "history", "comp_history", "cm_hist", "cm_rd", "cm_anchors", "cm_dpages", "cm_linkgap", "cm_name", "cm_youtube", "cm_content", "cm_lighthouse"])
-      .order("fetched_at", { ascending: false }).limit(400),
-    supabase.from("rank_checks").select("keyword_id, checked_on, position, top, serp").eq("client_id", clientId).gte("checked_on", new Date(Date.now() - 91 * 86_400_000).toISOString().slice(0, 10)).order("checked_on").limit(6000),
+const cityOf = (k: string) => { const m = k.match(/\b(?:in|near)\s+([a-z .]+?)(?:\s+(?:tx|texas|ky|tn|ca|fl|ny))?$/i) ?? k.match(/^(.*?)\s+(?:tx|texas|ky|tn|ca|fl|ny)$/i); const c = m ? m[1].trim() : null; return c && !/^(me|you|my area|by me)$/i.test(c) ? c : null; };
+
+const loadCompetitorRankingData = requestCache(async (
+  supabase: SupabaseClient, clientId: string,
+  domain: string, trackedKey: string,
+) => {
+  const [ms, ranks, { data: checks }] = await Promise.all([
+    moduleSites(supabase, clientId, { domain }, JSON.parse(trackedKey) as string[]),
+    loadRanks(supabase, clientId),
+    supabase.from("rank_checks").select("keyword_id, checked_on, position, top").eq("client_id", clientId)
+      .gte("checked_on", new Date(Date.now() - 91 * 86_400_000).toISOString().slice(0, 10)).order("checked_on").limit(6000),
   ]);
   const domains = ms.map((s) => s.domain);
-  const C = cache ?? [];
-  const extraOf = (r: { params: unknown }) => { const p = r.params as Json; return String(p.competitor ?? p.target ?? ""); };
-  const latest = (endpoint: string, key: string) => C.find((r) => r.endpoint === endpoint && bare(extraOf(r)) === key);
-  const fetched: Record<string, string | null> = {};
-  const stamp = (endpoint: string) => (fetched[endpoint] = C.find((r) => r.endpoint === endpoint)?.fetched_at as string ?? null);
-  ["cm_hist", "cm_rd", "cm_linkgap", "cm_name", "cm_youtube", "cm_content", "cm_lighthouse", "domain_overview", "comp_pages", "kw_gap"].forEach(stamp);
-
-  /* ---------- months axis (historical_rank_overview) */
-  const hist = domains.map((d) => (latest("cm_hist", d)?.data ?? null) as { month: string; keywords: number | null; traffic: number | null; value: number | null; paidKeywords: number | null; paidCost: number | null }[] | null);
-  const monthKeys = [...new Set(hist.flatMap((h) => (h ?? []).map((m) => m.month)))].sort().slice(-12);
-  const linkMonths = domains.map((d, i) => {
-    const r = i === 0 ? C.find((x) => x.endpoint === "history") : latest("comp_history", d);
-    return Array.isArray(r?.data) ? (r!.data as { date: string; referring_domains: number | null; new_domains: number | null; lost_domains: number | null }[]) : [];
-  });
-  const mk = monthKeys.length ? monthKeys : [...new Set(linkMonths.flatMap((l) => l.map((m) => m.date.slice(0, 7))))].sort().slice(-12);
-
   /* ---------- tracked keywords (latest check) and weekly history */
   const rows: RankRow[] = ranks.ok ? ranks.rows.filter((r) => r.checkedOn) : [];
   const posOn = (r: { position: number | null; top: { position: number; domain: string | null }[] }, i: number) => (i === 0 ? r.position : r.top.find((t) => onSite(t.domain, domains[i]))?.position ?? null);
@@ -134,12 +119,10 @@ export async function loadModule(supabase: SupabaseClient, admin: SupabaseClient
     const idx = serp.local_pack.findIndex((p) => (i === 0 ? p.own : onSite(p.domain, domains[i]) || nameHit(p.title, i)));
     return idx >= 0 ? idx + 1 : null;
   };
-  const cities = new Set<string>();
-  const cityOf = (k: string) => { const m = k.match(/\b(?:in|near)\s+([a-z .]+?)(?:\s+(?:tx|texas|ky|tn|ca|fl|ny))?$/i) ?? k.match(/^(.*?)\s+(?:tx|texas|ky|tn|ca|fl|ny)$/i); const c = m ? m[1].trim() : null; return c && !/^(me|you|my area|by me)$/i.test(c) ? c : null; };
   const tk: TrackedKw[] = rows.map((r) => {
     const pos = domains.map((_, i) => posOn(r, i)), pack = domains.map((_, i) => packOn(r.serp, i));
     const q = /^(how|what|why|when|which|who|can|do|does|is|are|should)\b|\?$/i.test(r.keyword);
-    const c = cityOf(r.keyword); if (c) cities.add(c.toLowerCase());
+    const c = cityOf(r.keyword);
     const grp = q ? "Questions" : c ? c.replace(/\b\w/g, (x) => x.toUpperCase()) : "Services";
     const ranked = pos.map((p, i) => ({ p, i })).filter((x) => x.i > 0 && x.p != null).sort((a, b) => a.p! - b.p!);
     const allR = pos.map((p, i) => ({ p, i })).filter((x) => x.p != null).sort((a, b) => a.p! - b.p!);
@@ -158,7 +141,12 @@ export async function loadModule(supabase: SupabaseClient, admin: SupabaseClient
   const vol = new Map(rows.map((r) => [r.id, r.volume ?? 0]));
   const byWeek = new Map<string, { kid: string; position: number | null; top: { position: number; domain: string | null }[] }[]>();
   const wk = (d: string) => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
-  for (const c of checks ?? []) { const w = wk(c.checked_on as string); byWeek.set(w, [...(byWeek.get(w) ?? []), { kid: c.keyword_id as string, position: c.position as number | null, top: (c.top ?? []) as { position: number; domain: string | null }[] }]); }
+  for (const c of checks ?? []) {
+    const w = wk(c.checked_on as string);
+    const list = byWeek.get(w) ?? [];
+    list.push({ kid: c.keyword_id as string, position: c.position as number | null, top: (c.top ?? []) as { position: number; domain: string | null }[] });
+    byWeek.set(w, list);
+  }
   const weeks = [...byWeek.keys()].sort().slice(-12);
   const wAvg = domains.map((_, i) => weeks.map((w) => { const p = byWeek.get(w)!.map((c) => posOn(c, i)).filter((x): x is number => x != null && x <= (i === 0 ? 100 : 10)); return p.length ? Math.round((sum(p, (x) => x) / p.length) * 10) / 10 : null; }));
   const sovOf = (list: { kid: string; position: number | null; top: { position: number; domain: string | null }[] }[], i: number) => {
@@ -167,6 +155,68 @@ export async function loadModule(supabase: SupabaseClient, admin: SupabaseClient
     return base ? sum(all, (c) => (vol.get(c.kid) || 10) * ctr(posOn(c, i))) / base : 0;
   };
   const wSov = domains.map((_, i) => weeks.map((w) => Math.round(sovOf(byWeek.get(w)!, i) * 1000) / 1000));
+
+  return { ms, ranks, tk, weeks, wAvg, wSov, rows, posOn };
+});
+
+export async function loadRankingsReport(
+  supabase: SupabaseClient, clientId: string, target: NonNullable<CompetitorData["target"]>, tracked: string[],
+) {
+  const { ms, tk, weeks, wAvg, wSov, rows, posOn } = await loadCompetitorRankingData(supabase, clientId, target.domain, JSON.stringify(tracked));
+  const baseline = sum(rows, (r) => (r.volume ?? 0) * CTR[1]) || 1;
+  const sites = ms.map((s, i) => ({
+    name: s.name, short: siteShortName(s.name), color: SITE_COLORS[i],
+    ...rankStats(tk, i, sum(rows, (r) => (r.volume ?? 0) * ctr(posOn(r, i))), baseline),
+  }));
+  return { sites, tk, weeks, wAvg, wSov };
+}
+
+const siteShortName = (name: string) => name.length > 18 ? name.split(/\s+/).slice(0, 2).join(" ") : name;
+
+function rankStats(tk: TrackedKw[], i: number, clicks: number, baseline: number) {
+  const positions = tk.map((t) => t.pos[i]).filter((p): p is number => p != null);
+  return {
+    sov: clicks / baseline,
+    sovClicks: Math.round(clicks),
+    top3: positions.filter((p) => p <= 3).length,
+    top10: positions.filter((p) => p > 3 && p <= 10).length,
+    top20: positions.filter((p) => p > 10 && p <= 20).length,
+    avgPos: positions.length ? Math.round((sum(positions, (p) => p) / positions.length) * 10) / 10 : null,
+    pack1: tk.filter((t) => t.pack[i] === 1).length,
+    pack23: tk.filter((t) => t.pack[i] === 2 || t.pack[i] === 3).length,
+  };
+}
+
+export async function loadModule(supabase: SupabaseClient, admin: SupabaseClient, clientId: string, comp?: CompetitorData): Promise<Module | null> {
+  comp ??= await loadCompetitors(supabase, clientId);
+  if (!comp.target) return null;
+  const target = comp.target;
+  const [ranking, local, posts, ai, { data: cache }] = await Promise.all([
+    loadCompetitorRankingData(supabase, clientId, target.domain, JSON.stringify(comp.tracked)),
+    loadLocal(supabase, admin, clientId), loadPosts(supabase, clientId), loadAi(supabase, clientId),
+    supabase.from("dfs_cache").select("endpoint, params, data, fetched_at").eq("client_id", clientId)
+      .in("endpoint", ["domain_overview", "comp_links", "summary", "relevant_pages", "comp_pages", "ranked_keywords", "history", "comp_history", "cm_hist", "cm_rd", "cm_anchors", "cm_dpages", "cm_linkgap", "cm_name", "cm_youtube", "cm_content", "cm_lighthouse"])
+      .order("fetched_at", { ascending: false }).limit(400),
+  ]);
+  const { ms, ranks } = ranking;
+  const domains = ms.map((s) => s.domain);
+  const C = cache ?? [];
+  const extraOf = (r: { params: unknown }) => { const p = r.params as Json; return String(p.competitor ?? p.target ?? ""); };
+  const latest = (endpoint: string, key: string) => C.find((r) => r.endpoint === endpoint && bare(extraOf(r)) === key);
+  const fetched: Record<string, string | null> = {};
+  const stamp = (endpoint: string) => (fetched[endpoint] = C.find((r) => r.endpoint === endpoint)?.fetched_at as string ?? null);
+  ["cm_hist", "cm_rd", "cm_linkgap", "cm_name", "cm_youtube", "cm_content", "cm_lighthouse", "domain_overview", "comp_pages", "kw_gap"].forEach(stamp);
+
+  /* ---------- months axis (historical_rank_overview) */
+  const hist = domains.map((d) => (latest("cm_hist", d)?.data ?? null) as { month: string; keywords: number | null; traffic: number | null; value: number | null; paidKeywords: number | null; paidCost: number | null }[] | null);
+  const monthKeys = [...new Set(hist.flatMap((h) => (h ?? []).map((m) => m.month)))].sort().slice(-12);
+  const linkMonths = domains.map((d, i) => {
+    const r = i === 0 ? C.find((x) => x.endpoint === "history") : latest("comp_history", d);
+    return Array.isArray(r?.data) ? (r!.data as { date: string; referring_domains: number | null; new_domains: number | null; lost_domains: number | null }[]) : [];
+  });
+  const mk = monthKeys.length ? monthKeys : [...new Set(linkMonths.flatMap((l) => l.map((m) => m.date.slice(0, 7))))].sort().slice(-12);
+
+  const { tk, weeks, wAvg, wSov, rows, posOn } = ranking;
 
   /* ---------- sites */
   const latestPosts = (key: string | null) => (key ? posts.find((p) => p.key === key) ?? null : null);
@@ -189,22 +239,18 @@ export async function loadModule(supabase: SupabaseClient, admin: SupabaseClient
     const lm = linkMonths[i];
     const byM = (key: "referring_domains" | "new_domains" | "lost_domains") => mk.map((m) => lm.find((x) => x.date.startsWith(m))?.[key] ?? null);
     const prof = profileFor(s);
-    const pos = tk.map((t) => t.pos[i]);
-    const p = pos.filter((x): x is number => x != null);
     const bl = typeof ln?.backlinks === "number" ? (ln.backlinks as number) : null;
     const nof = typeof ln?.nofollow === "number" ? (ln.nofollow as number) : null;
     const lastH = h.at(-1);
     return {
-      k: i, domain: d, name: s.name, short: s.name.length > 18 ? s.name.split(/\s+/).slice(0, 2).join(" ") : s.name, color: SITE_COLORS[i], own: s.own,
+      k: i, domain: d, name: s.name, short: siteShortName(s.name), color: SITE_COLORS[i], own: s.own,
       rank: typeof ln?.rank === "number" ? (ln.rank as number) : null, kw: ov?.keywords ?? snap?.keywords ?? lastH?.keywords ?? null, etv: ov?.traffic ?? snap?.traffic ?? lastH?.traffic ?? null,
       value: ov?.traffic_value ?? snap?.traffic_value ?? lastH?.value ?? null, rd: (ln?.referring_domains as number) ?? null, bl, dof: bl && nof != null ? Math.max(0, 1 - nof / bl) : null,
       spam: (ln?.spam_score as number) ?? null, broken: (ln?.broken_backlinks as number) ?? null, ips: (ln?.referring_ips as number) ?? null,
-      rating: prof?.rating ?? null, reviews: prof?.votes ?? null, sov: sovClicks[i] / sovBase, sovClicks: Math.round(sovClicks[i]),
+      rating: prof?.rating ?? null, reviews: prof?.votes ?? null, ...rankStats(tk, i, sovClicks[i], sovBase),
       hKw: mk.map((m) => h.find((x) => x.month === m)?.keywords ?? null), hEtv: mk.map((m) => { const v = h.find((x) => x.month === m)?.traffic; return v == null ? null : Math.round(v); }),
       hRd: byM("referring_domains"), newRd: byM("new_domains"), lostRd: byM("lost_domains"), newRd30: lm.at(-1)?.new_domains ?? null, lostRd30: lm.at(-1)?.lost_domains ?? null,
-      pb, top3: p.filter((x) => x <= 3).length, top10: p.filter((x) => x > 3 && x <= 10).length, top20: p.filter((x) => x > 10 && x <= 20).length,
-      avgPos: p.length ? Math.round((sum(p, (x) => x) / p.length) * 10) / 10 : null,
-      pack1: tk.filter((t) => t.pack[i] === 1).length, pack23: tk.filter((t) => t.pack[i] === 2 || t.pack[i] === 3).length,
+      pb,
       aiCite: aiBy[i], adShare: rows.length ? adsBy[i] / rows.length : 0,
       paidKw: ov?.paid?.keywords ?? lastH?.paidKeywords ?? null, paidCost: ov?.paid?.cost ?? lastH?.paidCost ?? null,
       tld: (ln?.tld ?? {}) as Record<string, number>, profile: prof, profileKey: s.own ? "self" : s.profileKey,

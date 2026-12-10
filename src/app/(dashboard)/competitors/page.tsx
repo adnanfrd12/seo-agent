@@ -2,9 +2,8 @@ import { SectionSkeleton } from "@/components/dashboard/section-skeleton";
 import type { SearchParams } from "@/lib/analytics/url";
 import { Suspense } from "react";
 import { LongPageSections } from "@/components/dashboard/long-page";
-import DashboardLoading from "../loading";
 import { SECTIONS } from "./_sections";
-import { CmSectionsHeader } from "./_cm/screen";
+import { CmSectionsHeader, competitorsConfigured, readCompetitors } from "./_cm/screen";
 import Link from "next/link";
 import { SourceScope } from "@/components/dashboard/source";
 import { AlertTriangle, TrendingUp } from "lucide-react";
@@ -29,7 +28,6 @@ import { brandStats, ENGINES, loadAi, type EngineKey } from "@/lib/ai/visibility
 import { loadLocal, reviewStats } from "@/lib/dataforseo/local";
 import { loadRanks } from "@/lib/dataforseo/rank";
 import { loadCache, resolveTarget } from "@/lib/dataforseo/research";
-import { dfsConfigured } from "@/lib/dataforseo/client";
 import { getSession } from "@/lib/analytics/client-context";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { marketLabel } from "@/lib/dataforseo/locations";
@@ -55,7 +53,11 @@ async function Overview() {
   const { client, organization } = await getSession();
   if (!client) return null;
   const canEdit = ["owner", "admin"].includes(client.role);
-  const [configured, supabase] = await Promise.all([dfsConfigured(client.id), createClient()]);
+  const supabase = await createClient();
+  const [configured, storedCompetitors] = await Promise.all([
+    competitorsConfigured(client.organizationId),
+    readCompetitors(supabase, client.id),
+  ]);
   const header = <TabHeader source="dfs" title="Competitor Intelligence" description="Your search visibility against the competitors you chose, updated daily." actions={<Link href="/competitors/setup" className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-surface-muted">Set up competitors</Link>} guide={[
     { term: "Ranking keywords", text: "Google keywords a site ranks for in the top 100. A modelled estimate from DataForSEO's index." },
     { term: "Estimated traffic", text: "Visits the rankings would bring, based on search volume and position. A consistent yardstick, not measured visits." },
@@ -76,9 +78,9 @@ async function Overview() {
   const aiRecsP = early(Promise.resolve(supabase.from("analytics_insights")
     .select("id, title, summary, priority, confidence, estimated_effort, recommended_action, expected_impact_hypothesis, success_metric, category, implementation_status")
     .eq("client_id", client.id).in("category", ["competitor", "link_building"]).neq("implementation_status", "dismissed").order("created_at", { ascending: false }).limit(6)));
-  let comp = await loadCompetitors(supabase, client.id);
+  let comp = storedCompetitors;
   if (!comp.target && canEdit && await resolveTarget(createAdminClient(), client.id)) {
-    comp = await loadCompetitors(supabase, client.id);
+    comp = await loadCompetitors(supabase, client.id, true);
   }
   if (!comp.target) {
     return <>{header}<EmptyState title="No website to analyse yet" body="Connect Bing, Search Console or Business Profile so the website can be detected. If you just updated the app, ask an admin to confirm the latest database migration is applied." action={{ href: "/integrations", label: "Open Integrations" }} /></>;
@@ -518,9 +520,9 @@ export default async function CompetitorsPage({ searchParams }: { searchParams: 
   const sp = await searchParams;
   return (
     <>
-      <Suspense fallback={<DashboardLoading />}><Overview /></Suspense>
+      <Suspense fallback={<><TabHeader source="dfs" title="Competitor Intelligence" description="Your search visibility against the competitors you chose, updated daily." /><SectionSkeleton label="Loading competitor metrics" blocks={2} /></>}><Overview /></Suspense>
       <Suspense fallback={null}><CmSectionsHeader /></Suspense>
-      <LongPageSections base="/competitors" sp={sp} sections={SECTIONS} />
+      <LongPageSections base="/competitors" sp={sp} sections={SECTIONS} eager={["rankings"]} />
     </>
   );
 }

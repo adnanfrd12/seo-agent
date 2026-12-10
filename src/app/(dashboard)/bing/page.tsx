@@ -1,3 +1,6 @@
+import { Suspense } from "react";
+import { SectionSkeleton } from "@/components/dashboard/section-skeleton";
+import { createClient } from "@/lib/supabase/server";
 import { ExplainIssue } from "@/components/dashboard/explain-issue";
 import { Columns } from "@/components/charts/ai-charts";
 import { AiScreenTools } from "@/components/aiqw/screen-tools";
@@ -21,6 +24,7 @@ import { bingDate, bingDateTime } from "@/lib/bing/api";
 import { memo } from "@/lib/memo";
 
 const PATH = "/bing";
+const TITLE = "Bing Webmaster Tools";
 type Totals = { has_data: boolean } & Record<string, unknown>;
 type Row = { clicks: number; impressions: number; ctr: number | null; position: number | null };
 type Crawl = Record<string, number | string | null> & { metric_date: string };
@@ -83,18 +87,42 @@ function Table<T>({ title, rows, cols, empty, max = 25 }: {
   );
 }
 
-export default async function BingPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+export default function BingPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  return (
+    <Suspense fallback={<><TabHeader source="bing" title={TITLE} description="Your Bing search performance and site health." /><SectionSkeleton label="Loading Bing reports" blocks={2} /></>}>
+      <BingReport searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function BingReport({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const { client, user } = await getSession();
   if (!client) return null;
   const sp = await searchParams;
   const range = resolveRange({ range: first(sp.range), start: first(sp.start), end: first(sp.end) }, client.timezone, client.defaultRangeDays);
   const compare = first(sp.compare) === "1";
-  const title = "Bing Webmaster Tools";
-  const scope = await resourceScope(client.id, sp);
+  const loadSummary = (supabase: Awaited<ReturnType<typeof createClient>>, siteId?: string) =>
+    memo(`bing-summary|${user.id}|${client.id}|${range.start}|${range.end}|${siteId ?? "all"}`, 60_000, async () => {
+      const { data, error } = await supabase.rpc("get_bing_summary", { p_client_id: client.id, p_start: range.start, p_end: range.end });
+      if (error) throw error;
+      return data as Summary;
+    }).catch(() => null);
+  // Without a selected site, the RPC resolves the same site scope as the filter metadata.
+  const scopePromise = resourceScope(client.id, sp);
+  const unfilteredSummary = first(sp.bsite) ? null : createClient().then((base) => loadSummary(base));
+  const connection = createClient().then((base) =>
+    memo(`bing-connection|${user.id}|${client.id}`, 60_000, async () => {
+      const { data, error } = await base.from("integration_connections").select("last_error")
+        .eq("client_id", client.id).eq("provider", "bing").maybeSingle();
+      if (error) throw error;
+      return data;
+    }),
+  ).catch(() => null);
+  const scope = await scopePromise;
   if (scope.bing.length === 0) {
     return (
       <>
-        <TabHeader source="bing" title={title} description="Your Bing search performance and site health." />
+        <TabHeader source="bing" title={TITLE} description="Your Bing search performance and site health." />
         <EmptyState title="Bing isn't connected" body="Connect Bing Webmaster Tools with an API key and choose this client's site on the Integrations page."
           action={{ href: "/integrations", label: "Go to Integrations" }} />
       </>
@@ -102,17 +130,16 @@ export default async function BingPage({ searchParams }: { searchParams: Promise
   }
   const supabase = scope.supabase;
   const sites = scope.bingPick ? [scope.bingPick] : scope.bing;
-  const [summary, res, conn] = await memo(`bing-page|${user.id}|${client.id}|${range.start}|${range.end}|${scope.bingPick?.id ?? "all"}`, 60_000, () => Promise.all([
-    supabase.rpc("get_bing_summary", { p_client_id: client.id, p_start: range.start, p_end: range.end }).then((r) => {
-      if (r.error) throw r.error;
-      return r;
-    }),
-    supabase.from("integration_resources").select("id, display_name, external_id, metadata").in("id", sites.map((s) => s.id)),
-    supabase.from("integration_connections").select("last_synced_at, last_error").eq("client_id", client.id).eq("provider", "bing").maybeSingle(),
-  ])).catch(() => [null, null, null] as const);
+  const summary = unfilteredSummary ?? loadSummary(supabase, scope.bingPick?.id);
+  const resourcesPromise = memo(`bing-resources|${user.id}|${client.id}|${sites.map((s) => s.id).join(",")}`, 60_000, async () => {
+    const { data, error } = await supabase.from("integration_resources")
+      .select("id, display_name, external_id, metadata").in("id", sites.map((s) => s.id));
+    if (error) throw error;
+    return data;
+  }).catch(() => []);
   const siteOptions = resourceOptions(scope.bing, "All sites (combined)");
   const header = (
-    <TabHeader source="bing" title={title}
+    <TabHeader source="bing" title={TITLE}
       description={`Your Bing search performance and site health. Site: ${scope.label(scope.bing, scope.bingPick)} · dates in UTC`}
       guide={[
           { term: "Clicks and impressions", text: "How often your site appeared in Bing results (impressions) and how often it was clicked." },
@@ -124,10 +151,27 @@ export default async function BingPage({ searchParams }: { searchParams: Promise
   const filters = siteOptions && (
     <div className="mb-5 flex flex-wrap items-end gap-3"><FilterSelect label="Site" name="bsite" value={scope.bingPick?.id ?? ""} path={PATH} sp={sp} options={siteOptions} /></div>
   );
-  if (!summary || !res || !conn) {
-    return <>{header}<p role="alert" className="rounded-lg bg-accent-soft p-3 text-sm text-negative">Could not load Bing data (has migration 20261027000015 been applied?).</p></>;
-  }
-  const s = summary.data as Summary;
+  return (
+    <>
+      {header}
+      <RangeSelector path={PATH} sp={sp} range={range} />
+      {filters}
+      <Suspense fallback={null}>{connection.then((conn) => conn?.last_error ? <p role="alert" className="mb-4 rounded-lg bg-accent-soft p-3 text-sm text-negative">{conn.last_error}</p> : null)}</Suspense>
+      <Suspense fallback={<SectionSkeleton label="Loading Bing metrics and tables" blocks={2} />}>
+        <BingReportData summary={summary} resourcesPromise={resourcesPromise} range={range} compare={compare} />
+      </Suspense>
+    </>
+  );
+}
+
+async function BingReportData({ summary, resourcesPromise, range, compare }: {
+  summary: Promise<Summary | null>;
+  resourcesPromise: Promise<{ id: string; display_name: string | null; external_id: string; metadata: unknown }[] | null>;
+  range: ReturnType<typeof resolveRange>;
+  compare: boolean;
+}) {
+  const s = await summary;
+  if (!s) return <p role="alert" className="rounded-lg bg-accent-soft p-3 text-sm text-negative">Could not load Bing data (has migration 20261027000015 been applied?).</p>;
   const t: TrendData = { current: s.daily, previous: compare ? s.daily_previous : [] };
   const coverage = s.coverage?.first ? `Bing data stored from ${s.coverage.first} to ${s.coverage.last}.` : "";
 
@@ -139,7 +183,6 @@ export default async function BingPage({ searchParams }: { searchParams: Promise
   const codes = [["2xx (OK)", "code_2xx"], ["301 redirects", "code_301"], ["302 redirects", "code_302"], ["4xx errors", "code_4xx"], ["5xx errors", "code_5xx"],
     ["Other codes", "all_other_codes"], ["Blocked by robots.txt", "blocked_by_robots"], ["DNS failures", "dns_failures"], ["Timeouts", "connection_timeout"], ["Malware", "contains_malware"]] as const;
 
-  const resources = (res.data ?? []) as { id: string; display_name: string | null; external_id: string; metadata: { bing?: BingMeta; keyword_volume?: Volume } | null }[];
   const crawlErrPct = latest && Number(latest.crawled_pages) > 0 ? (Number(latest.crawl_errors) / Number(latest.crawled_pages)) * 100 : null;
   const hl = pickHighlights([
     movement("Bing clicks", pick(s.current, "clicks"), pick(s.previous, "clicks"), { fmt: fmtInt, minBase: 10, actionWhenBad: "Check the Queries table for terms that lost visibility." }),
@@ -156,11 +199,6 @@ export default async function BingPage({ searchParams }: { searchParams: Promise
 
   return (
     <>
-      {header}
-      <RangeSelector path={PATH} sp={sp} range={range} />
-      {filters}
-      {conn.data?.last_error && <p role="alert" className="mb-4 rounded-lg bg-accent-soft p-3 text-sm text-negative">{conn.data.last_error}</p>}
-
       {!s.current.has_data ? (
         <EmptyState title="No Bing search data for this period" body={`${coverage} The first import may still be running, or try a different range.`}
           action={{ href: "/integrations", label: "Open Integrations" }} />
@@ -258,6 +296,19 @@ export default async function BingPage({ searchParams }: { searchParams: Promise
           </div>
         )}
 
+        <Suspense fallback={<SectionSkeleton label="Loading Bing site details" />}>
+          <BingSiteDetails resourcesPromise={resourcesPromise} />
+        </Suspense>
+      </div>
+      <AiScreenTools screen="bing" />
+    </>
+  );
+}
+
+async function BingSiteDetails({ resourcesPromise }: { resourcesPromise: Parameters<typeof BingReportData>[0]["resourcesPromise"] }) {
+  const resources = (await resourcesPromise ?? []) as { id: string; display_name: string | null; external_id: string; metadata: { bing?: BingMeta; keyword_volume?: Volume } | null }[];
+  return (
+    <>
         {resources.map((r) => {
           const b = r.metadata?.bing ?? {};
           const vol = r.metadata?.keyword_volume ?? {};
@@ -325,8 +376,6 @@ export default async function BingPage({ searchParams }: { searchParams: Promise
             </div>
           );
         })}
-      </div>
-      <AiScreenTools screen="bing" />
     </>
   );
 }

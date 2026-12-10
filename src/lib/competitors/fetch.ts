@@ -111,7 +111,7 @@ export const CM_SPECS = {
 export interface ModuleSite { domain: string; own: boolean; name: string; phone: string | null; city: string | null; profileKey: string | null }
 
 /** The client and up to 4 tracked competitors, with each business's Google name, phone and the gbp_profile key that matches it. */
-export async function moduleSites(db: SupabaseClient, clientId: string, target: Target, tracked: string[]): Promise<ModuleSite[]> {
+export async function moduleSites(db: SupabaseClient, clientId: string, target: Pick<Target, "domain">, tracked: string[]): Promise<ModuleSite[]> {
   const [{ data: profs }, { data: packs }, me] = await Promise.all([
     db.from("dfs_cache").select("params_hash, data").eq("client_id", clientId).eq("endpoint", "gbp_profile").order("fetched_at", { ascending: false }).limit(60),
     db.from("rank_checks").select("serp").eq("client_id", clientId).order("checked_on", { ascending: false }).limit(200),

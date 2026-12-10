@@ -1,4 +1,4 @@
-import { cache } from "react";
+import { cache, Suspense } from "react";
 import { PageSection } from "@/components/dashboard/page-section";
 import { RefreshNow } from "@/components/competitors/refresh";
 import { Dot } from "@/components/competitors/ui";
@@ -7,7 +7,8 @@ import { SourceScope } from "@/components/dashboard/source";
 import { getSession } from "@/lib/analytics/client-context";
 import { moduleEstimate } from "@/lib/competitors/fetch";
 import { loadModule, type Module } from "@/lib/competitors/model";
-import { dfsConfigured } from "@/lib/dataforseo/client";
+import { dfsConfiguredIn } from "@/lib/dataforseo/client";
+import { orgConfig } from "@/lib/org/config";
 import { loadCompetitors } from "@/lib/dataforseo/competitors";
 import { marketLabel } from "@/lib/dataforseo/locations";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -17,15 +18,18 @@ import { refreshModuleNow } from "../cm-actions";
 
 const short = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : "–");
 
+export const competitorsConfigured = cache((organizationId: string) => orgConfig(organizationId).then(dfsConfiguredIn).catch(() => false));
+export const readCompetitors = cache(loadCompetitors);
+
 /**
  * The stored competitor data, read once per request for every section loaded together. null when there is nothing
  * to show yet (DataForSEO not set up, no website, or fewer than one competitor): the overview above says why.
  */
-const sharedModule = cache((userId: string, clientId: string): Promise<Module | null> => {
+const sharedModule = cache((userId: string, clientId: string, organizationId: string): Promise<Module | null> => {
   return memo(`competitor-reports|${userId}|${clientId}`, 60_000, async () => {
-    const [configured, supabase] = await Promise.all([dfsConfigured(clientId), createClient()]);
+    const supabase = await createClient();
+    const [configured, comp] = await Promise.all([competitorsConfigured(organizationId), readCompetitors(supabase, clientId)]);
     if (!configured) return null;
-    const comp = await loadCompetitors(supabase, clientId);
     const m = await loadModule(supabase, createAdminClient(), clientId, comp);
     return m && m.sites.length >= 2 ? m : null;
   });
@@ -43,30 +47,45 @@ export async function CmScreen({ id, title, description, screen, children, actio
   const { client, user } = await getSession();
   if (!client) return null;
   const canEdit = ["owner", "admin"].includes(client.role);
-  const m = await sharedModule(user.id, client.id);
+  const m = await sharedModule(user.id, client.id, client.organizationId);
   if (!m) return (
     <PageSection id={id} title={title} description={description}>
       <p className="text-sm text-muted">No competitor data is available for this report.</p>
     </PageSection>
   );
-  const wins = screen ? m.wins.filter((w) => w.screen.includes(screen) || screen === "overview").map((w, i) => ({ ...w, rank: i + 1 })) : [];
   const extra = actions?.(m, canEdit);
   return (
     <PageSection id={id} title={title} description={description}>
       {extra && <div className="-mt-2 mb-4 flex flex-wrap items-center justify-end gap-2 print:hidden">{extra}</div>}
       <SourceScope src="dfs">
         {await children(m, canEdit)}
-        {screen && <ScreenTasks screen={title} wins={wins} unit="visits/mo (est.)" href="/competitors#quick-wins" />}
+        {screen && <ReportTasks model={m} title={title} screen={screen} />}
       </SourceScope>
     </PageSection>
   );
+}
+
+function ReportTasks({ model, title, screen }: { model: Module; title: string; screen: string }) {
+  const wins = model.wins.filter((w) => w.screen.includes(screen) || screen === "overview").map((w, i) => ({ ...w, rank: i + 1 }));
+  return <ScreenTasks screen={title} wins={wins} unit="visits/mo (est.)" href="/competitors#quick-wins" />;
+}
+
+async function RankingsTasks() {
+  const { client, user } = await getSession();
+  if (!client) return null;
+  const model = await sharedModule(user.id, client.id, client.organizationId);
+  return model && <ReportTasks model={model} title="Rankings" screen="rankings" />;
+}
+
+export function RankingsRecommendations() {
+  return <Suspense fallback={null}><RankingsTasks /></Suspense>;
 }
 
 /** Above the reports: the sites compared, market, data dates and Refresh now (once for all of them). */
 export async function CmSectionsHeader() {
   const { client, user } = await getSession();
   if (!client) return null;
-  const m = await sharedModule(user.id, client.id);
+  const m = await sharedModule(user.id, client.id, client.organizationId);
   if (!m) return null; // the overview above already explains what is missing
   const canEdit = ["owner", "admin"].includes(client.role);
   return (

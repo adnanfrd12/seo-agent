@@ -101,7 +101,7 @@ const shift = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:0
 export async function loadReportData(
   supabase: SupabaseClient, clientId: string, range: { start: string; end: string }, compare = true,
   mode: "full" | "overview" | "headline" = "full",
-  headline?: ReportData,
+  headline?: Promise<ReportData>,
 ): Promise<ReportData> {
   const full = mode === "full";
   const detail = mode !== "headline";
@@ -111,9 +111,9 @@ export async function loadReportData(
 
   // everything in one parallel batch: each read is a round trip to the database
   const [overview, ga4Trend, gscTrend, ga4Summary, chCur, chPrev, landing, queries, pages, opps, gbpTrend, gbpSummary, gbpExtras, bing, research, competitors, ai, clarity, blog, technical] = await Promise.all([
-    headline ? { data: headline, error: null } : supabase.rpc("get_seo_overview", args),
-    headline ? { data: headline.ga4Trend, error: null } : supabase.rpc("get_analytics_trends", { ...args, p_provider: "ga4", p_granularity: "day", p_compare: compare }),
-    headline ? { data: headline.gscTrend, error: null } : supabase.rpc("get_analytics_trends", { ...args, p_provider: "gsc", p_granularity: "day", p_compare: compare, p_search_type: "web" }),
+    headline ? headline.then((data) => ({ data, error: null })) : supabase.rpc("get_seo_overview", args),
+    headline ? headline.then((data) => ({ data: data.ga4Trend, error: null })) : supabase.rpc("get_analytics_trends", { ...args, p_provider: "ga4", p_granularity: "day", p_compare: compare }),
+    headline ? headline.then((data) => ({ data: data.gscTrend, error: null })) : supabase.rpc("get_analytics_trends", { ...args, p_provider: "gsc", p_granularity: "day", p_compare: compare, p_search_type: "web" }),
     detail ? supabase.rpc("get_ga4_summary", args) : { data: null },
     detail ? supabase.rpc("get_ga4_traffic_sources", { ...args, p_group_by: "channel", p_sort: "sessions", p_dir: "desc", p_limit: 50, p_offset: 0 }) : { data: null },
     detail ? supabase.rpc("get_ga4_traffic_sources", { ...prev, p_group_by: "channel", p_sort: "sessions", p_dir: "desc", p_limit: 50, p_offset: 0 }) : { data: null },
@@ -124,7 +124,7 @@ export async function loadReportData(
     full ? supabase.rpc("get_analytics_trends", { ...args, p_provider: "gbp", p_granularity: "day", p_compare: compare }) : { data: null },
     full ? supabase.rpc("get_gbp_summary", args) : { data: null },
     detail ? loadGbpExtras(supabase, clientId, range, full) : { gbpReviews: null, gbpRanks: [], gbpRecentReviews: [], gbpCoverage: null },
-    headline ? headline.bing : loadBing(supabase, clientId, range, compare),
+    headline ? headline.then((data) => data.bing) : loadBing(supabase, clientId, range, compare),
     detail ? loadResearch(supabase, clientId) : null,
     full ? loadCompetitorsForReport(supabase, clientId) : null,
     detail ? loadAi(supabase, clientId, full) : null,

@@ -61,8 +61,8 @@ function Ring({ score, band, className = "size-12" }: { score: number; band: Gro
   );
 }
 
-export function Hero({ clientName, rangeLabel, growth, competitor, unseenAlerts, actions }: {
-  clientName: string; rangeLabel: string; growth: Growth | null; competitor?: React.ReactNode; unseenAlerts: number;
+export function Hero({ clientName, rangeLabel, growth, competitor, alertLink, actions }: {
+  clientName: string; rangeLabel: string; growth: Growth | null; competitor?: React.ReactNode; alertLink?: React.ReactNode;
   /** page actions (export) shown at the top right */
   actions?: React.ReactNode;
 }) {
@@ -77,7 +77,7 @@ export function Hero({ clientName, rangeLabel, growth, competitor, unseenAlerts,
           <h1 className="mt-1 text-2xl font-semibold tracking-[-0.015em]">
             {growth ? <>Search performance is <span className={growth.band === "Growing" ? "text-positive" : growth.band === "Declining" ? "text-negative" : "text-warn"}>{growth.band.toLowerCase()}</span></> : "Your performance at a glance"}
           </h1>
-          {(movers.length > 0 || competitor || unseenAlerts > 0) && (
+          {(movers.length > 0 || competitor || alertLink) && (
             <ul className="mt-2.5 space-y-1 text-sm text-secondary">
               {movers.map((f) => (
                 <li key={f.key} className="flex flex-wrap items-baseline gap-x-2">
@@ -87,7 +87,7 @@ export function Hero({ clientName, rangeLabel, growth, competitor, unseenAlerts,
                 </li>
               ))}
               {competitor}
-              {unseenAlerts > 0 && <li><Link href="#alerts" className="font-medium text-foreground underline underline-offset-2">{unseenAlerts} new alert{unseenAlerts > 1 ? "s" : ""} to review</Link></li>}
+              {alertLink}
             </ul>
           )}
         </div>
@@ -255,7 +255,7 @@ export function HealthPanel({ checks }: { checks: HealthCheck[] }) {
 }
 
 /* ------------------------------------------------------------------ competitors */
-export function CompetitorSnapshot({ comp }: { comp: CompetitorData | null }) {
+export function CompetitorSnapshot({ comp }: { comp: Pick<CompetitorData, "snapshots" | "threats" | "latestAt"> | null }) {
   const latest = comp ? [...new Set(comp.snapshots.map((s) => s.domain))].map((dom) => comp.snapshots.filter((s) => s.domain === dom).at(-1)!) : [];
   const rows = [...latest].sort((a, b) => (b.keywords ?? 0) - (a.keywords ?? 0)).slice(0, 5);
   return (

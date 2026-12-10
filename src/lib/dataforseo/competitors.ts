@@ -1,3 +1,4 @@
+import { cache } from "react";
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { BudgetError } from "./budget";
@@ -217,14 +218,45 @@ export interface CompetitorData {
   threats: Threat[];
 }
 
-/** Everything the Competitors tab, Overview and reports show, from storage only. */
-export async function loadCompetitors(supabase: SupabaseClient, clientId: string): Promise<CompetitorData> {
-  const [{ data: t }, { data: cache }, { data: snaps }] = await Promise.all([
-    supabase.from("research_targets").select("domain, location_code, language_code, competitors, competitors_excluded, competitor_mode").eq("client_id", clientId).maybeSingle(),
-    supabase.from("dfs_cache").select("endpoint, data, params, fetched_at").eq("client_id", clientId).in("endpoint", ["competitors_auto", "kw_gap", "kw_shared", "comp_pages", "comp_links"]).order("fetched_at", { ascending: false }).limit(120),
-    supabase.from("competitor_snapshots").select("domain, is_self, snapshot_date, keywords, traffic, traffic_value, top3, top10, shared_keywords, avg_position").eq("client_id", clientId).order("snapshot_date").limit(3000),
+/** The stored target and configured competitors, without fetching their analytics. */
+async function readCompetitorTarget(supabase: SupabaseClient, clientId: string) {
+  const { data } = await supabase.from("research_targets")
+    .select("domain, location_code, language_code, competitors, competitors_excluded, competitor_mode")
+    .eq("client_id", clientId).maybeSingle();
+  return data as TargetFull | null;
+}
+
+export const loadCompetitorTarget = cache(readCompetitorTarget);
+
+type CompetitorOverview = Pick<CompetitorData, "snapshots" | "threats" | "latestAt">;
+
+function competitorOverview(snapshots: SnapshotRow[], tracked: Set<string>): CompetitorOverview {
+  const visible = snapshots.filter((s) => s.is_self || tracked.has(s.domain.toLowerCase().replace(/^www\./, "")));
+  return { snapshots: visible, threats: detectThreats(visible), latestAt: visible.at(-1)?.snapshot_date ?? null };
+}
+
+const loadCompetitorSnapshots = cache(async (supabase: SupabaseClient, clientId: string) => {
+  const { data } = await supabase.from("competitor_snapshots")
+    .select("domain, is_self, snapshot_date, keywords, traffic, traffic_value, top3, top10, shared_keywords, avg_position")
+    .eq("client_id", clientId).order("snapshot_date").limit(3000);
+  return (data ?? []) as SnapshotRow[];
+});
+
+export async function loadCompetitorOverview(supabase: SupabaseClient, clientId: string): Promise<CompetitorOverview> {
+  const [target, snapshots] = await Promise.all([
+    loadCompetitorTarget(supabase, clientId),
+    loadCompetitorSnapshots(supabase, clientId),
   ]);
-  const target = t as TargetFull | null;
+  return competitorOverview(snapshots, new Set(target ? pickTracked(target) : []));
+}
+
+/** Everything the Competitors tab, Overview and reports show, from storage only. */
+export async function loadCompetitors(supabase: SupabaseClient, clientId: string, freshTarget = false): Promise<CompetitorData> {
+  const [target, { data: cache }, snaps] = await Promise.all([
+    (freshTarget ? readCompetitorTarget : loadCompetitorTarget)(supabase, clientId),
+    supabase.from("dfs_cache").select("endpoint, data, params, fetched_at").eq("client_id", clientId).in("endpoint", ["competitors_auto", "kw_gap", "kw_shared", "comp_pages", "comp_links"]).order("fetched_at", { ascending: false }).limit(120),
+    loadCompetitorSnapshots(supabase, clientId),
+  ]);
   const rows = cache ?? [];
   const autoRow = rows.find((r) => r.endpoint === "competitors_auto");
   const own = target?.domain.toLowerCase();
@@ -247,8 +279,7 @@ export async function loadCompetitors(supabase: SupabaseClient, clientId: string
   const keep = new Set(tracked);
   const wasAuto = new Set((auto?.data ?? []).map((a) => a.domain.toLowerCase().replace(/^www\./, "")));
   const shown = (d: string) => { const x = d.toLowerCase().replace(/^www\./, ""); return keep.has(x) || (!wasAuto.has(x) && !isGone(x)); };
-  const snapshots = ((snaps ?? []) as SnapshotRow[]).filter((s) => s.is_self || keep.has(s.domain.toLowerCase().replace(/^www\./, "")));
-  const latestAt = snapshots.length ? snapshots.reduce((a, s) => (s.snapshot_date > a ? s.snapshot_date : a), "") : null;
+  const { snapshots, threats, latestAt } = competitorOverview(snaps, keep);
   const byCompetitor = (endpoint: string) => {
     const seen = new Set<string>();
     return rows.filter((r) => r.endpoint === endpoint && r.data).flatMap((r) => {
@@ -260,7 +291,7 @@ export async function loadCompetitors(supabase: SupabaseClient, clientId: string
   };
   return {
     // kw_gap keeps on-demand gaps ("Find content gaps" for any site) as well as the chosen competitors' gaps
-    target, auto, tracked, snapshots, gaps: list("kw_gap").filter((g) => shown(g.competitor)), shared: list("kw_shared").filter((g) => keep.has(g.competitor.toLowerCase().replace(/^www\./, ""))), latestAt, threats: detectThreats(snapshots),
+    target, auto, tracked, snapshots, gaps: list("kw_gap").filter((g) => shown(g.competitor)), shared: list("kw_shared").filter((g) => keep.has(g.competitor.toLowerCase().replace(/^www\./, ""))), latestAt, threats,
     pages: byCompetitor("comp_pages").filter((x) => keep.has(x.competitor.toLowerCase().replace(/^www\./, ""))).map((x) => ({ competitor: x.competitor, rows: x.data as Row[], fetchedAt: x.fetchedAt })),
     links: byCompetitor("comp_links").filter((x) => keep.has(x.competitor.toLowerCase().replace(/^www\./, ""))) as CompetitorData["links"],
   };
