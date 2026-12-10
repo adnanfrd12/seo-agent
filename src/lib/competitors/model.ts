@@ -99,15 +99,23 @@ export interface Module {
 
 const cityOf = (k: string) => { const m = k.match(/\b(?:in|near)\s+([a-z .]+?)(?:\s+(?:tx|texas|ky|tn|ca|fl|ny))?$/i) ?? k.match(/^(.*?)\s+(?:tx|texas|ky|tn|ca|fl|ny)$/i); const c = m ? m[1].trim() : null; return c && !/^(me|you|my area|by me)$/i.test(c) ? c : null; };
 
+// Begin these reads while the stored competitor target and connection are being resolved.
+export const rankingInputs = requestCache(async (supabase: SupabaseClient, clientId: string) => {
+  const [ranks, { data: checks }] = await Promise.all([
+    loadRanks(supabase, clientId),
+    supabase.from("rank_checks").select("keyword_id, checked_on, position, top").eq("client_id", clientId)
+      .gte("checked_on", new Date(Date.now() - 91 * 86_400_000).toISOString().slice(0, 10)).order("checked_on").limit(6000),
+  ]);
+  return { ranks, checks };
+});
+
 const loadCompetitorRankingData = requestCache(async (
   supabase: SupabaseClient, clientId: string,
   domain: string, trackedKey: string,
 ) => {
-  const [ms, ranks, { data: checks }] = await Promise.all([
+  const [ms, { ranks, checks }] = await Promise.all([
     moduleSites(supabase, clientId, { domain }, JSON.parse(trackedKey) as string[]),
-    loadRanks(supabase, clientId),
-    supabase.from("rank_checks").select("keyword_id, checked_on, position, top").eq("client_id", clientId)
-      .gte("checked_on", new Date(Date.now() - 91 * 86_400_000).toISOString().slice(0, 10)).order("checked_on").limit(6000),
+    rankingInputs(supabase, clientId),
   ]);
   const domains = ms.map((s) => s.domain);
   /* ---------- tracked keywords (latest check) and weekly history */

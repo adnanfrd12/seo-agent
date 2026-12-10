@@ -25,6 +25,7 @@ function activeItem(pathname: string) {
 }
 
 /* Which sub-tab lists are open, remembered on this device ("1" open / "0" closed; unset = open while on that section). */
+const PRIORITY_REPORTS = new Set(["/overview", "/bing", "/competitors"]);
 const OPEN_KEY = "seo-insights:nav-open";
 const openListeners = new Set<() => void>();
 function readOpen(): string {
@@ -71,7 +72,7 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
                 return (
                   <li key={href}>
                     <div className="flex items-center">
-                      <Link href={to(href)} onNavigate={() => { if (!open) setOpen(href, true); onNavigate?.(); }}
+                      <Link href={to(href)} prefetch={PRIORITY_REPORTS.has(href) ? true : undefined} onNavigate={() => { if (!open) setOpen(href, true); onNavigate?.(); }}
                         title={label}
                         className={cn("relative flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
                           active ? "font-medium text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground")}>
@@ -105,7 +106,7 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
                             <li key={c.jump ?? c.href}>
                               {jumpId && pathname === jumpPath
                                 ? <a href={`#${jumpId}`} onClick={onNavigate} {...attrs}>{content}</a>
-                                : <Link href={to(c.jump ?? c.href)} prefetch={c.jump ? false : undefined} onNavigate={onNavigate} {...attrs}>{content}</Link>}
+                                : <Link href={to(c.jump ?? c.href)} prefetch={c.jump === "/competitors#rankings" ? true : c.jump ? false : undefined} onNavigate={onNavigate} {...attrs}>{content}</Link>}
                             </li>
                           );
                         })}
@@ -117,7 +118,7 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
               return (
                 <li key={href}>
                   <Link
-                    href={to(href)} onNavigate={onNavigate} aria-current={active ? "page" : undefined} title={collapsed ? label : undefined}
+                    href={to(href)} prefetch={PRIORITY_REPORTS.has(href) ? true : undefined} onNavigate={onNavigate} aria-current={active ? "page" : undefined} title={collapsed ? label : undefined}
                     className={cn(
                       "relative flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
                       active ? "bg-surface-muted font-medium text-foreground" : "text-secondary hover:bg-surface-muted hover:text-foreground",

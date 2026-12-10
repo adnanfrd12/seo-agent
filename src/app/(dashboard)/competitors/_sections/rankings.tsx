@@ -9,7 +9,7 @@ import { SectionSkeleton } from "@/components/dashboard/section-skeleton";
 import { SourceScope } from "@/components/dashboard/source";
 import { memo } from "@/lib/memo";
 import { getSession } from "@/lib/analytics/client-context";
-import { loadRankingsReport } from "@/lib/competitors/model";
+import { loadRankingsReport, rankingInputs } from "@/lib/competitors/model";
 import { loadCompetitorTarget, pickTracked } from "@/lib/dataforseo/competitors";
 import { createClient } from "@/lib/supabase/server";
 import { competitorsConfigured, RankingsRecommendations } from "../_cm/screen";
@@ -30,6 +30,7 @@ async function RankingsData() {
   const { client, user } = await getSession();
   if (!client) return null;
   const supabase = await createClient();
+  void rankingInputs(supabase, client.id).catch(() => undefined);
   const [target, configured] = await Promise.all([
     loadCompetitorTarget(supabase, client.id), competitorsConfigured(client.organizationId),
   ]);
@@ -39,7 +40,8 @@ async function RankingsData() {
     `rankings-report|${user.id}|${client.id}|${JSON.stringify([target.domain, tracked])}`,
     60_000,
     () => loadRankingsReport(supabase, client.id, target, tracked),
-  );
+  ).catch(() => null);
+  if (!m) return <p role="alert" className="text-sm text-negative">Could not load rankings. Please refresh to try again.</p>;
   const S = m.sites, me = S[0], tk = m.tk;
   const lead = [...S.slice(1)].sort((a, b) => b.top3 - a.top3)[0];
   const local = tk.filter((t) => t.grp !== "Questions").length;
