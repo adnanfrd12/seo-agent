@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ExternalLink, ImageOff } from "lucide-react";
 import { Dialog, DialogBody } from "@/components/dashboard/dialog";
+import { LocalDay } from "@/components/rank-tracker/ui";
 
 export type PostItem = {
   id: string; summary: string | null; topic: string | null; state: string | null; date: string | null; image: string | null;
@@ -34,7 +35,7 @@ export function PostsGrid({ posts }: { posts: PostItem[] }) {
               <span className="flex flex-1 flex-col gap-1 p-3 text-sm">
                 <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
                   {p.topic && <span className="rounded bg-surface-muted px-1.5 py-0.5 text-secondary">{label(p.topic)}</span>}
-                  <span>{day(p.date)}</span>
+                  <span><LocalDay iso={p.date} /></span>
                   {p.state && p.state !== "LIVE" && <span className="text-negative">{label(p.state)}</span>}
                 </span>
                 <span className="line-clamp-3">{p.summary ?? "(no text)"}</span>

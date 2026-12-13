@@ -5,6 +5,7 @@ import { CheckCircle2, Loader2, MessageSquareReply, Star } from "lucide-react";
 import { ConfirmButton } from "@/components/dashboard/dialog";
 import { deleteReply, replyToReview } from "@/app/(dashboard)/business-profile/actions";
 import { cn } from "@/lib/utils";
+import { LocalDay } from "@/components/rank-tracker/ui";
 
 export type ReviewItem = {
   id: string; rating: number | null; text: string | null; reviewer: string | null; photo: string | null;
@@ -77,7 +78,7 @@ function ReviewCard({ r, canReply, onChange }: { r: ReviewItem; canReply: boolea
             {r.rating != null && <span className="inline-flex items-center gap-0.5 text-warn" aria-label={`${r.rating} out of 5 stars`}>
               {Array.from({ length: 5 }, (_, i) => <Star key={i} className={cn("size-3.5", i < r.rating! ? "fill-current" : "opacity-30")} aria-hidden />)}
             </span>}
-            <span>{day(r.reviewedAt)}</span>{r.location && <span className="truncate">· {r.location}</span>}
+            <span><LocalDay iso={r.reviewedAt} /></span>{r.location && <span className="truncate">· {r.location}</span>}
           </p>
         </div>
         {r.reply
@@ -90,7 +91,7 @@ function ReviewCard({ r, canReply, onChange }: { r: ReviewItem; canReply: boolea
         <div className="mt-3 rounded-lg border border-warn/30 bg-warn-soft p-3">
           <p className="mb-1 flex flex-wrap items-center gap-x-2 text-xs font-semibold text-warn">
             <MessageSquareReply className="size-3.5" aria-hidden /> Owner reply
-            {r.repliedAt && <span className="font-normal text-secondary">{day(r.repliedAt)}</span>}
+            {r.repliedAt && <span className="font-normal text-secondary"><LocalDay iso={r.repliedAt} /></span>}
             {r.replyState && r.replyState !== "APPROVED" && <span className="font-normal text-secondary">· {r.replyState.toLowerCase()} by Google</span>}
           </p>
           <p className="whitespace-pre-line text-foreground">{r.reply}</p>

@@ -151,3 +151,9 @@ export function Switch({ on, onChange, label, disabled }: { on: boolean; onChang
     </button>
   );
 }
+
+/** A calendar date ("Dec 5, 2026") that matches between server and browser: UTC first, then the reader's time zone. */
+export function LocalDay({ iso }: { iso: string | null | undefined }) {
+  const { fmtDate } = useDates();
+  return <>{iso ? fmtDate(iso) : ""}</>;
+}
