@@ -27,6 +27,11 @@ import { resolveRange } from "@/lib/analytics/range";
 import { dailySeries, type TrendData } from "@/lib/analytics/trend";
 import { first, type SearchParams } from "@/lib/analytics/url";
 import { resourceOptions, resourceScope } from "@/lib/analytics/resource-scope";
+import { appearanceLabel } from "@/lib/gsc-performance/labels";
+import { loadPerformance } from "@/lib/gsc-performance/load";
+import type { PerfFilters, PerfPeriod } from "@/lib/gsc-performance/types";
+import { GscPerformance } from "@/components/gsc/performance";
+import { shiftDays } from "@/lib/analytics/range";
 
 const PATH = "/search-console";
 const PAGE_SIZE = 10;
@@ -41,23 +46,13 @@ type Table<T> = { total: number; rows: T[] };
 type KeywordRow = { query: string; clicks: number; impressions: number; ctr: number | null; position: number | null; position_change: number | null };
 type PageRow = { page: string; clicks: number; impressions: number; ctr: number | null; position: number | null };
 
+const perfDay = (iso: string, year: boolean) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
+const perfLabel = (a: string, b: string) => `${perfDay(a, a.slice(0, 4) !== b.slice(0, 4))} – ${perfDay(b, true)}`;
 const pick = (t: Totals | undefined, k: string) => (t?.has_data ? toNum(t[k]) : null);
 const oneOf = <T extends string>(v: string | undefined, allowed: readonly T[], fallback: T): T =>
   allowed.includes(v as T) ? (v as T) : fallback;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Search Console's searchAppearance codes, as its own report names them. Unknown codes are title-cased. */
-const APPEARANCE_LABELS: Record<string, string> = {
-  AMP_BLUE_LINK: "AMP non-rich results", AMP_TOP_STORIES: "AMP top stories", BREADCRUMB: "Breadcrumbs",
-  EVENT: "Event", FAQ_RICH_RESULT: "FAQ rich results", HOWTO: "How-to rich results", JOB_LISTING: "Job listing",
-  JOB_DETAILS: "Job details", MERCHANT_LISTINGS: "Merchant listings", ORGANIC_SHOPPING: "Shopping (organic)",
-  PRODUCT_SNIPPETS: "Product snippets", RECIPE_FEATURE: "Recipe", RECIPE_RICH_SNIPPET: "Recipe rich results",
-  REVIEW_SNIPPET: "Review snippets", SPECIAL_ANNOUNCEMENT: "Special announcement", TRANSLATED_RESULT: "Translated results",
-  VIDEO: "Videos", WEBLITE: "Web Light results", LEARNING_VIDEOS: "Education videos", DISCUSSION_FORUMS: "Discussion forums",
-  PRACTICE_PROBLEMS: "Practice problems", MATH_SOLVERS: "Math solvers", SEARCH_APPEARANCE_PODCAST: "Podcasts",
-};
-const appearanceLabel = (code: string) =>
-  APPEARANCE_LABELS[code] ?? cap(code.toLowerCase().replace(/_/g, " "));
 
 /**
  * Positive = moved up the results page (e.g. from 8.0 to 5.0 is +3.0), which is good. `relative` keeps the
@@ -154,7 +149,13 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
     const brandRes = await supabase.rpc("get_gsc_brand_split", { ...args, p_terms: brandTerms });
     return { savedTerms, brandTerms, brandRes };
   };
-  const [summary, trend, keywords, pages, { savedTerms, brandTerms, brandRes }, bdRes, saRes] = await Promise.all([
+  // the Performance section (Search Console's own report): the period, and the one before it when comparing
+  const perfPeriod: PerfPeriod = {
+    start: range.start, end: range.end, site: scope.gscPick?.id ? first(sp.site) ?? null : null,
+    prevStart: compare ? shiftDays(range.start, -range.days) : null, prevEnd: compare ? shiftDays(range.start, -1) : null,
+  };
+  const perfFilters: PerfFilters = { query: null, page: null, country, device };
+  const [summary, trend, keywords, pages, { savedTerms, brandTerms, brandRes }, bdRes, saRes, perf] = await Promise.all([
     supabase.rpc("get_gsc_summary", { ...args, p_search_type: searchType, p_device: device, p_country: country }),
     supabase.rpc("get_analytics_trends", {
       ...args, p_provider: "gsc", p_granularity: "day", p_compare: compare,
@@ -169,6 +170,7 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
     brandData(),
     supabase.rpc("get_gsc_breakdowns", args),
     supabase.rpc("get_gsc_search_appearance", args),
+    loadPerformance(supabase, client.id, perfPeriod, "query", perfFilters),
   ]);
 
   const header = (
@@ -312,6 +314,12 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
       {filters}
 
       <Highlights items={hl} />
+
+      {/* Search Console's Performance report first (null until migration 20261214000047 is applied) */}
+      {perf && (
+        <GscPerformance initial={perf} period={perfPeriod} compare={compare} initialFilters={perfFilters}
+          rangeLabel={perfLabel(perfPeriod.start, perfPeriod.end)} prevLabel={perfPeriod.prevStart && perfPeriod.prevEnd ? perfLabel(perfPeriod.prevStart, perfPeriod.prevEnd) : null} />
+      )}
 
       <section aria-label="Key metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-4">
         {kpis.map((m) => (
