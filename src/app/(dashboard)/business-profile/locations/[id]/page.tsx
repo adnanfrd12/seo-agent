@@ -8,6 +8,8 @@ import { SourceNote, SourceScope } from "@/components/dashboard/source";
 import { BusinessInfo } from "@/components/gbp/business-info";
 import { KeywordTrends, type KeywordTrendRow } from "@/components/gbp/keyword-trends";
 import { CopyValue, SyncLocation } from "@/components/gbp/location-bits";
+import { MediaGrid } from "@/components/gbp/media-grid";
+import { GbpPerformancePanel } from "@/components/gbp/performance-panel";
 import { GbpPostsTable } from "@/components/gbp/posts-table";
 import { ReviewsPanel, type ReviewItem } from "@/components/gbp/reviews-panel";
 import { getSession } from "@/lib/analytics/client-context";
@@ -18,7 +20,7 @@ import { dfsConfigured } from "@/lib/dataforseo/client";
 import { loadLocation } from "@/lib/google/gbp-locations";
 import { loadAreaIndex, loadGbpPosts, postImage, postTitle, safeUrl } from "@/lib/google/gbp-posts-view";
 import { replyStatus } from "@/lib/google/gbp-reply";
-import { allRows, bizInfo, derived, effectiveResources, keywordTrends, loadDaily, type DayTotals, type GbpResource } from "@/lib/google/gbp-view";
+import { allRows, bizInfo, derived, effectiveResources, keywordTrends, loadDaily, perfDays, type DayTotals, type GbpResource } from "@/lib/google/gbp-view";
 import { estimateCost, loadVolumes, normKw, staleKeywords } from "@/lib/google/keyword-volume";
 import { createClient } from "@/lib/supabase/server";
 import { siteDomain } from "@/lib/technical/security";
@@ -284,6 +286,10 @@ export default async function LocationPage({ params, searchParams }: { params: P
                 })}
               </div>
               <div className="mt-4">
+                <GbpPerformancePanel daily={perfDays(daily)} prevDaily={perfDays(prevDaily)} start={range.start} end={range.end} compare
+                  prevLabel={`${fmtDay(prevStart)} – ${fmtDay(prevEnd)}`} />
+              </div>
+              <div className="mt-4">
                 <MetricTrend title="Location listing stats" options={[
                   { key: "impressions_maps", label: "Map impressions", data: series("impressions_maps") },
                   { key: "impressions_search", label: "Search impressions", data: series("impressions_search") },
@@ -379,18 +385,7 @@ export default async function LocationPage({ params, searchParams }: { params: P
             <h2 id="media-h" className="text-base font-semibold">Media</h2>
             <span className="text-xs text-muted">{fmtInt(media.length)} photo{media.length === 1 ? "" : "s"} and video{media.length === 1 ? "" : "s"} from this location&apos;s posts</span>
           </div>
-          {media.length ? (
-            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-7">{media.map((m) => (
-              <li key={m.key} className="overflow-hidden rounded-lg border border-border">
-                <a href={m.link ?? m.url ?? "#"} target="_blank" rel="noopener noreferrer" title={m.title}>
-                  <img src={m.thumb!} alt={m.title} loading="lazy" className="aspect-[4/3] w-full object-cover" />
-                </a>
-                <div className="p-2 text-[11px]">
-                  <p className="flex items-center gap-1 text-secondary"><span className="size-1.5 rounded-full bg-positive" />{m.format === "VIDEO" ? "Video" : "Photo"} · {fmtDay(m.at)}</p>
-                </div>
-              </li>
-            ))}</ul>
-          ) : <p className="text-sm text-muted">No photos stored for this location.</p>}
+          {media.length ? <MediaGrid items={media.map((m) => ({ ...m, thumb: m.thumb!, at: m.at ?? null }))} /> : <p className="text-sm text-muted">No photos stored for this location.</p>}
           <p className="mt-3 text-xs text-muted">The full photo library (owner and customer photos with their views) comes from Google&apos;s Business Profile media API, which needs Google to approve API access for the project; Local Brand Manager&apos;s API doesn&apos;t provide it. Until then this shows the photos attached to posts.</p>
           <SourceNote src={src} />
         </section>
@@ -445,8 +440,56 @@ export default async function LocationPage({ params, searchParams }: { params: P
   }
 
   if (tab === "geogrids") {
-    body = lbmIds.length ? <SourceScope src="lbm"><LbmSections supabase={supabase} resourceIds={lbmIds} /></SourceScope>
-      : <p className={cn(card, "mt-5 text-sm text-muted")}>No geogrid scans: they come from Local Brand Manager, which isn&apos;t connected for this location.</p>;
+    // Geogrids are the GMB Rank Tracker's scans of this listing (matched by Place ID), plus any Local Brand Manager scans
+    const { data: scanData } = r.placeId
+      ? await supabase.from("rt_scans").select("id, name, grid_size, unit, radius_m, schedule, created_at").eq("client_id", loc.clientId).eq("business->>place_id", r.placeId).order("created_at", { ascending: false }).limit(200)
+      : { data: [] };
+    const scans = (scanData ?? []) as { id: string; name: string; grid_size: number; unit: string; radius_m: number; schedule: { freq?: string } | null; created_at: string }[];
+    const scanIds = scans.map((x) => x.id);
+    const [{ data: kwData }, { data: runData }] = scanIds.length ? await Promise.all([
+      supabase.from("rt_keywords").select("scan_id, keyword").in("scan_id", scanIds).limit(5000),
+      supabase.from("rt_runs").select("scan_id, status, created_at, finished_at").in("scan_id", scanIds).order("created_at", { ascending: false }).limit(2000),
+    ]) : [{ data: [] }, { data: [] }];
+    const kwOf = new Map<string, string[]>();
+    for (const k of (kwData ?? []) as { scan_id: string; keyword: string }[]) kwOf.set(k.scan_id, [...(kwOf.get(k.scan_id) ?? []), k.keyword]);
+    const lastRun = new Map<string, { status: string; at: string }>(), runCount = new Map<string, number>();
+    for (const x of (runData ?? []) as { scan_id: string; status: string; created_at: string; finished_at: string | null }[]) {
+      runCount.set(x.scan_id, (runCount.get(x.scan_id) ?? 0) + 1);
+      if (!lastRun.has(x.scan_id)) lastRun.set(x.scan_id, { status: x.status, at: x.finished_at ?? x.created_at });
+    }
+    const dist = (m: number, u: string) => (u === "mi" ? `${(m / 1609.344).toFixed(1).replace(/\.0$/, "")} mi` : m >= 1000 ? `${(m / 1000).toFixed(1).replace(/\.0$/, "")} km` : `${Math.round(m)} m`);
+    body = (
+      <>
+        <section className={cn(card, "mt-5")} aria-labelledby="rtg-h">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 id="rtg-h" className="flex items-center gap-1.5 text-base font-semibold"><LayoutGrid className="size-4 text-muted" />Geogrids</h2>
+            {own && <Link href="/rank-tracker/new" className="text-xs font-medium text-accent hover:underline">New scan in GMB Rank Tracker</Link>}
+          </div>
+          {scans.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead><tr className="border-b border-border text-left text-xs text-muted"><th className="py-2 pr-3 font-medium">Scan</th><th className="py-2 pr-3 font-medium">Keywords</th><th className="py-2 pr-3 font-medium">Grid</th><th className="py-2 pr-3 font-medium">Schedule</th><th className="py-2 pr-3 font-medium">Runs</th><th className="py-2 font-medium">Last run</th></tr></thead>
+                <tbody>{scans.map((x) => {
+                  const kws = kwOf.get(x.id) ?? [], last = lastRun.get(x.id);
+                  return (
+                    <tr key={x.id} className="border-b border-hairline last:border-0">
+                      <td className="py-2 pr-3">{own ? <Link href={`/rank-tracker/${x.id}`} className="font-medium text-accent hover:underline">{x.name}</Link> : <span className="font-medium">{x.name}</span>}</td>
+                      <td className="py-2 pr-3 text-secondary" title={kws.join(", ")}>{kws.length ? `${kws.slice(0, 3).join(", ")}${kws.length > 3 ? ` +${kws.length - 3}` : ""}` : "—"}</td>
+                      <td className="py-2 pr-3 tabular-nums">{x.grid_size}×{x.grid_size} · {dist(Number(x.radius_m), x.unit)}</td>
+                      <td className="py-2 pr-3 capitalize">{x.schedule?.freq ?? "once"}</td>
+                      <td className="py-2 pr-3 tabular-nums">{fmtInt(runCount.get(x.id) ?? 0)}</td>
+                      <td className="py-2 tabular-nums">{last ? `${fmtDay(last.at.slice(0, 10))} · ${last.status}` : "Not run yet"}</td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table>
+            </div>
+          ) : <p className="text-sm text-muted">No GMB Rank Tracker scans for this listing yet{r.placeId ? "" : " (it has no Place ID to match scans on)"}.{own ? " Create one in the GMB Rank Tracker." : ""}</p>}
+          {!own && scans.length > 0 && <p className="mt-2 text-xs text-muted">Switch to this location&apos;s client to open the scans.</p>}
+        </section>
+        {lbmIds.length > 0 && <SourceScope src="lbm"><LbmSections supabase={supabase} resourceIds={lbmIds} /></SourceScope>}
+      </>
+    );
   }
 
   return (

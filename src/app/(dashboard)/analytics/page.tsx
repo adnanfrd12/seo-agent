@@ -10,6 +10,7 @@ import { ShareDonut } from "@/components/charts/analytics-charts";
 import { BarList } from "@/components/charts/bar-list";
 import { MetricTrend } from "@/components/charts/metric-trend";
 import { KpiCard } from "@/components/dashboard/kpi-card";
+import { Ga4ChannelOverview, type ChannelDay, type ChannelRow } from "@/components/ga4/channel-overview";
 import { FilterSelect } from "@/components/dashboard/filter-select";
 import { EmptyState } from "@/components/dashboard/page-header";
 import { Highlights } from "@/components/dashboard/highlights";
@@ -104,7 +105,7 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
   const args = { p_client_id: client.id, p_start: range.start, p_end: range.end };
   // Unfiltered totals come from the exact daily report; any filter uses the channel x device x
   // country breakdown (which also feeds the filter options and breakdown panels).
-  const [summary, trend, breakdown, sources, pages, cityRes, userTypeRes, eventsRes, campaignRes, termRes, itemRes] = await Promise.all([
+  const [summary, trend, breakdown, sources, pages, cityRes, userTypeRes, eventsRes, campaignRes, termRes, itemRes, channelRes] = await Promise.all([
     supabase.rpc("get_ga4_summary", args),
     filtered
       ? Promise.resolve({ data: null, error: null })
@@ -123,6 +124,8 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
     supabase.rpc("get_ga4_dimension_totals", { ...args, p_dim: "campaign", p_limit: 50 }),
     supabase.rpc("get_ga4_dimension_totals", { ...args, p_dim: "search_term", p_limit: 100 }),
     supabase.rpc("get_ga4_dimension_totals", { ...args, p_dim: "item", p_limit: 100 }),
+    // sessions / key events per channel per day and the Channels table (absent until migration 48 is applied)
+    supabase.rpc("get_ga4_channels", { ...args, p_device: device, p_country: country }),
   ]);
 
   const header = (
@@ -287,6 +290,12 @@ async function Overview({ searchParams }: { searchParams: Promise<SearchParams> 
           />
         ))}
       </section>
+
+      {!channelRes.error && channelRes.data && (() => {
+        const ch = channelRes.data as { daily: ChannelDay[]; rows: ChannelRow[]; previous: { start: string; end: string } };
+        const fmt = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+        return <div className="mt-6"><Ga4ChannelOverview daily={ch.daily} rows={ch.rows} start={range.start} end={range.end} prevLabel={`${fmt(ch.previous.start)} – ${fmt(ch.previous.end)}`} /></div>;
+      })()}
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <MetricTrend title="Traffic over time" source="GA4" options={[

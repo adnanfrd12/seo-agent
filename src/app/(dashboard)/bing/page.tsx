@@ -7,6 +7,7 @@ import { AiScreenTools } from "@/components/aiqw/screen-tools";
 import { KeywordLink } from "@/components/research/keyword-link";
 import { PositionScatter, ShareDonut } from "@/components/charts/analytics-charts";
 import { MetricTrend } from "@/components/charts/metric-trend";
+import { BingPerformance } from "@/components/bing/performance";
 import { FilterSelect } from "@/components/dashboard/filter-select";
 import { KpiCard, StatCard } from "@/components/dashboard/kpi-card";
 import { EmptyState } from "@/components/dashboard/page-header";
@@ -205,6 +206,8 @@ async function BingReportData({ summary, resourcesPromise, range, compare }: {
       ) : (
         <>
           <Highlights items={hl} />
+          <BingPerformance start={range.start} end={range.end} compare={compare} current={s.current as Record<string, unknown>} previous={s.previous as Record<string, unknown>}
+            daily={s.daily} dailyPrev={s.daily_previous} queries={s.queries} pages={s.pages} pageQueries={s.page_queries} />
           <section aria-label="Key metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-4">
             {([
               { label: "Bing clicks", k: "clicks", format: fmtInt, higher: true },

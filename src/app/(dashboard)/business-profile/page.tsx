@@ -22,7 +22,8 @@ import { SectionSkeleton } from "@/components/dashboard/section-skeleton";
 import { shiftDays } from "@/lib/analytics/range";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { effectiveResources } from "@/lib/google/gbp-view";
+import { effectiveResources, loadDaily, perfDays } from "@/lib/google/gbp-view";
+import { GbpPerformancePanel } from "@/components/gbp/performance-panel";
 import { replyStatus } from "@/lib/google/gbp-reply";
 import { GbpSections, loadGbpSectionsData } from "./gbp-sections";
 import { GeoGridSummary } from "@/components/geogrid/summary-card";
@@ -96,6 +97,11 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
   const geoData = early(loadLatestScans(supabase, client.id, 3));
   const lbmData = early(loadLbmData(supabase, lbmIds));
   const args = { p_client_id: client.id, p_start: range.start, p_end: range.end };
+  // Performance panel (calls, bookings, directions, website clicks, messages per day) for the shown locations
+  const perfIds = scope.gbpPick && eff.effective.some((r) => r.id === scope.gbpPick!.id) ? [scope.gbpPick.id] : eff.effective.map((r) => r.id);
+  const perfLen = Math.round((Date.parse(`${range.end}T00:00:00Z`) - Date.parse(`${range.start}T00:00:00Z`)) / 86_400_000) + 1;
+  const perfPrev = { start: shiftDays(range.start, -perfLen), end: shiftDays(range.start, -1) };
+  const perfP = early(Promise.all([loadDaily(supabase, perfIds, range.start, range.end), loadDaily(supabase, perfIds, perfPrev.start, perfPrev.end)]));
   const [summary, trend, locations, conn, replyBlocked] = await Promise.all([
     supabase.rpc("get_gbp_summary", { ...args, p_resource_id: scope.gbpPick?.id ?? null }),
     // always with the previous period: the actions chart compares against it; the other charts only when asked
@@ -261,6 +267,13 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
         Actions (website + call + directions): {fmtInt(actions)}
         {impressions ? ` · ${fmtPercent(actions / impressions, 2)} of profile views` : ""}
       </p>
+
+      {await perfP.then(([cur, prv]) => (
+        <div className="mt-6">
+          <GbpPerformancePanel daily={perfDays(cur)} prevDaily={perfDays(prv)} start={range.start} end={range.end} compare={compare}
+            prevLabel={`${asOf(perfPrev.start)} – ${asOf(perfPrev.end)}`} />
+        </div>
+      ), () => null)}
 
       <ChartGroupSwitch className="mt-6 justify-end" />
       <div className="mt-2">

@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Download, Loader2, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, Loader2, Search } from "lucide-react";
 import { fetchKeywordVolumes } from "@/app/(dashboard)/business-profile/actions";
 import { toCsv } from "@/lib/analytics/csv";
 import { cn } from "@/lib/utils";
@@ -23,7 +23,17 @@ const has = (m: M) => !!m && (m.v != null || m.thr != null);
 const cell = (m: M) => (!m ? "—" : m.v != null ? nf.format(m.v) : m.thr != null ? `< ${nf.format(m.thr)}` : "—");
 const val = (m: M) => (m ? m.v ?? m.thr ?? 0 : 0);
 const monthLabel = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
-const PAGE_SIZES = [10, 25, 50, 100];
+const STEP = 100; // rows shown at first; "Load 100 more" / "Load 300 more" / "Load all" add the rest
+
+type SortKey = "keyword" | "change" | "past" | "current" | "volume";
+function sortValue(r: KeywordTrendRow, key: SortKey, cur: number, prev: number): number | string | null {
+  const c = r.months[cur], p = r.months[prev];
+  if (key === "keyword") return r.keyword;
+  if (key === "past") return has(p) ? val(p) : null;
+  if (key === "current") return has(c) ? val(c) : null;
+  if (key === "volume") return r.volume;
+  return c?.v != null && p?.v != null ? c.v - p.v : null;
+}
 
 /** Tiny line of one keyword's monthly values (thresholds drawn at their bound). */
 function Spark({ values, label }: { values: number[]; label: string }) {
@@ -61,8 +71,8 @@ export function KeywordTrends({ months, rows, canEdit, missing, estimate, volume
   const router = useRouter();
   const [q, setQ] = useState("");
   const [monthIdx, setMonthIdx] = useState(months.length - 1);
-  const [size, setSize] = useState(10);
-  const [page, setPage] = useState(0);
+  const [limit, setLimit] = useState(STEP);
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "current", dir: -1 });
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const cur = Math.min(Math.max(monthIdx, 0), months.length - 1), prev = cur - 1;
@@ -72,12 +82,22 @@ export function KeywordTrends({ months, rows, canEdit, missing, estimate, volume
     const needle = q.trim().toLowerCase();
     return rows
       .filter((r) => has(r.months[cur]) && (!needle || r.keyword.includes(needle)))
-      .sort((a, b) => val(b.months[cur]) - val(a.months[cur]) || val(b.months[prev]) - val(a.months[prev]) || a.keyword.localeCompare(b.keyword));
-  }, [rows, q, cur, prev]);
-  const pages = Math.max(1, Math.ceil(list.length / size));
-  const pg = Math.min(page, pages - 1);
-  const shown = list.slice(pg * size, pg * size + size);
-  const reset = () => setPage(0);
+      .sort((a, b) => {
+        const by = sortValue(a, sort.key, cur, prev), bx = sortValue(b, sort.key, cur, prev);
+        const d = typeof by === "string" || typeof bx === "string" ? String(by).localeCompare(String(bx)) : (by ?? -Infinity) - (bx ?? -Infinity);
+        return d * sort.dir || val(b.months[cur]) - val(a.months[cur]) || a.keyword.localeCompare(b.keyword);
+      });
+  }, [rows, q, cur, prev, sort]);
+  const shown = list.slice(0, limit);
+  const reset = () => setLimit(STEP);
+  const sortBy = (key: SortKey) => { setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: key === "keyword" ? 1 : -1 })); reset(); };
+  const th = ({ k, children, className, title }: { k: SortKey; children: React.ReactNode; className?: string; title?: string }) => (
+    <th className={cn("py-2.5 font-medium", className)} title={title} aria-sort={sort.key === k ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
+      <button type="button" onClick={() => sortBy(k)} className="inline-flex items-center gap-1 uppercase tracking-wide hover:text-foreground">
+        {children}{sort.key === k ? (sort.dir === 1 ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />) : <ArrowUpDown className="size-3 opacity-50" />}
+      </button>
+    </th>
+  );
 
   const fetchNow = () => start(async () => {
     const r = await fetchKeywordVolumes(missing);
@@ -100,9 +120,7 @@ export function KeywordTrends({ months, rows, canEdit, missing, estimate, volume
     URL.revokeObjectURL(a.href);
   };
 
-  // page numbers around the current one: 1 … 4 5 6 … 81
-  const nums = [...new Set([0, pg - 1, pg, pg + 1, pages - 1].filter((n) => n >= 0 && n < pages))].sort((a, b) => a - b);
-  const navBtn = "inline-flex size-8 items-center justify-center rounded-lg border border-border text-secondary hover:bg-surface-muted disabled:opacity-40";
+  const moreBtn = "inline-flex h-8 items-center rounded-lg border border-border px-3 text-sm font-medium text-secondary hover:bg-surface-muted";
 
   return (
     <div>
@@ -136,11 +154,11 @@ export function KeywordTrends({ months, rows, canEdit, missing, estimate, volume
           <thead className="bg-surface-muted/60">
             <tr className="text-left text-[11px] uppercase tracking-wide text-muted">
               <th className="px-4 py-2.5 font-medium">Month</th>
-              <th className="px-3 py-2.5 font-medium">Search keyword</th>
-              <th className="px-3 py-2.5 font-medium" title={`Every stored month up to ${months[cur] ? monthLabel(months[cur]) : ""}`}>Trend</th>
-              <th className="px-3 py-2.5 font-medium">Past insight</th>
-              <th className="px-3 py-2.5 font-medium">Current insight</th>
-              <th className="px-4 py-2.5 text-right font-medium" title="Average monthly Google searches (DataForSEO)">Search volume</th>
+              {th({ k: "keyword", className: "px-3", children: "Search keyword" })}
+              {th({ k: "change", className: "px-3", title: `Every stored month up to ${months[cur] ? monthLabel(months[cur]) : ""}; sorts by the change from the month before`, children: "Trend" })}
+              {th({ k: "past", className: "px-3", children: "Past insight" })}
+              {th({ k: "current", className: "px-3", children: "Current insight" })}
+              {th({ k: "volume", className: "px-4 text-right", title: "Average monthly Google searches (DataForSEO)", children: "Search volume" })}
             </tr>
           </thead>
           <tbody>
@@ -183,29 +201,15 @@ export function KeywordTrends({ months, rows, canEdit, missing, estimate, volume
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm">
         <p className="text-secondary">
-          {list.length ? <>Showing {nf.format(pg * size + 1)} to {nf.format(Math.min(list.length, pg * size + size))} of {nf.format(list.length)} keywords</> : "No keywords"}
+          {list.length ? <>Showing {nf.format(shown.length)} of {nf.format(list.length)} keywords</> : "No keywords"}
         </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 text-secondary">Rows per page
-            <select value={size} onChange={(e) => { setSize(Number(e.target.value)); reset(); }}
-              className="h-8 rounded-lg border border-border bg-surface px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent">
-              {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </label>
-          <button type="button" aria-label="First page" disabled={pg === 0} onClick={() => setPage(0)} className={navBtn}><ChevronsLeft className="size-4" /></button>
-          <button type="button" aria-label="Previous page" disabled={pg === 0} onClick={() => setPage(pg - 1)} className={navBtn}><ChevronLeft className="size-4" /></button>
-          {nums.map((n, i) => (
-            <span key={n} className="flex items-center gap-2">
-              {i > 0 && n - nums[i - 1] > 1 && <span className="text-muted">…</span>}
-              <button type="button" onClick={() => setPage(n)} aria-current={n === pg ? "page" : undefined}
-                className={cn("inline-flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-sm tabular-nums", n === pg ? "bg-accent font-semibold text-accent-foreground" : "border border-border text-secondary hover:bg-surface-muted")}>
-                {n + 1}
-              </button>
-            </span>
-          ))}
-          <button type="button" aria-label="Next page" disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)} className={navBtn}><ChevronRight className="size-4" /></button>
-          <button type="button" aria-label="Last page" disabled={pg >= pages - 1} onClick={() => setPage(pages - 1)} className={navBtn}><ChevronsRight className="size-4" /></button>
-        </div>
+        {shown.length < list.length && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setLimit((n) => n + 100)} className={moreBtn}>Load 100 more</button>
+            {list.length - shown.length > 100 && <button type="button" onClick={() => setLimit((n) => n + 300)} className={moreBtn}>Load 300 more</button>}
+            <button type="button" onClick={() => setLimit(list.length)} className={moreBtn}>Load all ({nf.format(list.length)})</button>
+          </div>
+        )}
       </div>
 
       <p className="mt-3 text-xs text-muted">

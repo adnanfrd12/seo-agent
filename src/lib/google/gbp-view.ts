@@ -171,3 +171,10 @@ export function bizInfo(r: GbpResource): BizInfo {
     storeCode: str(l?.store_code), mapsUri: str(md.maps_uri), hours: lhours, completeness: null, updatedAt: null,
   };
 }
+
+/** Daily totals as the Performance panel takes them: [date, calls, bookings, directions, website clicks, messages]. */
+export function perfDays(by: Map<string, DayTotals>): [string, number, number, number, number, number][] {
+  return [...by].sort(([a], [b]) => a.localeCompare(b)).map(([d, t]) => [
+    d, t.call_clicks ?? 0, t.bookings ?? 0, t.direction_requests ?? 0, t.website_clicks ?? 0, t.conversations ?? t.messaging_clicks ?? 0,
+  ]);
+}

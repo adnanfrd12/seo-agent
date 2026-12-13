@@ -276,7 +276,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
           <select className={field} value={mode} onChange={(e) => go({ compare: e.target.value === "previous" ? null : e.target.value })}>
             <option value="previous">Previous period</option>
             <option value="year">Same period last year</option>
-            <option value="none">None</option>
+            <option value="none">No comparison</option>
           </select>
         </label>
         <div className="space-y-1 text-xs text-muted">

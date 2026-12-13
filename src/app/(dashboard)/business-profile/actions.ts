@@ -112,3 +112,26 @@ export async function fetchKeywordVolumes(keywords: string[]): Promise<Result> {
     return { ok: false, error: e instanceof BudgetError ? e.message : e instanceof Error ? e.message.slice(0, 200) : "Couldn't fetch search volumes." };
   }
 }
+
+/**
+ * Picks which Business Profile locations belong to the open client (Locations page): a tracked location is synced and
+ * shown on the overview; an untracked one is only hidden, nothing is deleted. Owners and admins of the client only.
+ */
+export async function setLocationTracked(input: { id: string; tracked: boolean }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const parsed = z.object({ id: z.string().uuid(), tracked: z.boolean() }).safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid request." };
+  const { client } = await getSession();
+  if (!client) return { ok: false, error: "Not signed in." };
+  if (!["owner", "admin"].includes(client.role)) return { ok: false, error: "Only owners and admins can change tracked locations." };
+  const admin = createAdminClient();
+  const { data: row } = await admin.from("integration_resources").select("id, client_id, external_id").eq("id", parsed.data.id).eq("provider", "gbp").maybeSingle();
+  if (!row || (row as { client_id: string }).client_id !== client.id) return { ok: false, error: "That location belongs to another client. Switch to it first." };
+  // every record of the same Google location for this client (Google API and Local Brand Manager) moves together
+  const loc = locationIdOf((row as { external_id: string }).external_id);
+  const { data: twins } = await admin.from("integration_resources").select("id, external_id").eq("client_id", client.id).eq("provider", "gbp");
+  const ids = ((twins ?? []) as { id: string; external_id: string }[]).filter((t) => locationIdOf(t.external_id) === loc).map((t) => t.id);
+  const { error } = await admin.from("integration_resources").update({ is_selected: parsed.data.tracked }).in("id", ids.length ? ids : [parsed.data.id]);
+  if (error) return { ok: false, error: "Couldn't save. Try again." };
+  revalidatePath("/business-profile");
+  return { ok: true };
+}

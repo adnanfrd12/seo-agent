@@ -7,7 +7,7 @@ import { SourceNote } from "@/components/dashboard/source";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
-/** Business Profile tab: the latest geo-grid scan of each keyword (up to 3), linking to the Geo-Grid Scans tab. */
+/** Business Profile tab: the latest geo-grid scan of each keyword (up to 3), linking to the GMB Rank Tracker. */
 export async function GeoGridSummary({ supabase, clientId, pending }: { supabase: SupabaseClient; clientId: string; pending?: ReturnType<typeof loadLatestScans> }) {
   // the page may start the read early (pending), in parallel with its headline numbers
   const list = await (pending ?? loadLatestScans(supabase, clientId, 3)).catch(() => []);
@@ -15,12 +15,12 @@ export async function GeoGridSummary({ supabase, clientId, pending }: { supabase
     <section className="mt-6 rounded-[10px] border border-border bg-surface p-4" aria-labelledby="gg-h">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="gg-h" className="flex items-center gap-2 text-base font-semibold"><Grid3x3 className="size-4 text-accent" aria-hidden /> Geo-Grid Scans</h2>
-        <Link href="/geo-grid" className="inline-flex items-center gap-1 text-[13px] font-medium text-secondary hover:text-foreground">Open Geo-Grid Scans <ArrowRight className="size-3.5" aria-hidden /></Link>
+        <Link href="/rank-tracker" className="inline-flex items-center gap-1 text-[13px] font-medium text-secondary hover:text-foreground">Open GMB Rank Tracker <ArrowRight className="size-3.5" aria-hidden /></Link>
       </div>
-      {list.length === 0 ? <p className="text-sm text-muted">No scans yet. Pull a scan, compare scans and set up a monthly re-scan on the Geo-Grid Scans tab.</p> : (
+      {list.length === 0 ? <p className="text-sm text-muted">No scans yet. Run scans and schedule re-scans in the GMB Rank Tracker.</p> : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {list.map((s) => (
-            <Link key={s.id} href="/geo-grid" className="flex items-center gap-3 rounded-lg border border-hairline p-2.5 hover:bg-surface-muted">
+            <Link key={s.id} href="/rank-tracker" className="flex items-center gap-3 rounded-lg border border-hairline p-2.5 hover:bg-surface-muted">
               <MapGrid ranks={s.ranks} center={s.center} radiusMiles={s.radiusMiles} labels={false} className="w-24 shrink-0" />
               <div className="min-w-0 text-sm">
                 <p className="truncate font-semibold" title={s.keyword}>{s.keyword}</p>
