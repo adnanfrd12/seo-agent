@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Building2, Check, ChevronsUpDown, LayoutGrid, Loader2, Plus } from "lucide-react";
 import { createAndSwitchClient, setActiveClient } from "@/app/(dashboard)/client-actions";
 import { cn } from "@/lib/utils";
@@ -20,7 +20,9 @@ export function ClientSwitcher({ clients, activeId, lastSyncedAt }: {
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const root = useRef<HTMLDivElement>(null);
-  const active = clients.find((c) => c.id === activeId) ?? clients[0];
+  // on the All clients page no single client is open
+  const all = usePathname() === "/all-clients";
+  const active = all ? null : clients.find((c) => c.id === activeId) ?? clients[0];
 
   useEffect(() => {
     if (!open) return;
@@ -45,16 +47,16 @@ export function ClientSwitcher({ clients, activeId, lastSyncedAt }: {
   return (
     <div ref={root} className="relative min-w-0">
       <button
-        onClick={() => setOpen((v) => !v)} aria-haspopup="listbox" aria-expanded={open} aria-label={`Client: ${active?.name ?? ""}. Switch client`}
+        onClick={() => setOpen((v) => !v)} aria-haspopup="listbox" aria-expanded={open} aria-label={all ? "All clients. Switch client" : `Client: ${active?.name ?? ""}. Switch client`}
         title={lastSyncedAt ? `Last synced ${lastSyncedAt.replace("T", " ").slice(0, 16)} UTC` : "Not synced yet"}
         className="flex w-full min-w-0 items-center gap-2.5 rounded-lg border border-border bg-surface-sunken px-2.5 py-2 text-left outline-none transition-colors hover:border-border-strong focus-visible:ring-2 focus-visible:ring-accent"
       >
         <span className="grid size-7 shrink-0 place-items-center rounded-md bg-surface-muted text-secondary">
-          {pending ? <Loader2 className="size-3.5 animate-spin" /> : <Building2 className="size-3.5" aria-hidden />}
+          {pending ? <Loader2 className="size-3.5 animate-spin" /> : all ? <LayoutGrid className="size-3.5" aria-hidden /> : <Building2 className="size-3.5" aria-hidden />}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium">{active?.name}</span>
-          <span className="block truncate text-[11px] capitalize text-muted">{active?.role ?? "member"}</span>
+          <span className="block truncate text-[13px] font-medium">{all ? "All clients" : active?.name}</span>
+          <span className="block truncate text-[11px] text-muted">{all ? `${clients.length} clients` : <span className="capitalize">{active?.role ?? "member"}</span>}</span>
         </span>
         <ChevronsUpDown className="size-3.5 shrink-0 text-muted" aria-hidden />
       </button>
@@ -64,9 +66,10 @@ export function ClientSwitcher({ clients, activeId, lastSyncedAt }: {
           {clients.length > 1 && (
             // pinned: every client of the organization on one page
             <div className="border-b border-border p-1">
-              <Link href="/all-clients" onClick={() => setOpen(false)}
+              <Link href="/all-clients" onClick={() => setOpen(false)} aria-current={all ? "page" : undefined}
                 className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] font-medium outline-none hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-accent">
-                <LayoutGrid className="size-4 text-accent" aria-hidden /> All clients overview
+                <LayoutGrid className="size-4 text-accent" aria-hidden /> <span className="flex-1">All clients overview</span>
+                {all && <Check className="size-4 text-accent" aria-hidden />}
               </Link>
             </div>
           )}
@@ -76,7 +79,7 @@ export function ClientSwitcher({ clients, activeId, lastSyncedAt }: {
               <li key={c.id}>
                 <button
                   role="option" aria-selected={c.id === active?.id} disabled={pending}
-                  onClick={() => (c.id === active?.id ? setOpen(false) : run(() => setActiveClient(c.id)))}
+                  onClick={() => (c.id === active?.id ? setOpen(false) : c.id === activeId ? run(async () => ({ ok: true })) : run(() => setActiveClient(c.id)))}
                   className={cn("flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-surface-muted",
                     c.id === active?.id && "font-medium")}
                 >

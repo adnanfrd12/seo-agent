@@ -6,13 +6,15 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { CalendarDays, Check, ChevronDown, Loader2 } from "lucide-react";
 import { NAV_START_EVENT } from "./nav-progress";
 import { resolveRange } from "@/lib/analytics/range";
-import { isRangePath } from "@/lib/analytics/range-paths";
+import { isRangePath, ownRangeDefaults } from "@/lib/analytics/range-paths";
 import { cn } from "@/lib/utils";
 
 const PRESETS = [
   { id: "7", label: "Last 7 days" },
   { id: "30", label: "Last 30 days" },
   { id: "90", label: "Last 90 days" },
+  { id: "180", label: "Last 6 months" },
+  { id: "365", label: "Last 12 months" },
   { id: "month", label: "Last month" },
 ] as const;
 
@@ -51,12 +53,15 @@ export function TopRange({ timeZone, defaultDays }: { timeZone: string; defaultD
   if (!isRangePath(path)) return null;
 
   const get = (k: string) => sp.get(k) ?? undefined;
+  const own = ownRangeDefaults(path);
   // the Overview's executive report defaults to the last complete month
   const range = resolveRange(
-    { range: get("range") ?? (path === "/overview" && !get("start") ? "month" : undefined), start: get("start"), end: get("end") },
+    { range: get("range") ?? (get("start") ? undefined : path === "/overview" ? "month" : own?.range), start: get("start"), end: get("end") },
     timeZone, defaultDays,
   );
-  const compare = sp.get("compare") === "1";
+  // on a page that compares by default, ?compare=0 turns it off
+  const compare = own?.compare ? sp.get("compare") !== "0" : sp.get("compare") === "1";
+  const compareHref = own?.compare ? { compare: compare ? "0" : null } : { compare: compare ? null : "1" };
   const href = (patch: Record<string, string | null>) => {
     const q = new URLSearchParams(sp.toString());
     for (const [k, v] of Object.entries(patch)) { if (v === null) q.delete(k); else q.set(k, v); }
@@ -115,7 +120,7 @@ export function TopRange({ timeZone, defaultDays }: { timeZone: string; defaultD
             </div>
             <button className="h-8 w-full rounded-md border border-border-strong text-[13px] font-medium hover:bg-surface-muted">Apply</button>
           </form>
-          <Link href={href({ compare: compare ? null : "1" })} onClick={() => go(href({ compare: compare ? null : "1" }))} role="switch" aria-checked={compare}
+          <Link href={href(compareHref)} onClick={() => go(href(compareHref))} role="switch" aria-checked={compare}
             className="mt-1.5 flex items-center justify-between rounded-md border-t border-hairline px-2.5 pb-1.5 pt-2.5 text-[13px] hover:bg-surface-muted">
             Compare with previous period
             <span className={cn("relative h-4 w-7 rounded-full transition-colors", compare ? "bg-accent" : "bg-border-strong")}>

@@ -7,6 +7,7 @@ import { ChevronDown, LayoutGrid, Loader2, Rows3, Search } from "lucide-react";
 import { setActiveClient } from "@/app/(dashboard)/client-actions";
 import { cn } from "@/lib/utils";
 import {
+  SOURCE_DEFAULTS,
   RANGES, SOURCES, SOURCE_IDS, change, fmtValue, sumBase,
   type Base, type ClientSeries, type CompareMode, type MetricDef, type SourceId,
 } from "@/lib/portfolio/metrics";
@@ -115,10 +116,10 @@ function Spark({ points, lines, height = 64, compareLabel }: { points: Point[]; 
             <p key={d.metric.key} className="flex items-center gap-1.5 tabular-nums">
               {!one && <span className="inline-block size-2 shrink-0 rounded-full" style={{ background: d.color }} aria-hidden />}
               <span className="text-muted">{d.metric.label}:</span> {fmtValue(d.cur[h], d.metric.fmt)}
-              <span className="ml-1 inline-flex items-center gap-1 text-muted">
+              {compareLabel && <span className="ml-1 inline-flex items-center gap-1 text-muted">
                 {!one && <svg width="12" height="4" aria-hidden><line x1="0" y1="2" x2="12" y2="2" stroke={d.prevColor} strokeWidth="2" strokeDasharray="3 2" /></svg>}
                 {compareLabel.toLowerCase()} {fmtValue(d.prev[h], d.metric.fmt)}
-              </span>
+              </span>}
             </p>
           ))}
         </div>
@@ -191,7 +192,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
   const metric = picked[0] ?? def.metrics[0];
   const lines: Line[] = def.metrics.map((m, i) => ({ metric: m, color: LINE[i % LINE.length], prevColor: LINE_PREV[i % LINE_PREV.length] })).filter((l) => chosen.includes(l.metric.key));
   const toggle = (key: string) => setChosen(chosen.includes(key) ? (chosen.length > 1 ? chosen.filter((k) => k !== key) : chosen) : [...chosen, key]);
-  const [gran, setGran] = useState<Gran>(rangeKey === "90" || rangeKey === "custom" ? "week" : "day");
+  const [gran, setGran] = useState<Gran>(SOURCE_DEFAULTS[source].gran);
   const [view, setView] = useState<"grid" | "table">("grid");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -200,6 +201,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
   const [opening, setOpening] = useState<string | null>(null);
   const [pending, start_] = useTransition();
   const compareLabel = mode === "year" ? "Year before" : "Previous period";
+  const comparing = mode !== "none";
 
   const go = (patch: Record<string, string | null>) => {
     const q = new URLSearchParams(sp.toString());
@@ -214,7 +216,11 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
     });
   };
 
-  const rows: Row[] = useMemo(() => series.map((s) => ({ s, points: bucket(s, gran), totals: { cur: sumBase(s.cur), prev: sumBase(s.prev) } })), [series, gran]);
+  // "None": the earlier period is left out everywhere (no dotted line, no change)
+  const rows: Row[] = useMemo(() => series.map((raw) => {
+    const s = comparing ? raw : { ...raw, prev: raw.prev.map(() => null) };
+    return { s, points: bucket(s, gran), totals: { cur: sumBase(s.cur), prev: sumBase(s.prev) } };
+  }), [series, gran, comparing]);
   // ~55 rows: filtered and sorted on each render (the React Compiler memoizes it)
   const shown = (() => {
     const q = query.trim().toLowerCase();
@@ -267,9 +273,10 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
         )}
         <label className="space-y-1 text-xs text-muted">
           <span className="block">Compare with</span>
-          <select className={field} value={mode} onChange={(e) => go({ compare: e.target.value === "year" ? "year" : null })}>
+          <select className={field} value={mode} onChange={(e) => go({ compare: e.target.value === "previous" ? null : e.target.value })}>
             <option value="previous">Previous period</option>
             <option value="year">Same period last year</option>
+            <option value="none">None</option>
           </select>
         </label>
         <div className="space-y-1 text-xs text-muted">
@@ -281,7 +288,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
           </div>
         </div>
         {pending && <Loader2 className="mb-2 size-4 animate-spin text-muted" aria-label="Loading" />}
-        <p className="mb-1.5 ml-auto text-xs text-muted">{fmtDay(start)} – {fmtDay(end)}, {end.slice(0, 4)} · dotted line: {compareLabel.toLowerCase()}</p>
+        <p className="mb-1.5 ml-auto text-xs text-muted">{fmtDay(start)} – {fmtDay(end)}, {end.slice(0, 4)}{comparing ? ` · dotted line: ${compareLabel.toLowerCase()}` : ""}</p>
       </div>
 
       {/* metric, search, filter, sort, view */}
@@ -294,8 +301,9 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
         <MetricPicker metrics={def.metrics} chosen={chosen} onToggle={toggle} />
         <select className={field} aria-label="Filter" value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
           <option value="all">All clients</option>
-          <option value="up">Improving</option>
-          <option value="down">Declining</option>
+          {/* improving / declining need a comparison */}
+          <option value="up" disabled={!comparing}>Improving</option>
+          <option value="down" disabled={!comparing}>Declining</option>
           <option value="none">No data</option>
         </select>
         <select className={field} aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
@@ -316,7 +324,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
         <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {shown.map((r) => (
             <li key={r.s.id} className="min-w-0 rounded-[10px] border border-border bg-surface">
-              <button type="button" onClick={() => open(r.s.id, r.s.connected ? def.href : "/integrations")} disabled={pending}
+              <button type="button" onClick={() => open(r.s.id, "/overview")} disabled={pending}
                 className="flex w-full min-w-0 items-center justify-between gap-2 rounded-t-[10px] border-b border-hairline px-4 py-2.5 text-left outline-none hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-accent">
                 <span className="truncate text-sm font-semibold" title={r.s.name}>{r.s.name}</span>
                 {opening === r.s.id ? <Loader2 className="size-3.5 shrink-0 animate-spin text-muted" /> : !r.s.connected && <span className="shrink-0 text-xs text-muted">Not connected</span>}
@@ -327,19 +335,20 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
                   const on = chosen.includes(m.key);
                   return (
                     <button key={m.key} type="button" onClick={() => toggle(m.key)} aria-pressed={on}
-                      title={`${compareLabel}: ${fmtValue(p, m.fmt)}. ${on ? (chosen.length > 1 ? "Click to remove from the chart" : "") : "Click to add to the chart"}`}
+                      title={`${comparing ? `${compareLabel}: ${fmtValue(p, m.fmt)}. ` : ""}${on ? (chosen.length > 1 ? "Click to remove from the chart" : "") : "Click to add to the chart"}`}
                       className={cn("min-w-0 rounded-md px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent", on && "bg-surface-muted")}>
                       <span className="flex items-center gap-1 truncate text-[11px] text-muted">
                         {on && lines.length > 1 && <span className="inline-block size-1.5 shrink-0 rounded-full" style={{ background: LINE[i % LINE.length] }} aria-hidden />}{m.label}
                       </span>
                       <span className="block text-sm font-semibold tabular-nums">{fmtValue(c, m.fmt, true)}</span>
-                      <Delta v={change(c, p)} lower={m.lower} />
+                      {comparing && <Delta v={change(c, p)} lower={m.lower} />}
                     </button>
                   );
                 })}
               </div>
-              <div className="px-4 pb-3 pt-2">
-                {r.s.connected || r.totals.cur ? <Spark points={r.points} lines={lines} compareLabel={compareLabel} /> : <p className="py-5 text-center text-xs text-muted">{def.label} isn&apos;t connected for this client.</p>}
+              {/* the chart opens the client too (the name above is the keyboard-reachable control) */}
+              <div className="cursor-pointer px-4 pb-3 pt-2" onClick={() => { if (!pending) open(r.s.id, "/overview"); }}>
+                {r.s.connected || r.totals.cur ? <Spark points={r.points} lines={lines} compareLabel={comparing ? compareLabel : ""} /> : <p className="py-5 text-center text-xs text-muted">{def.label} isn&apos;t connected for this client.</p>}
               </div>
             </li>
           ))}
@@ -358,7 +367,7 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
               {shown.map((r) => (
                 <tr key={r.s.id} className="border-b border-hairline last:border-0 hover:bg-surface-muted/50">
                   <td className="max-w-64 px-4 py-2">
-                    <button type="button" onClick={() => open(r.s.id, r.s.connected ? def.href : "/integrations")} disabled={pending}
+                    <button type="button" onClick={() => open(r.s.id, "/overview")} disabled={pending}
                       className="truncate text-left font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent" title={r.s.name}>{r.s.name}</button>
                     {!r.s.connected && <span className="block text-xs text-muted">Not connected</span>}
                   </td>
@@ -367,11 +376,11 @@ export function PortfolioView({ source, series, start, end, mode, rangeKey, acti
                     return (
                       <td key={m.key} className="px-3 py-2 text-right tabular-nums">
                         <span className="block">{fmtValue(c, m.fmt)}</span>
-                        <Delta v={change(c, p)} lower={m.lower} />
+                        {comparing && <Delta v={change(c, p)} lower={m.lower} />}
                       </td>
                     );
                   })}
-                  <td className="px-4 py-2">{r.totals.cur ? <Spark points={r.points} lines={lines} height={32} compareLabel={compareLabel} /> : <span className="text-xs text-muted">—</span>}</td>
+                  <td className="px-4 py-2">{r.totals.cur ? <Spark points={r.points} lines={lines} height={32} compareLabel={comparing ? compareLabel : ""} /> : <span className="text-xs text-muted">—</span>}</td>
                 </tr>
               ))}
             </tbody>

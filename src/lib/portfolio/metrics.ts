@@ -90,9 +90,18 @@ export const RANGES = [
   { key: "14", label: "14 days", days: 14 },
   { key: "28", label: "28 days", days: 28 },
   { key: "90", label: "3 months", days: 90 },
+  { key: "180", label: "6 months", days: 180 },
+  { key: "365", label: "12 months", days: 365 },
 ] as const;
 
-export type CompareMode = "previous" | "year";
+/** "none": no comparison (no dotted line, no change against an earlier period). */
+export type CompareMode = "previous" | "year" | "none";
+
+/** Each tab opens on these unless the URL says otherwise. Business Profile is read month by month over a year. */
+export const SOURCE_DEFAULTS: Record<SourceId, { range: string; gran: "day" | "week" | "month" }> = {
+  gsc: { range: "90", gran: "day" }, ga4: { range: "90", gran: "day" }, gbp: { range: "365", gran: "month" },
+  bing: { range: "90", gran: "day" }, clarity: { range: "90", gran: "day" },
+};
 
 export function sumBase(rows: (Base | null)[]): Base | null {
   let any = false;

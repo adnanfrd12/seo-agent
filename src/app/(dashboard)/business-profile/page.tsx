@@ -8,6 +8,7 @@ import { Highlights } from "@/components/dashboard/highlights";
 import { TabHeader } from "@/components/dashboard/tab-header";
 import { movement, pickHighlights } from "@/lib/overview/highlights";
 import { RangeSelector } from "@/components/dashboard/range-selector";
+import { ChartGroup, ChartGroupSwitch } from "@/components/charts/chart-group";
 import { getSession } from "@/lib/analytics/client-context";
 import { fmtInt, fmtPercent, toNum } from "@/lib/analytics/format";
 import { resolveRange } from "@/lib/analytics/range";
@@ -49,8 +50,9 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
   const { client } = await getSession();
   if (!client) return null;
   const sp = await searchParams;
-  const range = resolveRange({ range: first(sp.range), start: first(sp.start), end: first(sp.end) }, client.timezone, client.defaultRangeDays);
-  const compare = first(sp.compare) === "1";
+  // Business Profile opens on the last 12 months compared with the 12 before (see ownRangeDefaults)
+  const range = resolveRange({ range: first(sp.range) ?? (first(sp.start) ? undefined : "365"), start: first(sp.start), end: first(sp.end) }, client.timezone, client.defaultRangeDays);
+  const compare = first(sp.compare) !== "0";
   const title = "Google Business Profile";
 
   // independent of the location scope: started now, awaited with the page's data
@@ -222,6 +224,8 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
   const picked = sLocs.find((l) => l.id === scope.gbpPick?.id) ?? (sLocs.length === 1 ? sLocs[0] : null);
 
   return (
+    // every chart on the page follows one Day / Week / Month choice, monthly to start with
+    <ChartGroup initial="month">
     <SourceScope src={gbpLabel}>
       {header}
       <RangeSelector path={PATH} sp={sp} range={range} />
@@ -258,8 +262,9 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
         {impressions ? ` · ${fmtPercent(actions / impressions, 2)} of profile views` : ""}
       </p>
 
-      <div className="mt-6">
-        <TrendChart title="Actions per day" source={gbpLabel} seriesLabel="Actions" variant="line" color="var(--foreground)" data={actionsPerDay}
+      <ChartGroupSwitch className="mt-6 justify-end" />
+      <div className="mt-2">
+        <TrendChart title="Actions over time" source={gbpLabel} seriesLabel="Actions" variant="line" color="var(--foreground)" data={actionsPerDay}
           marker={recentFrom ? { from: recentFrom, label: "Latest days, may still change" } : undefined} />
       </div>
 
@@ -304,5 +309,6 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
       {more}
       <AiScreenTools screen="business-profile" />
     </SourceScope>
+    </ChartGroup>
   );
 }

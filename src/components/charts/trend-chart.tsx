@@ -7,6 +7,7 @@ import {
   Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { ChartTypeToggle, type ChartKind } from "./chart-type-toggle";
+import { bucketKey, bucketLabel, groupPoints, useChartGroup } from "./chart-group";
 
 export interface TrendPoint {
   date: string;
@@ -33,7 +34,7 @@ const shortDate = (iso: string) =>
  * Chart, table and empty states share one fixed height, so toggling never shifts the layout.
  */
 export function TrendChart({
-  title, data, format = "int", seriesLabel, previousLabel = "Previous period", reverseY = false, toolbar, source, sourceKind,
+  title, data: daily, format = "int", seriesLabel, previousLabel = "Previous period", reverseY = false, toolbar, source, sourceKind,
   variant, color = "var(--series)", compact = false, marker,
 }: {
   title: string;
@@ -58,6 +59,12 @@ export function TrendChart({
 }) {
   const [table, setTable] = useState(false);
   const id = useId();
+  // inside a ChartGroup (Business Profile) the days are added up into weeks or months; rates are averaged
+  const group = useChartGroup();
+  const grouped = group != null && group !== "day" && daily.length > 0;
+  const data: TrendPoint[] = grouped ? groupPoints(daily, group, format !== "int") : daily;
+  const markFrom = marker && grouped ? bucketKey(marker.from, group, daily[0].date) : marker?.from;
+  const label = (d: string) => (grouped ? bucketLabel(d, group) : shortDate(d));
   const hasPrev = data.some((d) => d.previous != null);
   const [userKind, setUserKind] = useState<ChartKind | null>(null);
   const baseKind: TrendVariant = variant ?? (format === "int" ? "bar" : "line");
@@ -117,7 +124,7 @@ export function TrendChart({
             <tbody>
               {data.map((d) => (
                 <tr key={d.date} className="border-t border-hairline">
-                  <td className="py-1">{d.date}</td>
+                  <td className="py-1">{grouped ? label(d.date) : d.date}</td>
                   <td className="py-1 text-right tabular-nums">{fmtTrend(d.value, format)}</td>
                   {hasPrev && <td className="py-1 text-right tabular-nums">{fmtTrend(d.previous, format)}</td>}
                 </tr>
@@ -136,11 +143,11 @@ export function TrendChart({
                 </linearGradient>
               </defs>
               <CartesianGrid stroke="var(--hairline)" vertical={false} />
-              {marker && data.some((d) => d.date >= marker.from) && (
-                <ReferenceArea x1={marker.from} x2={data[data.length - 1].date} fill="var(--foreground)" fillOpacity={0.07} ifOverflow="extendDomain" />
+              {marker && markFrom && data.some((d) => d.date >= markFrom) && (
+                <ReferenceArea x1={markFrom} x2={data[data.length - 1].date} fill="var(--foreground)" fillOpacity={0.07} ifOverflow="extendDomain" />
               )}
               <XAxis
-                dataKey="date" tickFormatter={shortDate} tick={{ fill: "var(--faint)", fontSize: 11 }}
+                dataKey="date" tickFormatter={(d: string) => (grouped && group === "month" ? bucketLabel(d, "month") : shortDate(d))} tick={{ fill: "var(--faint)", fontSize: 11 }}
                 tickLine={false} axisLine={false} minTickGap={40} tickMargin={8}
               />
               <YAxis
@@ -155,7 +162,7 @@ export function TrendChart({
                   boxShadow: "0 12px 32px -12px rgb(0 0 0 / 0.25)", padding: "8px 10px",
                 }}
                 labelStyle={{ color: "var(--muted)", marginBottom: 4 }}
-                labelFormatter={(l) => shortDate(String(l))}
+                labelFormatter={(l) => label(String(l))}
                 formatter={(v, name) => [fmtTrend(typeof v === "number" ? v : null, format), name === "previous" ? previousLabel : seriesLabel]}
               />
               {hasPrev && (

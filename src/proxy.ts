@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { isRangePath } from "@/lib/analytics/range-paths";
+import { isRangePath, ownRangeDefaults } from "@/lib/analytics/range-paths";
 
 /** Same name as PATH_HEADER in lib/analytics/client-context.ts (not imported: that module is server-only). */
 const PATH_HEADER = "x-sa-path";
@@ -30,7 +30,7 @@ function savedRange(raw: string | undefined): URLSearchParams | null {
     const p = new URLSearchParams(decodeURIComponent(raw));
     const out = new URLSearchParams();
     const range = p.get("range"), start = p.get("start"), end = p.get("end");
-    if (range && ["7", "30", "90", "month"].includes(range)) out.set("range", range);
+    if (range && ["7", "30", "90", "180", "365", "month"].includes(range)) out.set("range", range);
     else if (start && end && ISO_DATE.test(start) && ISO_DATE.test(end) && start <= end) { out.set("start", start); out.set("end", end); }
     else return null;
     if (p.get("compare") === "1") out.set("compare", "1");
@@ -97,7 +97,7 @@ export async function proxy(request: NextRequest) {
 
   // restore the remembered date range on date-driven pages opened without one
   const q = request.nextUrl.searchParams;
-  if (request.method === "GET" && isRangePath(path) && !q.has("range") && !q.has("start") && !q.has("end")) {
+  if (request.method === "GET" && isRangePath(path) && !ownRangeDefaults(path) && !q.has("range") && !q.has("start") && !q.has("end")) {
     const saved = savedRange(request.cookies.get(RANGE_COOKIE)?.value);
     if (saved) {
       const url = request.nextUrl.clone();

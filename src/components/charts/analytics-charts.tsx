@@ -5,6 +5,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { cat } from "@/lib/charts/colors";
 import { cn } from "@/lib/utils";
 import { Donut, Legend, Panel } from "./ai-charts";
+import { bucketKey, bucketLabel, useChartGroup } from "./chart-group";
 
 /**
  * Charts for the analytics tabs (GA4, Search Console, Business Profile, Bing, Clarity, Overview).
@@ -42,19 +43,22 @@ export interface TimeKey { key: string; label: string }
  * Several counts that add up, per day or per week (e.g. calls + directions + website clicks). Weekly
  * buckets start on the first day of the data so a 90-day range stays readable.
  */
-export function StackedTimeBars({ title, sub, keys, data, valueLabel, bucket = "day" }: {
-  title: string; sub?: string; keys: TimeKey[]; data: ({ date: string } & Record<string, number | string | null>)[]; valueLabel: string; bucket?: "day" | "week";
+export function StackedTimeBars({ title, sub, keys, data, valueLabel, bucket: given = "day" }: {
+  title: string; sub?: string; keys: TimeKey[]; data: ({ date: string } & Record<string, number | string | null>)[]; valueLabel: string; bucket?: "day" | "week" | "month";
 }) {
-  const rows = bucket === "day" ? data : data.reduce<typeof data>((out, d, i) => {
-    if (i % 7 === 0) out.push({ date: d.date });
+  // inside a ChartGroup (Business Profile) the page's Day / Week / Month choice wins
+  const bucket = useChartGroup() ?? given;
+  const rows = bucket === "day" || data.length === 0 ? data : data.reduce<typeof data>((out, d) => {
+    const k = bucketKey(d.date, bucket, data[0].date);
+    if (out[out.length - 1]?.date !== k) out.push({ date: k });
     const w = out[out.length - 1];
-    for (const k of keys) w[k.key] = (Number(w[k.key]) || 0) + (Number(d[k.key]) || 0);
+    for (const key of keys) w[key.key] = (Number(w[key.key]) || 0) + (Number(d[key.key]) || 0);
     return out;
   }, []);
   const colored = keys.map((k, i) => ({ ...k, color: cat(i) }));
   const total = rows.reduce((a, r) => a + keys.reduce((s, k) => s + (Number(r[k.key]) || 0), 0), 0);
   return (
-    <Panel title={title} sub={sub} right={<span className="text-xs text-muted">{valueLabel}{bucket === "week" ? " · weekly" : ""}</span>}>
+    <Panel title={title} sub={sub} right={<span className="text-xs text-muted">{valueLabel}{bucket === "week" ? " · weekly" : bucket === "month" ? " · monthly" : ""}</span>}>
       {total === 0 ? <p className="grid h-56 place-items-center text-sm text-muted">Nothing recorded in this period.</p> : (
         <>
           <Legend items={colored} />
@@ -62,10 +66,10 @@ export function StackedTimeBars({ title, sub, keys, data, valueLabel, bucket = "
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={rows} margin={{ top: 4, right: 4, bottom: 0, left: -12 }}>
                 <CartesianGrid vertical={false} stroke="var(--hairline)" />
-                <XAxis dataKey="date" tickFormatter={shortDate} tick={{ fontSize: 11, fill: "var(--muted)" }} tickLine={false} axisLine={{ stroke: "var(--border)" }} minTickGap={20} />
+                <XAxis dataKey="date" tickFormatter={(d: string) => (bucket === "month" ? bucketLabel(d, "month") : shortDate(d))} tick={{ fontSize: 11, fill: "var(--muted)" }} tickLine={false} axisLine={{ stroke: "var(--border)" }} minTickGap={20} />
                 <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickLine={false} axisLine={false} width={40} allowDecimals={false} />
                 <Tooltip cursor={{ fill: "var(--surface-muted)" }} contentStyle={tipStyle}
-                  labelFormatter={(d) => (bucket === "week" ? `Week of ${shortDate(String(d))}` : shortDate(String(d)))}
+                  labelFormatter={(d) => bucketLabel(String(d), bucket)}
                   formatter={(v, name) => [nf.format(Number(v) || 0), colored.find((k) => k.key === name)?.label ?? String(name)]} />
                 {colored.map((k, i) => (
                   <Bar key={k.key} dataKey={k.key} stackId="s" fill={k.color} isAnimationActive={false} maxBarSize={28}

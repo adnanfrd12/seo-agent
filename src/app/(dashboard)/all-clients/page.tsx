@@ -5,7 +5,7 @@ import { shiftDays, todayIn } from "@/lib/analytics/range";
 import { first, type SearchParams } from "@/lib/analytics/url";
 import { memo } from "@/lib/memo";
 import { loadPortfolio } from "@/lib/portfolio/data";
-import { RANGES, SOURCE_IDS, type CompareMode, type SourceId } from "@/lib/portfolio/metrics";
+import { RANGES, SOURCE_DEFAULTS, SOURCE_IDS, type CompareMode, type SourceId } from "@/lib/portfolio/metrics";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const metadata = { title: "All clients" };
@@ -22,12 +22,14 @@ export default async function AllClientsPage({ searchParams }: { searchParams: P
   if (!client) return null;
   const sp = await searchParams;
   const source: SourceId = (SOURCE_IDS as readonly string[]).includes(first(sp.src) ?? "") ? (first(sp.src) as SourceId) : "gsc";
-  const mode: CompareMode = first(sp.compare) === "year" ? "year" : "previous";
+  const cmp = first(sp.compare);
+  const mode: CompareMode = cmp === "year" ? "year" : cmp === "none" ? "none" : "previous";
 
   // the latest complete day in the organization's time zone (today's data is never complete)
   const tz = client.timezone ?? "UTC";
   const last = shiftDays(todayIn(tz), -1);
-  const rangeKey = first(sp.range) ?? "28";
+  // each tab has its own default period (Business Profile: a year)
+  const rangeKey = first(sp.range) ?? SOURCE_DEFAULTS[source].range;
   let start: string, end: string;
   const cs = first(sp.start), ce = first(sp.end);
   if (rangeKey === "custom" && cs && ce && ISO.test(cs) && ISO.test(ce) && cs <= ce) {
@@ -36,7 +38,7 @@ export default async function AllClientsPage({ searchParams }: { searchParams: P
     // at most a year on one screen
     if (Date.parse(end) - Date.parse(start) > 366 * 86_400_000) start = shiftDays(end, -365);
   } else {
-    const days = RANGES.find((r) => r.key === rangeKey)?.days ?? 28;
+    const days = RANGES.find((r) => r.key === rangeKey)?.days ?? Number(SOURCE_DEFAULTS[source].range);
     end = last;
     start = shiftDays(last, -(days - 1));
   }
@@ -56,7 +58,8 @@ export default async function AllClientsPage({ searchParams }: { searchParams: P
     <>
       <PageHeader title="All clients" description={`Every client of ${organization?.name ?? "this organization"} side by side, from the data already synced. Open a card to switch to that client.`} />
       {data ? (
-        <PortfolioView source={source} series={data.series} start={start} end={end} mode={mode}
+        // keyed by tab: each tab starts on its own grouping
+        <PortfolioView key={source} source={source} series={data.series} start={start} end={end} mode={mode}
           rangeKey={RANGES.some((r) => r.key === rangeKey) ? rangeKey : "custom"} activeClientId={client.id} />
       ) : (
         <p role="alert" className="rounded-lg bg-negative-soft p-3 text-sm text-negative">Could not load the clients&apos; data. Please try again.</p>

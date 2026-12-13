@@ -3,7 +3,7 @@ const DAY = 86_400_000;
 export interface DateRangeSel {
   start: string;
   end: string;
-  preset: "7" | "30" | "90" | "month" | "custom";
+  preset: "7" | "30" | "90" | "180" | "365" | "month" | "custom";
   days: number;
 }
 
@@ -11,6 +11,8 @@ export interface DateRangeSel {
 export const MAX_RANGE_DAYS = 3653;
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
+/** The fixed periods (in days) a page can be opened on with ?range=. */
+export const RANGE_PRESETS: readonly string[] = ["7", "30", "90", "180", "365"];
 const valid = (s: string | undefined): s is string => !!s && ISO.test(s) && !Number.isNaN(Date.parse(s));
 
 export function todayIn(timeZone: string): string {
@@ -44,7 +46,7 @@ export function resolveRange(
   if (sp.range === "month" || (!sp.range && String(defaultDays) === "month")) {
     return { ...monthRange(previousMonth(todayIn(timeZone))), preset: "month" };
   }
-  const preset = (["7", "30", "90"].includes(sp.range ?? "") ? sp.range : String(defaultDays)) as "7" | "30" | "90";
+  const preset = (RANGE_PRESETS.includes(sp.range ?? "") ? sp.range : String(defaultDays)) as "7" | "30" | "90" | "180" | "365";
   const days = Number(preset);
   return { start: shiftDays(yesterday, -(days - 1)), end: yesterday, preset, days };
 }

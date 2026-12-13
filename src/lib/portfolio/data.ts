@@ -17,6 +17,7 @@ type Win = { start: string; end: string };
 export function windows(start: string, end: string, mode: CompareMode): { cur: Win; prev: Win; days: number } {
   const days = Math.round((Date.parse(end) - Date.parse(start)) / 86_400_000) + 1;
   // year over year: the same calendar dates a year earlier
+  // "none" reads no earlier period: the previous window is still worked out but never shown
   const back = (iso: string) => (mode === "year" ? `${Number(iso.slice(0, 4)) - 1}${iso.slice(4)}`.replace(/-02-29$/, "-02-28") : shiftDays(iso, -days));
   return { cur: { start, end }, prev: { start: back(start), end: mode === "year" ? back(end) : shiftDays(start, -1) }, days };
 }

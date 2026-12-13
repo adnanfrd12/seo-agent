@@ -7,7 +7,7 @@ import { ChevronDown, Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-reac
 import { useBrandFavicon } from "@/components/org/branding/use-brand-favicon";
 import { NAV } from "@/lib/analytics/nav";
 import { filterNav } from "@/lib/org/pages";
-import { isRangePath } from "@/lib/analytics/range-paths";
+import { isRangePath, ownRangeDefaults } from "@/lib/analytics/range-paths";
 import type { ShellBrand } from "@/lib/org/branding-theme";
 import { RANGE_EVENT, savedRangeQuery } from "./range-memory";
 import { useActiveSection } from "./section-spy";
@@ -54,7 +54,7 @@ function NavList({ collapsed, onNavigate, enabledPages }: { collapsed: boolean; 
   const openRaw = useSyncExternalStore(subscribeOpen, readOpen, () => "{}");
   const openMap = (() => { try { return JSON.parse(openRaw) as Record<string, string>; } catch { return {}; } })();
   const rangeQs = useSyncExternalStore(subscribeRange, readRange, () => "");
-  const to = (href: string) => { const [path, hash] = href.split("#"); return `${rangeQs && isRangePath(path) ? `${path}?${rangeQs}` : path}${hash ? `#${hash}` : ""}`; };
+  const to = (href: string) => { const [path, hash] = href.split("#"); return `${rangeQs && isRangePath(path) && !ownRangeDefaults(path) ? `${path}?${rangeQs}` : path}${hash ? `#${hash}` : ""}`; };
   // the section of a long page that is on screen (its sub-tab is highlighted)
   const spy = useActiveSection();
   return (
