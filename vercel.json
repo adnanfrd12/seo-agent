@@ -60,10 +60,6 @@
     {
       "path": "/api/cron/rank-tracker",
       "schedule": "0 17 * * *"
-    },
-    {
-      "path": "/api/cron/rank-tracker?sweep=1",
-      "schedule": "*/5 * * * *"
     }
   ]
 }
