@@ -36,13 +36,15 @@ function loadMaps(key: string): Promise<any> {
 /** the colour of land on the road map: shown before the tiles load and in gaps while zooming, instead of Google's grey */
 const LAND = "#eef0ea";
 
-export interface MapDot { lat: number; lng: number; bg: string; text: string; label: string; faded?: boolean; title?: string }
+export interface MapDot { lat: number; lng: number; bg: string; text: string; label: string; faded?: boolean; title?: string; /** outline colour (error points) */ ring?: string }
 
 export function GMap({
-  apiKey, center, dots, selected, onDot, onMapClick, polygon, drawing, onCenterMove, selectBox, onSelectBox, fitKey, className, business, hidePin, fitPad, controls, children,
+  apiKey, center, dots, selected, onDot, onDotMenu, onMapClick, polygon, drawing, onCenterMove, selectBox, onSelectBox, fitKey, className, business, hidePin, fitPad, controls, children,
 }: {
   apiKey: string | null; center: { lat: number; lng: number } | null; dots: MapDot[]; selected?: number | null;
   onDot?: (i: number, shift: boolean) => void; onMapClick?: (lat: number, lng: number) => void;
+  /** right-click on a dot: x and y are relative to the map's box */
+  onDotMenu?: (i: number, x: number, y: number) => void;
   polygon?: [number, number][] | null; drawing?: boolean; onCenterMove?: (lat: number, lng: number) => void;
   /** drag on the map draws a box (turning points off), instead of panning */
   selectBox?: boolean; onSelectBox?: (b: { north: number; south: number; east: number; west: number }) => void;
@@ -61,8 +63,8 @@ export function GMap({
   const markers = useRef<any[]>([]);
   const pin = useRef<any>(null);
   const poly = useRef<any>(null);
-  const handlers = useRef({ onDot, onMapClick, onCenterMove, onSelectBox, drawing, selectBox });
-  useEffect(() => { handlers.current = { onDot, onMapClick, onCenterMove, onSelectBox, drawing, selectBox }; });
+  const handlers = useRef({ onDot, onDotMenu, onMapClick, onCenterMove, onSelectBox, drawing, selectBox });
+  useEffect(() => { handlers.current = { onDot, onDotMenu, onMapClick, onCenterMove, onSelectBox, drawing, selectBox }; });
   const [error, setError] = useState<string | null>(apiKey ? null : "Add the Google Maps API key (Settings → Integrations → Google Maps Platform) to show the interactive map.");
   const [ready, setReady] = useState(false);
   // the map stays hidden behind a soft placeholder until its first tiles are drawn, so the grey Google canvas never shows
@@ -116,10 +118,17 @@ export function GMap({
     markers.current = dots.map((d, i) => {
       const m = new google.maps.Marker({
         map: map.current, position: { lat: d.lat, lng: d.lng }, title: d.title, zIndex: selected === i ? 1000 : 10 + i, optimized: true,
-        icon: { path: google.maps.SymbolPath.CIRCLE, scale: selected === i ? scale + 3 : scale, fillColor: d.bg, fillOpacity: d.faded ? 0.35 : 1, strokeColor: selected === i ? "#2563eb" : "#ffffff", strokeWeight: selected === i ? 3 : 1.5 },
+        icon: { path: google.maps.SymbolPath.CIRCLE, scale: selected === i ? scale + 3 : scale, fillColor: d.bg, fillOpacity: d.faded ? 0.35 : 1, strokeColor: selected === i ? "#2563eb" : d.ring ?? "#ffffff", strokeWeight: selected === i ? 3 : d.ring ? 2.5 : 1.5 },
         label: d.label && scale >= 7 ? { text: d.label, color: d.faded ? "#64748b" : d.text, fontSize: `${Math.max(9, Math.round(scale * 0.85))}px`, fontWeight: "600" } : null,
       });
       m.addListener("click", (e: any) => handlers.current.onDot?.(i, !!e?.domEvent?.shiftKey));
+      m.addListener("contextmenu", (e: any) => {
+        const ev = e?.domEvent as MouseEvent | undefined;
+        if (!ev || !handlers.current.onDotMenu) return;
+        ev.preventDefault?.();
+        const box = wrap.current?.getBoundingClientRect();
+        handlers.current.onDotMenu(i, ev.clientX - (box?.left ?? 0), ev.clientY - (box?.top ?? 0));
+      });
       return m;
     });
   }, [ready, dots, selected, zoomLevel]);

@@ -62,7 +62,7 @@ export function PointMap({ points, ranks, labels = true, center, selected, onPoi
         return (
           <Tag key={i} {...(onPoint ? { type: "button" as const, onClick: () => onPoint(i), "aria-label": `Point ${i + 1}: ${text}` } : {})}
             className={cn("absolute grid -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full font-semibold leading-none tabular-nums shadow-[0_1px_2px_rgba(0,0,0,.35)] ring-1 ring-white/80", onPoint && "transition-transform hover:z-10 hover:scale-125", selected === i && "z-10 ring-[3px] ring-[#2563eb]")}
-            style={{ left: `${fx(p.x)}%`, top: `${fx(p.y)}%`, width: `${size}cqw`, height: `${size}cqw`, background: col.bg, color: col.text, fontSize: labels ? `${size * 0.42}cqw` : 0 }}>
+            style={{ left: `${fx(p.x)}%`, top: `${fx(p.y)}%`, width: `${size}cqw`, height: `${size}cqw`, background: col.bg, color: col.text, fontSize: labels ? `${size * 0.42}cqw` : 0, ...("ring" in col && col.ring ? { boxShadow: `inset 0 0 0 1.5px ${col.ring}` } : {}) }}>
             {labels ? text : null}
           </Tag>
         );
@@ -74,10 +74,10 @@ export function PointMap({ points, ranks, labels = true, center, selected, onPoi
 
 /** The colour legend under a map. */
 export function DotLegend({ className }: { className?: string }) {
-  const items: [string, number | null | -1][] = [["1", 1], ["2", 2], ["3", 3], ["4", 4], ["5", 5], ["6", 6], ["7", 7], ["8", 8], ["9–20", 9], ["20+ not found", null], ["Not searched", -1]];
+  const items: [string, number | null | -1][] = [["1", 1], ["2", 2], ["3", 3], ["4", 4], ["5", 5], ["6", 6], ["7", 7], ["8", 8], ["9–20", 9], ["20+ not found", null], ["E error, retry available", -1]];
   return (
     <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-secondary", className)}>
-      {items.map(([l, r]) => <span key={l} className="inline-flex items-center gap-1"><span className="size-2.5 rounded-full" style={{ background: dotColor(r as number | null).bg }} />{l}</span>)}
+      {items.map(([l, r]) => <span key={l} className="inline-flex items-center gap-1"><span className="size-2.5 rounded-full" style={{ background: dotColor(r as number | null).bg, boxShadow: dotColor(r as number | null).ring ? `inset 0 0 0 1.5px ${dotColor(r as number | null).ring}` : undefined }} />{l}</span>)}
     </div>
   );
 }

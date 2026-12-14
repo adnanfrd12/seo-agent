@@ -58,7 +58,7 @@ export function CompareView({ d, apiKey }: { d: Detail; canEdit: boolean; apiKey
           </div>}
         </Menu>
         <label className="inline-flex items-center gap-2 text-sm text-secondary"><Switch on={deltas} onChange={setDeltas} />Show change at each point</label>
-        <button type="button" onClick={() => downloadCsv(`compare-${kw}`, [["Point", "Latitude", "Longitude", ...runs.map((r) => fmtDate(r.at))], ...(base?.config.points ?? []).map((p, i) => [i + 1, p.lat, p.lng, ...runs.map((r) => { const x = res(r.id)?.ranks[i]; return x == null ? "20+" : x === -1 ? "not searched" : x; })])])} className={cn(ctl, "ml-auto inline-flex items-center gap-1.5")}><Download className="size-4" />CSV</button>
+        <button type="button" onClick={() => downloadCsv(`compare-${kw}`, [["Point", "Latitude", "Longitude", ...runs.map((r) => fmtDate(r.at))], ...(base?.config.points ?? []).map((p, i) => [i + 1, p.lat, p.lng, ...runs.map((r) => { const x = res(r.id)?.ranks[i]; return x == null ? "20+" : x === -1 ? "error" : x; })])])} className={cn(ctl, "ml-auto inline-flex items-center gap-1.5")}><Download className="size-4" />CSV</button>
       </div>
 
       {/* business */}

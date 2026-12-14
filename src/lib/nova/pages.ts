@@ -73,9 +73,9 @@ export const TOOL_PAGES: Record<string, readonly string[]> = {
   run_site_checks: ["/technical-seo"],
   get_local_seo_results: ["/local-seo"],
   run_local_seo: ["/local-seo"],
-  get_geo_grid_scans: ["/geo-grid"],
-  run_geo_grid_scan: ["/geo-grid"],
-  manage_geo_grid_schedule: ["/geo-grid"],
+  get_geo_grid_scans: ["/rank-tracker"], // Geo-Grid Scans now live under the GMB Rank Tracker
+  run_geo_grid_scan: ["/rank-tracker"],
+  manage_geo_grid_schedule: ["/rank-tracker"],
   get_toolkit_results: ["/toolkit"],
   run_toolkit_tool: ["/toolkit"],
   sync_seosignalx: ["/seosignalx"],

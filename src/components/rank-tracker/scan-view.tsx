@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Columns2, Copy, Download, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Layers, Link2, ListChecks, Loader2, MapPin, MoreHorizontal, Play, Plus, RefreshCw, Repeat, Search, Settings2, Share2, Table2, Target, Trash2, Trophy, Users } from "lucide-react";
-import { addKeywordsAction, cancelRunAction, competitorsAction, deleteRunsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, runDataAction, spotAction, syncLbmAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
+import { addKeywordsAction, cancelRunAction, competitorsAction, deleteKeywordRunAction, deleteRunsAction, retryErrorsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, runDataAction, spotAction, syncLbmAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote, SourceScope } from "@/components/dashboard/source";
 import type { Detail, ResultInfo, RunData, RunInfo } from "@/lib/rank-tracker/load";
-import { distanceM, dotColor, dotText, fmtDist, freqLabel, LISTS, pointDelta, pointMetrics, type List, type Unit } from "@/lib/rank-tracker/shared";
+import { distanceM, dotColor, dotText, fmtDist, freqLabel, LISTS, mapsHereUrl, pointDelta, pointMetrics, searchHereUrl, searchZoom, trendChange, trendPoints, type List, type Unit } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
 import { gridGif, gridPng, LineChart } from "./charts";
 import { GMap, type MapDot } from "./gmap";
@@ -67,13 +67,20 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
   const askedKw = sp.get("kw");
   const firstKw = (askedKw && d.keywords.some((k) => k.id === askedKw) ? askedKw : null) ?? d.keywords.find((k) => d.results.some((r) => r.keywordId === k.id))?.id ?? d.keywords[0]?.id ?? null;
   const [kw, setKw] = useState<string | null>(firstKw);
-  const [list, setList] = useState<List>("maps");
+  // Local Finder is the list closest to what searchers see (Maps only lists businesses inside the visible map area)
+  const [list, setList] = useState<List>(s.lists.includes("finder") || d.results.some((r) => r.list === "finder") ? "finder" : "maps");
   const runsFor = useMemo(() => doneRuns.filter((r) => index.has(`${r.id}|${kw}|${list}`)), [doneRuns, index, kw, list]);
   const [runId, setRunId] = useState<string | null>(null);
   const [cmpId, setCmpId] = useState<string | null | undefined>(undefined);
   const run = runsFor.find((r) => r.id === runId) ?? runsFor[0] ?? null;
   const cmp = cmpId === null ? null : runsFor.find((r) => r.id === cmpId) ?? runsFor[runsFor.indexOf(run!) + 1] ?? null;
   const [delRuns, setDelRuns] = useState<string[] | null>(null);
+  // deleting one keyword's run from Scan history (soft, with a 10-second Undo)
+  const [delKw, setDelKw] = useState<{ runId: string; at: string } | null>(null);
+  const [undo, setUndo] = useState<{ runId: string; kwId: string; label: string } | null>(null);
+  useEffect(() => { if (!undo) return; const t = setTimeout(() => setUndo(null), 10_000); return () => clearTimeout(t); }, [undo]);
+  // right-click on a map point: search from here
+  const [menu, setMenu] = useState<{ i: number; x: number; y: number; check?: string | null } | null>(null);
   const [below, setBelow] = useState<"history" | "compare">("history");
   const [adding, setAdding] = useState(false);
   const [addText, setAddText] = useState("");
@@ -200,15 +207,18 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
 
   const cur = res(run?.id);
   const prev = res(cmp?.id);
-  const pts = run?.config.points ?? [];
-  const ranks = showing?.ranks ?? cur?.ranks ?? [];
-  const delta = showDelta && cmp && run ? pointDelta(cmp.config.points, prev?.ranks ?? [], pts, cur?.ranks ?? []) : null;
-  const dots: MapDot[] = pts.map((p, i) => {
+  const pts = useMemo(() => run?.config.points ?? [], [run]);
+  const ranks = useMemo(() => showing?.ranks ?? cur?.ranks ?? [], [showing, cur]);
+  const delta = useMemo(() => (showDelta && cmp && run ? pointDelta(cmp.config.points, prev?.ranks ?? [], pts, cur?.ranks ?? []) : null), [showDelta, cmp, run, prev, pts, cur]);
+  // the same dots object until something on the map changes, so the map doesn't redraw every dot (and flicker) on each click
+  const dots: MapDot[] = useMemo(() => pts.map((p, i) => {
     if (delta) { const v = delta[i]; return { lat: p.lat, lng: p.lng, bg: v == null ? "#cbd5e1" : v > 0 ? "#16a34a" : v < 0 ? "#dc2626" : "#94a3b8", text: "#fff", label: v == null ? "–" : v > 0 ? `+${v}` : String(v), title: "Change vs the compared run" }; }
     const c = dotColor(ranks[i]);
-    return { lat: p.lat, lng: p.lng, bg: c.bg, text: c.text, label: numbers ? dotText(ranks[i]) : "", title: `Rank ${dotText(ranks[i])} · ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` };
-  });
+    return { lat: p.lat, lng: p.lng, bg: c.bg, text: c.text, ring: c.ring, label: numbers || ranks[i] === -1 ? dotText(ranks[i]) : "", title: ranks[i] === -1 ? `Error: no answer at this point (click for details) · ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : `Rank ${dotText(ranks[i])} · ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` };
+  }), [pts, delta, ranks, numbers]);
   const m = cur ? pointMetrics(cur.ranks) : null;
+  // the run's answers at this keyword's points: a rank, not in the top 20, or an error (never counted as a rank)
+  const tally = cur && !cur.lite ? { ranked: cur.ranks.filter((r) => typeof r === "number" && r >= 1 && r <= 20).length, none: cur.ranks.filter((r) => r == null || (typeof r === "number" && r > 20)).length, errors: cur.ranks.filter((r) => r === -1).length, total: cur.ranks.length } : null;
   const kwName = d.keywords.find((k) => k.id === kw)?.keyword ?? cur?.keyword ?? "";
   const cfg = run?.config;
   const unit = (s.unit as Unit) ?? "mi";
@@ -217,7 +227,9 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
     const rs = doneRuns.map((r) => res(r.id, k.id)).filter(Boolean) as ResultInfo[];
     const last = rs[0] ?? null, before = rs[1] ?? null;
     const lastRun = last ? doneRuns.find((r) => r.id === last.runId) : null;
-    return { k, last, before, at: lastRun?.at ?? null, hist: [...rs].reverse().slice(-24), cfg: lastRun?.config ?? null };
+    const hist = [...rs].reverse().slice(-24);
+    const meta = hist.map((h) => { const r = doneRuns.find((x) => x.id === h.runId); return { at: r?.at ?? "", partial: r?.status === "partial" || h.ranks.includes(-1) }; });
+    return { k, last, before, at: lastRun?.at ?? null, hist, meta, cfg: lastRun?.config ?? null };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [d.keywords, doneRuns, list, index]);
   const kwRows = useMemo(() => allRows.filter((r) => r.k.keyword.toLowerCase().includes(kwQ.toLowerCase())).sort((a, b) => kwSort === "name" ? a.k.keyword.localeCompare(b.k.keyword) : ((kwSort === "worst" ? -1 : 1) * ((a.last?.agr ?? 99) - (b.last?.agr ?? 99)))), [allRows, kwQ, kwSort]);
@@ -229,7 +241,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
   const listLabel = LISTS.find((l) => l.id === list)!.label;
   const region = s.location_code === 2840 || /\bUSA?$/.test((s.business.address ?? "").trim()) ? "US" : s.location_code ? String(s.location_code) : "—";
   const tz = s.schedule?.timezone;
-  const mapCsv = () => cur && downloadCsv(`${s.name}-${kwName}-${list}-${run ? run.at.slice(0, 10) : ""}`, [["Point", "Latitude", "Longitude", "Rank (blank = not in top 20)"], ...pts.map((p, i) => [i + 1, p.lat, p.lng, cur.ranks[i] === -1 ? "not searched" : cur.ranks[i] ?? ""])]);
+  const mapCsv = () => cur && downloadCsv(`${s.name}-${kwName}-${list}-${run ? run.at.slice(0, 10) : ""}`, [["Point", "Latitude", "Longitude", "Rank (blank = not in top 20)"], ...pts.map((p, i) => [i + 1, p.lat, p.lng, cur.ranks[i] === -1 ? "error" : cur.ranks[i] ?? ""])]);
   const allCsv = () => downloadCsv(`${s.name}-all-results`, [["Run", "Keyword", "List", "AGR", "ATGR", "SoLV %", "Top 3", "Top 10", "Top 20", "Searched"], ...d.results.map((r) => [doneRuns.find((x) => x.id === r.runId)?.at ?? r.runId, r.keyword, r.list, r.agr, r.atgr, r.solv, r.top3, r.top10, r.top20, r.searched])]);
   const mapPng = () => cur && run && gridPng(`${s.business.name}: ${kwName}`, `${listLabel} · ${fmtDate(run.at, true)} · AGR ${m?.agr ?? "—"} · ATGR ${m?.atgr ?? "—"} · SoLV ${m?.solv ?? "—"}%`, pts, cur.ranks, `${s.name}-${kwName}-${run.at.slice(0, 10)}`).then((ok) => !ok && setMsg({ ok: false, text: "The browser blocked the map image; try again." }));
   const gif = (n: number) => {
@@ -380,6 +392,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
                 </div>
                 <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5">
                   {canEdit && <button type="button" title="Run now" aria-label="Run now" disabled={busy || !!active} onClick={() => runNow()} className={cn(tbtn, "bg-accent-soft text-accent hover:bg-accent-soft")}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}</button>}
+                  {canEdit && !lbm && kw && <button type="button" title={`Run only "${kwName}" now (${listLabel}), after showing the cost`} aria-label="Run this keyword now" disabled={busy || !!active} onClick={() => runNow({ keywordIds: [kw], lists: [list], ask: true })} className={cn(tbtn, "whitespace-nowrap")}><RefreshCw className="size-3.5" />This keyword</button>}
                   <button type="button" title="Map picture (PNG)" aria-label="Map picture (PNG)" disabled={!cur || !!cur.lite || !!run?.lite} onClick={mapPng} className={tbtn}><FileImage className="size-3.5" /></button>
                   <button type="button" title="This map's points (CSV)" aria-label="This map's points (CSV)" disabled={!cur || !!cur.lite || !!run?.lite} onClick={mapCsv} className={tbtn}><FileSpreadsheet className="size-3.5" /></button>
                   <Menu label="GIF" align="left" className={tbtn} trigger={<><Film className="size-3.5" /><ChevronDown className="size-3" /></>}>
@@ -465,18 +478,52 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
 
           {/* right: the map with its toolbar and info box, then the runs */}
           <section className="min-w-0">
+            {run && cur && !cur.lite && tally && !showing && (
+              <div className={cn("mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-2 text-[13px]",
+                run.error && tally.errors ? "bg-negative-soft text-negative" : tally.errors ? "bg-warn-soft text-warn" : "bg-positive-soft text-positive")}>
+                <span className="font-medium">{run.error && tally.errors ? run.error : tally.errors ? `Partial: ${tally.total - tally.errors} done, ${tally.errors} error${tally.errors === 1 ? "" : "s"}` : `Complete: ${tally.total} / ${tally.total} points answered`}</span>
+                <span className="text-secondary">{tally.ranked} ranked · {tally.none} not in the top 20 · {tally.errors} error{tally.errors === 1 ? "" : "s"}{tally.errors ? " (left out of AGR, ATGR and SoLV)" : ""}</span>
+                {tally.errors > 0 && canEdit && !lbm && <button type="button" disabled={busy || !!active} onClick={() => act(() => retryErrorsAction(run.id, { keywordId: kw, list }))} className="ml-auto h-7 rounded-md bg-foreground px-2.5 text-xs font-medium text-surface disabled:opacity-40">Retry errors</button>}
+              </div>
+            )}
+            {list === "maps" && cur && !showing && (
+              <p className="mb-2 rounded-lg border border-border bg-surface px-3 py-2 text-[12px] text-secondary">
+                Google Maps lists only the businesses inside the visible map area at each point ({searchZoom("maps", cfg?.zoom ?? 14)}z), so points far from the business often show 20+ even where it ranks well in search.
+                Local Finder (Google&apos;s &quot;More places&quot; list, what tools like SEO Utils read) is closer to what searchers see.{d.results.some((r) => r.list === "finder" && r.keywordId === kw) ? <button type="button" onClick={() => { setList("finder"); setRunId(null); setCmpId(undefined); }} className="ml-1 font-medium text-accent">Show Local Finder</button> : canEdit && !lbm && kw ? <button type="button" disabled={busy || !!active} onClick={() => runNow({ keywordIds: [kw], lists: ["finder"], ask: true })} className="ml-1 font-medium text-accent disabled:opacity-40">Run this keyword in Local Finder</button> : null}
+              </p>
+            )}
             <div className={cn("@container relative h-[min(64vh,600px)] min-h-[400px] overflow-hidden border border-border bg-surface", doneRuns.length ? "rounded-t-xl" : "rounded-xl")}>
               {!showing && (run?.lite || cur?.lite) ? (
                 <div className="grid h-full place-items-center p-6 text-center text-sm text-secondary"><div><Loader2 className="mx-auto mb-2 size-5 animate-spin" />Loading this run&apos;s map…</div></div>
               ) : cur || showing ? (
-                <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} hidePin={!pinOn} controls fitPad={narrow ? { top: 16, bottom: 16, left: 12, right: 12 } : { top: 24, bottom: 76, left: 24, right: 24 }} onDot={(i) => { setPoint(i); setTab("spot"); }}
+                <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} hidePin={!pinOn} controls fitPad={narrow ? { top: 16, bottom: 16, left: 12, right: 12 } : { top: 24, bottom: 76, left: 24, right: 24 }} onDot={(i) => { setMenu(null); setPoint(i); setTab("spot"); }}
+                  onDotMenu={(i, x, y) => {
+                    setMenu({ i, x, y });
+                    const idx = pts[i]?.idx;
+                    if (run && kw && idx != null) spotAction(run.id, kw, list, idx).then((r) => { if (r.ok) setMenu((mm) => (mm && mm.i === i ? { ...mm, check: r.spot?.checkUrl ?? null } : mm)); });
+                  }}
                   fitKey={`${run?.id}-${pts.length}`} className="absolute inset-0" />
               ) : (
                 <div className="grid h-full place-items-center p-6 text-center text-sm text-secondary">
                   {active ? <div><Loader2 className="mx-auto mb-2 size-5 animate-spin" />The first run is in progress. Results appear here when it finishes (Normal speed: about 5 minutes, up to 45).</div>
-                    : d.keywords.length ? <div>No results for this keyword and list yet.{canEdit && <button type="button" onClick={() => runNow()} className="ml-1 font-semibold text-accent">Run now</button>}</div> : "Add keywords to start tracking."}
+                    : d.keywords.length ? <div>No results for this keyword in {listLabel} yet.{canEdit && !lbm && kw && <button type="button" onClick={() => runNow({ keywordIds: [kw], lists: [list], ask: true })} className="ml-1 font-semibold text-accent">Run this keyword in {listLabel}</button>}</div> : "Add keywords to start tracking."}
                 </div>
               )}
+              {menu && pts[menu.i] && (() => {
+                const p = pts[menu.i], zoom = searchZoom(list, cfg?.zoom ?? 14);
+                const copy = (text: string, what: string) => navigator.clipboard?.writeText(text).then(() => setMsg({ ok: true, text: `${what} copied.` }), () => setMsg({ ok: false, text }));
+                const item = "block w-full px-3 py-1.5 text-left text-[13px] hover:bg-surface-muted disabled:opacity-40";
+                return (
+                  <div role="menu" aria-label="Search from this point" className="absolute z-20 w-72 rounded-lg border border-border bg-surface py-1 shadow-lg" style={{ left: Math.max(8, Math.min(menu.x, 9999)), top: menu.y }} onMouseLeave={() => setMenu(null)}>
+                    <p className="px-3 pb-1 pt-0.5 text-[11px] text-muted">Point {menu.i + 1} · {dotText(ranks[menu.i])}</p>
+                    <button role="menuitem" type="button" className={item} onClick={() => { window.open(searchHereUrl(kwName, p.lat, p.lng, Date.now()), "_blank", "noopener,noreferrer"); setMenu(null); }}>Search from here (Google Search)</button>
+                    <a role="menuitem" className={item} href={list === "maps" && menu.check ? menu.check : mapsHereUrl(kwName, p.lat, p.lng, zoom)} target="_blank" rel="noreferrer" onClick={() => setMenu(null)}>Maps view, then press Search this area</a>
+                    <button role="menuitem" type="button" className={item} disabled={!menu.check} onClick={() => { copy(menu.check!, "DataForSEO check URL"); setMenu(null); }}>{menu.check === undefined ? "Copy DataForSEO check URL (loading…)" : menu.check ? "Copy DataForSEO check URL" : "Copy DataForSEO check URL (not stored for this run)"}</button>
+                    <button role="menuitem" type="button" className={item} onClick={() => { copy(`${p.lat}, ${p.lng}, ${zoom}z`, "Coordinates"); setMenu(null); }}>Copy coordinates</button>
+                    <p className="mt-1 border-t border-hairline px-3 pt-1.5 text-[11px] leading-snug text-muted">Open in a private window, signed out of Google, with location blocked for google.com. If the page footer or the results show another country, the check is not valid. Local Finder and Maps are different lists; compare the one the run used ({listLabel}).</p>
+                  </div>
+                );
+              })()}
               {showing && (
                 <div className="absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-surface/95 px-3 py-1 text-xs shadow">
                   Showing <b className="max-w-56 truncate">{showing.name}</b>
@@ -493,6 +540,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
                 <div className="absolute bottom-2 left-2 z-10 hidden sm:flex max-w-[calc(100%-5rem)] @5xl:max-w-[calc(100%-30rem)] flex-wrap items-stretch divide-x divide-hairline rounded-lg border border-border bg-surface/95 text-[11px] shadow-sm backdrop-blur">
                   <Info label="Created" value={run ? fmtZoned(run.at, tz) : "—"} />
                   <Info label="Google region" value={region} />
+                  <Info label="List" value={list === "pack" ? listLabel : `${listLabel}, ${searchZoom(list, cfg.zoom)}z`} />
                   <Info label="Grid" value={`${cfg.size}×${cfg.size}, ${fmtDist(cfg.spacingM, unit)}`} />
                   <Info label="AGR" value={m?.agr?.toFixed(2) ?? "—"} />
                   <Info label="ATGR" value={m?.atgr?.toFixed(2) ?? "—"} />
@@ -505,6 +553,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
                 <div className="grid grid-cols-3 sm:hidden flex-wrap items-stretch divide-x divide-y divide-hairline rounded-lg border border-border bg-surface text-[11px]">
                 <Info label="Created" value={run ? fmtZoned(run.at, tz) : "—"} />
                 <Info label="Google region" value={region} />
+                <Info label="List" value={list === "pack" ? listLabel : `${listLabel}, ${searchZoom(list, cfg.zoom)}z`} />
                 <Info label="Grid" value={`${cfg.size}×${cfg.size}, ${fmtDist(cfg.spacingM, unit)}`} />
                 <Info label="AGR" value={m?.agr?.toFixed(2) ?? "—"} />
                 <Info label="ATGR" value={m?.atgr?.toFixed(2) ?? "—"} />
@@ -519,9 +568,27 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
                 <div className="flex flex-wrap items-center gap-2 border-b border-hairline px-3 pt-2">
                   {(["history", "compare"] as const).map((t) => <button key={t} type="button" onClick={() => setBelow(t)} className={cn("-mb-px border-b-2 px-2.5 pb-2 pt-1 text-[13px] font-medium", below === t ? "border-accent text-accent" : "border-transparent text-secondary hover:text-foreground")}>{t === "history" ? "Scan history" : <>Comparison{picked.length > 0 && <span className="ml-1 rounded bg-accent-soft px-1 text-[11px] text-accent">{picked.length}</span>}</>}</button>)}
                   <select value={list} onChange={(e) => { setList(e.target.value as List); setRunId(null); setCmpId(undefined); }} className="mb-1.5 ml-auto h-7 rounded-md border border-border bg-surface px-1.5 text-[12px] font-medium" aria-label="Result set">
-                    {LISTS.map((l) => <option key={l.id} value={l.id} disabled={!s.lists.includes(l.id) && !d.results.some((r) => r.list === l.id)}>{l.label}</option>)}
+                    {LISTS.map((l) => <option key={l.id} value={l.id} disabled={lbm && !d.results.some((r) => r.list === l.id)}>{l.label}{!s.lists.includes(l.id) && !d.results.some((r) => r.list === l.id) ? " (not run yet)" : ""}</option>)}
                   </select>
                 </div>
+                {delKw && kw && (
+                  <div className="flex flex-wrap items-center gap-2 border-b border-hairline bg-negative-soft px-3 py-2 text-[13px]">
+                    <span>Delete the {fmtDate(delKw.at, true)} run of &apos;{kwName}&apos;? Other keywords and other runs are not affected.</span>
+                    <button type="button" className="h-7 rounded-md bg-negative px-3 text-xs font-medium text-white" onClick={() => {
+                      const x = delKw, kwId = kw, label = `the ${fmtDate(x.at, true)} run of '${kwName}'`;
+                      setDelKw(null); setPicked(picked.filter((p) => p !== x.runId)); if (run?.id === x.runId) setRunId(null); setCmpId(undefined);
+                      setMsg(null);
+                      start(async () => { const r = await deleteKeywordRunAction(x.runId, kwId); if (!r.ok) setMsg({ ok: false, text: r.error }); else { setUndo({ runId: x.runId, kwId, label }); router.refresh(); } });
+                    }}>Delete</button>
+                    <button type="button" className="h-7 rounded-md border border-border bg-surface px-3 text-xs" onClick={() => setDelKw(null)}>Cancel</button>
+                  </div>
+                )}
+                {undo && (
+                  <div className="flex flex-wrap items-center gap-2 border-b border-hairline bg-surface-muted px-3 py-2 text-[13px]">
+                    <span>Deleted {undo.label}.</span>
+                    <button type="button" className="h-7 rounded-md border border-border bg-surface px-3 text-xs font-medium" onClick={() => { const u = undo; setUndo(null); act(() => deleteKeywordRunAction(u.runId, u.kwId, true)); }}>Undo</button>
+                  </div>
+                )}
                 {delRuns && (
                   <div className="flex flex-wrap items-center gap-2 border-b border-hairline bg-negative-soft px-3 py-2 text-[13px]">
                     <span>Delete {delRuns.length === 1 ? `the run of ${fmtDate(d.runs.find((r) => r.id === delRuns[0])?.at, true)}` : `${delRuns.length} runs`} for every keyword? Its map, ranks and competitors are removed for good. This can&apos;t be undone.</span>
@@ -545,7 +612,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
                                 <p className="text-[10.5px] leading-tight text-secondary">Avg: {x?.agr?.toFixed(2) ?? "—"}</p>
                               </button>
                               <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-1.5 top-1.5 size-3.5 rounded-sm bg-surface accent-[var(--accent)]" />
-                              {canEdit && <button type="button" onClick={() => setDelRuns([r.id])} title="Delete this run" aria-label={`Delete the run of ${fmtDate(r.at, true)}`} className="absolute left-1.5 top-1.5 grid size-5 place-items-center rounded-md border border-border bg-surface/95 text-secondary opacity-0 shadow-sm transition-opacity hover:text-negative focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"><Trash2 className="size-3.5" /></button>}
+                              {canEdit && <button type="button" onClick={() => setDelKw({ runId: r.id, at: r.at })} title="Delete this keyword's run" aria-label={`Delete the run of ${fmtDate(r.at, true)}`} className="absolute left-1.5 top-1.5 grid size-5 place-items-center rounded-md border border-border bg-surface/95 text-secondary opacity-0 shadow-sm transition-opacity hover:text-negative focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"><Trash2 className="size-3.5" /></button>}
                             </div>
                           );
                         })}
@@ -601,7 +668,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
 }
 
 type Metric = "agr" | "atgr" | "solv";
-type KwRow = { k: { id: string; keyword: string; tracking: boolean }; last: ResultInfo | null; before: ResultInfo | null; at: string | null; hist: ResultInfo[]; cfg: RunInfo["config"] | null };
+type KwRow = { k: { id: string; keyword: string; tracking: boolean }; last: ResultInfo | null; before: ResultInfo | null; at: string | null; hist: ResultInfo[]; meta: { at: string; partial: boolean }[]; cfg: RunInfo["config"] | null };
 
 /** One search term: date, keyword, AGR / ATGR / SOLV switch, the value with its change and average, and its trend. */
 function TermCard({ row, on, metric, setMetric, onPick }: { row: KwRow; on: boolean; metric: Metric; setMetric: (m: Metric) => void; onPick: () => void }) {
@@ -632,41 +699,41 @@ function TermCard({ row, on, metric, setMetric, onPick }: { row: KwRow; on: bool
           {diff != null && Math.abs(diff) >= 0.005 && <span className={cn("text-[11px] font-medium tabular-nums", better ? "text-positive" : "text-negative")}>{diff > 0 ? "▲" : "▼"}{metric === "solv" ? `${Math.abs(diff).toFixed(0)}%` : Math.abs(diff).toFixed(2)}</span>}
           {avg != null && <span className="text-[11px] text-muted">avg {fmt(avg)}</span>}
         </p>
-        {vals.length >= 2 || !last || !cfg ? <AreaSpark values={hist.map((h) => h[metric])} invert={metric !== "solv"} label={`${metric.toUpperCase()} over ${vals.length} runs`} /> : <>
-          <AreaSpark values={byDistance(cfg, last.ranks, metric)} invert={metric !== "solv"} label={`${metric.toUpperCase()} by distance from the business, centre to edge (1 run)`} />
-          <p className="text-[10px] text-faint">By distance from the business · over time from the 2nd run</p>
-        </>}
+        <TrendSpark metric={metric} points={trendPoints(hist.map((h, i) => ({ at: row.meta[i]?.at ?? "", value: h[metric], partial: !!row.meta[i]?.partial })))} />
       </div>
     </li>
   );
 }
 
-/** The filled trend under a search term (lower ranks drawn higher). */
-/** One run's metric ring by ring, from the business outwards (points grouped by their distance from the centre in grid steps). */
-function byDistance(cfg: NonNullable<KwRow["cfg"]>, ranks: (number | null)[], metric: Metric): (number | null)[] {
-  const step = cfg.spacingM || 1, rings: (number | null)[][] = [];
-  cfg.points.forEach((p, i) => { const k = Math.round(distanceM(cfg.center, p) / step); (rings[k] ??= []).push(ranks[i] ?? null); });
-  return rings.filter(Boolean).map((r) => pointMetrics(r)[metric] ?? null);
-}
-
-function AreaSpark({ values, invert, label }: { values: (number | null)[]; invert: boolean; label?: string }) {
-  const v = values.map((x, i) => [i, x] as const).filter((p): p is readonly [number, number] => p[1] != null);
-  const W = 260, H = 34;
-  if (!v.length) return <p className="mt-1.5 h-[34px] text-[11px] leading-[34px] text-faint">No runs yet</p>;
-  if (v.length === 1) return (
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="mt-1.5 h-[34px] w-full" aria-label="1 run so far"><title>1 run so far</title>
-      <rect x={0} y={H / 2} width={W} height={H / 2} fill="#14b8a6" fillOpacity={0.15} />
-      <line x1={0} x2={W} y1={H / 2} y2={H / 2} stroke="#14b8a6" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
-  const ys = v.map((p) => p[1]), min = Math.min(...ys), max = Math.max(...ys), span = max - min || 1, n = values.length - 1 || 1;
-  const xy = v.map(([i, y]) => [(i / n) * W, invert ? 3 + ((y - min) / span) * (H - 6) : H - 3 - ((y - min) / span) * (H - 6)] as const);
-  const line = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+/**
+ * The trend under a search term: one dot per run, oldest left, newest right (ranks drawn upside down, so rank 1 is at
+ * the top). Hover a dot for its date, value and change. Partial runs (some points failed) are hollow.
+ */
+function TrendSpark({ metric, points }: { metric: Metric; points: ReturnType<typeof trendPoints> }) {
+  const { fmtDate } = useDates();
+  const W = 260, H = 38, P = 5;
+  const fmt = (v: number) => (metric === "solv" ? `${v.toFixed(0)}%` : v.toFixed(2));
+  const name = metric.toUpperCase();
+  if (!points.length) return <p className="mt-1.5 h-[38px] text-[11px] leading-[38px] text-faint">No runs yet</p>;
+  const ys = points.map((p) => p.value);
+  const lo = metric === "solv" ? 0 : Math.min(...ys), hi = metric === "solv" ? 100 : Math.max(...ys), span = hi - lo || 1;
+  const x = (i: number) => (points.length === 1 ? W / 2 : P + (i / (points.length - 1)) * (W - 2 * P));
+  const y = (v: number) => (metric === "solv" ? H - P - ((v - lo) / span) * (H - 2 * P) : P + ((v - lo) / span) * (H - 2 * P)) + (span === 1 && hi === lo ? (H / 2 - P) : 0);
+  const tip = (p: (typeof points)[number]) => `${fmtDate(p.at, true)}${p.partial ? " (partial)" : ""}\n${name} ${fmt(p.value)}${p.prev != null ? `, previous ${fmt(p.prev)}, ${trendChange(metric, p.value, p.prev)}` : ""}`;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="mt-1.5 h-[34px] w-full" role="img" aria-label={label}>{label && <title>{label}</title>}
-      <polygon points={`${xy[0][0]},${H} ${line} ${xy[xy.length - 1][0]},${H}`} fill="#14b8a6" fillOpacity={0.15} />
-      <polyline points={line} fill="none" stroke="#14b8a6" strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-    </svg>
+    <div className="mt-1.5">
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-[38px] w-full overflow-visible" role="img" aria-label={`${name} over ${points.length} run${points.length === 1 ? "" : "s"}`}>
+        {points.length > 1 && <polyline points={points.map((p, i) => `${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(" ")} fill="none" stroke="#14b8a6" strokeWidth={1.5} strokeLinejoin="round" />}
+        {points.map((p, i) => (
+          <g key={`${p.at}-${i}`}>
+            <circle cx={x(i)} cy={y(p.value)} r={3.2} style={{ fill: p.partial ? "var(--surface, #fff)" : "#14b8a6" }} stroke="#14b8a6" strokeWidth={1.5} />
+            {/* a wider invisible target so the hover text is easy to reach */}
+            <circle cx={x(i)} cy={y(p.value)} r={9} fill="transparent"><title>{tip(p)}</title></circle>
+          </g>
+        ))}
+      </svg>
+      {points.length === 1 && <p className="text-[10px] text-faint">First run. The trend appears from the second run.</p>}
+    </div>
   );
 }
 

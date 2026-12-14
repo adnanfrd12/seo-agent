@@ -18,9 +18,9 @@ export const GRID_SIZES = [3, 5, 7, 9, 11, 13, 15, 17, 19, 21] as const;
 export const MAX_POINTS = 441;
 export const MAX_KEYWORDS = 200;
 export const LISTS: { id: List; label: string; short: string; help: string }[] = [
-  { id: "maps", label: "Google Maps", short: "Maps", help: "The list a searcher sees in the Google Maps app. Always tracked." },
+  { id: "finder", label: "Local Finder", short: "Finder", help: "Google's \"More places\" list behind the local pack, top 20: what searchers see and what tools like SEO Utils track. Recommended." },
+  { id: "maps", label: "Google Maps", short: "Maps", help: "The Google Maps app's list. It only lists businesses inside the visible map area, so points far from the business often show 20+." },
   { id: "pack", label: "Local Pack", short: "Pack", help: "The three businesses on the Google Search results page. Shows if you're in the pack at each point." },
-  { id: "finder", label: "Local Finder", short: "Finder", help: "The longer \"More places\" list behind the pack, top 20." },
 ];
 export const FREQS: { id: Freq; label: string }[] = [
   { id: "once", label: "One time" }, { id: "daily", label: "Daily" }, { id: "weekly", label: "Weekly" },
@@ -36,6 +36,10 @@ export const freqLabel = (f: Freq | undefined) => FREQS.find((x) => x.id === f)?
 export const PRICE_PER_SERP = 0.0006;
 export const PRIORITY_X: Record<Priority, number> = { normal: 1, high: 2 };
 export const DEPTH: Record<List, number> = { maps: 20, pack: 10, finder: 20 };
+/** New scans search at this zoom; every run of a scan uses the scan's one zoom, so runs stay comparable. */
+export const DEFAULT_ZOOM = 14;
+/** The zoom sent with each search: Local Finder takes 12z-16z, Maps 12z-17z (DataForSEO's own defaults, 9z and 17z, are too wide / too tight). */
+export const searchZoom = (list: List, zoom: number) => Math.round(Math.min(list === "finder" ? 16 : 17, Math.max(12, zoom || DEFAULT_ZOOM)));
 export const SERPS: Record<List, number> = { maps: 1, pack: 1, finder: 2 };
 export const pricePerCheck = (list: List, p: Priority) => PRICE_PER_SERP * SERPS[list] * PRIORITY_X[p];
 /** above this estimate a run asks for confirmation */
@@ -139,8 +143,9 @@ export function pointMetrics(ranks: (number | null)[]): PointMetrics {
 export { NOT_FOUND };
 
 /** Dot colours, matched to the LBM geogrid: one colour per rank 1-8, red for 9-20, slate for not found. White numbers. */
-export function dotColor(rank: number | null | undefined): { bg: string; text: string } {
-  if (rank === -1 || rank === undefined) return { bg: "#cbd5e1", text: "#475569" };
+export function dotColor(rank: number | null | undefined): { bg: string; text: string; ring?: string } {
+  if (rank === -1) return { bg: "#ffffff", text: "#dc2626", ring: "#dc2626" }; // the search failed: an error, never a rank
+  if (rank === undefined) return { bg: "#cbd5e1", text: "#475569" };
   if (rank == null || rank > 20) return { bg: "#5f6b80", text: "#ffffff" };
   const r = Math.max(1, Math.round(rank));
   if (r === 1) return { bg: "#018300", text: "#ffffff" };
@@ -156,8 +161,9 @@ export function dotColor(rank: number | null | undefined): { bg: string; text: s
 export const DOT_LEGEND: { label: string; rank: number | null }[] = [
   { label: "1", rank: 1 }, { label: "2", rank: 2 }, { label: "3", rank: 3 }, { label: "4", rank: 4 }, { label: "5", rank: 5 },
   { label: "6", rank: 6 }, { label: "7", rank: 7 }, { label: "8", rank: 8 }, { label: "9–20", rank: 9 }, { label: "20+", rank: null },
+  { label: "E error, retry available", rank: -1 },
 ];
-export const dotText = (r: number | null | undefined) => (r === -1 || r === undefined ? "–" : r == null || r > 20 ? "20+" : String(r));
+export const dotText = (r: number | null | undefined) => (r === -1 ? "E" : r === undefined ? "–" : r == null || r > 20 ? "20+" : String(r));
 /** a rank pill colour for averages */
 export function avgTone(v: number | null): string {
   if (v == null) return "bg-surface-muted text-muted";
@@ -274,3 +280,73 @@ export function pointDelta(a: { lat: number; lng: number }[], ra: (number | null
 
 /** Normalised business name for matching when there is no id */
 export const normName = (s: string) => s.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(/\b(llc|inc|ltd|co|the)\b/g, " ").replace(/\s+/g, " ").trim();
+
+/* ------------------------------------------------------------------ retries */
+/** A point is searched at most this many times before it is shown as an error. */
+export const MAX_ATTEMPTS = 6;
+export type FailAction = "retry" | "stop" | "no_results" | "fail";
+/**
+ * What to do with a DataForSEO status code for one point. Rate limits, timeouts and server errors are retried; payment
+ * problems stop the whole run (every further search would fail too); 40102 "no search results" is Google's real answer.
+ */
+export function failAction(code: number | null | undefined): FailAction {
+  if (code == null) return "retry"; // network error, no answer at all
+  if ([40200, 40203, 40210, 40100, 40101, 40201].includes(code)) return "stop";
+  if (code === 40102) return "no_results";
+  if ([40202, 40209, 50401, 50000, 40103, 40601, 40602].includes(code) || code >= 50000 || (code >= 500 && code < 600)) return "retry";
+  return "fail";
+}
+/** Full-jitter exponential backoff: base 2 s, at most 120 s. `rand` is 0..1 (Math.random). */
+export const backoffMs = (attempt: number, rand: number) => Math.round(rand * Math.min(120_000, 2_000 * 2 ** Math.max(0, attempt - 1)));
+/**
+ * A point's state after a failed try: wait and send again, or (after MAX_ATTEMPTS tries, or a code not worth retrying)
+ * an error point. An error point is stored as failed: its rank in the results is -1, never "20+".
+ */
+export function retryState(prevAttempts: number, code: number | null, rand: number, nowMs: number): { status: "pending" | "failed"; attempts: number; nextAt: string | null } {
+  const attempts = prevAttempts + 1;
+  if (failAction(code) !== "retry" || attempts >= MAX_ATTEMPTS) return { status: "failed", attempts, nextAt: null };
+  return { status: "pending", attempts, nextAt: new Date(nowMs + backoffMs(attempts, rand)).toISOString() };
+}
+/** The rank a finished search puts in the results: -1 for an error point (left out of every average). */
+export const resultRank = (t: { status: string; rank: number | null } | undefined) => (!t || t.status !== "done" ? -1 : t.rank ?? null);
+
+/* ------------------------------------------------------------------ search from here */
+/**
+ * Google's coordinate-based "uule" location: URL-safe base64 (no padding) of a short text, sent as `uule=a+<encoded>`.
+ * With gl=us it makes google.com answer as if searched at that spot, from any country.
+ */
+export function uule(lat: number, lng: number, nowMs: number): string {
+  const text = `role:1\nproducer:12\nprovenance:0\ntimestamp:${Math.round(nowMs * 1000)}\nlatlng{\nlatitude_e7:${Math.round(lat * 1e7)}\nlongitude_e7:${Math.round(lng * 1e7)}\n}\nradius:-1\n`;
+  return b64url(text);
+}
+function b64url(ascii: string): string {
+  const b64 = typeof btoa === "function" ? btoa(ascii) : Buffer.from(ascii, "latin1").toString("base64");
+  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+/** Google Search from a grid point (the "+" after "a" stays a raw plus sign). */
+export const searchHereUrl = (keyword: string, lat: number, lng: number, nowMs: number) =>
+  `https://www.google.com/search?q=${encodeURIComponent(keyword)}&gl=us&hl=en&pws=0&uule=a+${uule(lat, lng, nowMs)}`;
+/** Google Maps centred on a grid point at the run's zoom (the user then presses "Search this area"). */
+export const mapsHereUrl = (keyword: string, lat: number, lng: number, zoom: number) =>
+  `https://www.google.com/maps/search/${keyword.trim().split(/\s+/).map(encodeURIComponent).join("+")}/@${lat},${lng},${zoom}z?hl=en&gl=US`;
+
+/* ------------------------------------------------------------------ trend */
+export interface TrendRun { at: string; value: number | null; partial: boolean }
+export interface TrendPoint { at: string; value: number; prev: number | null; partial: boolean }
+/** One point per run with a value, oldest first, each with the value of the run before (for the hover text). */
+export function trendPoints(runs: TrendRun[]): TrendPoint[] {
+  const out: TrendPoint[] = [];
+  for (const r of [...runs].sort((a, b) => a.at.localeCompare(b.at))) {
+    if (r.value == null) continue;
+    out.push({ at: r.at, value: r.value, prev: out.length ? out[out.length - 1].value : null, partial: r.partial });
+  }
+  return out;
+}
+/** "improved by 0.29" (lower ranks are better; higher SoLV is better) */
+export function trendChange(metric: "agr" | "atgr" | "solv", now: number, prev: number | null): string {
+  if (prev == null) return "first run";
+  const d = now - prev;
+  if (Math.abs(d) < 0.005) return "no change";
+  const better = metric === "solv" ? d > 0 : d < 0;
+  return `${better ? "improved" : "worse"} by ${metric === "solv" ? `${Math.abs(d).toFixed(0)}%` : Math.abs(d).toFixed(2)}`;
+}

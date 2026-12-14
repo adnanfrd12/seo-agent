@@ -31,6 +31,16 @@ const avg = (xs: (number | null)[]) => { const v = xs.filter((x): x is number =>
 const num = (v: unknown) => (v == null ? null : Number(v));
 export const DONE: RunStatus[] = ["complete", "partial"];
 
+/**
+ * Results without the keyword runs deleted from Scan history (rt_results.deleted_at, migration 49). Before that
+ * migration the column doesn't exist: then every result is shown (`plain` is the same query without the filter).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function liveResults<T extends PromiseLike<{ data: any; error: any }> & { is: (c: string, v: null) => T }>(q: T, plain: () => T) {
+  const r = await q.is("deleted_at", null);
+  return r.error && /deleted_at/.test(String(r.error.message)) ? await plain() : r;
+}
+
 export async function loadList(db: SupabaseClient, clientId: string): Promise<{ ready: boolean; scans: ScanSummary[]; groups: { id: string; name: string }[] }> {
   const cols = "id, name, business, shape, grid_size, unit, mode, radius_m, spacing_m, points, lists, priority, schedule, next_run_at, tags, group_id, created_at";
   const scanQuery = async () => {
@@ -47,7 +57,7 @@ export async function loadList(db: SupabaseClient, clientId: string): Promise<{ 
   if (scans.error) return { ready: false, scans: [], groups: [] };
   const doneRuns = (runs.data ?? []).filter((r) => DONE.includes(r.status as RunStatus));
   const res = doneRuns.length
-    ? await db.from("rt_results").select("run_id, list, agr, solv").eq("client_id", clientId).in("run_id", doneRuns.slice(0, 600).map((r) => r.id)).limit(50_000)
+    ? await liveResults(db.from("rt_results").select("run_id, list, agr, solv").eq("client_id", clientId).in("run_id", doneRuns.slice(0, 600).map((r) => r.id)).limit(50_000), () => db.from("rt_results").select("run_id, list, agr, solv").eq("client_id", clientId).in("run_id", doneRuns.slice(0, 600).map((r) => r.id)).limit(50_000))
     : { data: [] as { run_id: string; list: List; agr: number | null; solv: number | null }[] };
   const byRun = new Map<string, { list: List; agr: number | null; solv: number | null }[]>();
   for (const r of res.data ?? []) byRun.set(r.run_id, [...(byRun.get(r.run_id) ?? []), { list: r.list as List, agr: num(r.agr), solv: num(r.solv) }]);
@@ -127,7 +137,7 @@ export async function loadDetail(db: SupabaseClient, clientId: string, scanId: s
     db.from("rt_scans").select("*").eq("client_id", clientId).eq("id", scanId).maybeSingle(),
     db.from("rt_keywords").select("id, keyword, tags, tracking, created_at").eq("scan_id", scanId).order("created_at"),
     db.from("rt_runs").select(lite ? LITE_RUN_COLS : `${RUN_COLS}, config`).eq("scan_id", scanId).order("created_at", { ascending: false }).limit(400),
-    db.from("rt_results").select(lite ? RES_COLS : `${RES_COLS}, ranks`).eq("scan_id", scanId).order("created_at").limit(20_000),
+    liveResults(db.from("rt_results").select(lite ? RES_COLS : `${RES_COLS}, ranks`).eq("scan_id", scanId).order("created_at").limit(20_000), () => db.from("rt_results").select(lite ? RES_COLS : `${RES_COLS}, ranks`).eq("scan_id", scanId).order("created_at").limit(20_000)),
     db.from("rt_report_configs").select("id, name, config, updated_at").eq("scan_id", scanId).order("updated_at", { ascending: false }),
     db.from("rt_groups").select("id, name").eq("client_id", clientId).order("name"),
   ]);
@@ -174,7 +184,7 @@ export async function loadRunData(db: SupabaseClient, clientId: string, scanId: 
   if (!/^[0-9a-f-]{36}$/i.test(scanId)) return null;
   const [runs, res] = await Promise.all([
     db.from("rt_runs").select("id, config").eq("client_id", clientId).eq("scan_id", scanId).order("created_at", { ascending: false }).limit(400),
-    db.from("rt_results").select("run_id, keyword_id, list, ranks").eq("client_id", clientId).eq("scan_id", scanId).limit(20_000),
+    liveResults(db.from("rt_results").select("run_id, keyword_id, list, ranks").eq("client_id", clientId).eq("scan_id", scanId).limit(20_000), () => db.from("rt_results").select("run_id, keyword_id, list, ranks").eq("client_id", clientId).eq("scan_id", scanId).limit(20_000)),
   ]);
   if (runs.error || res.error) return null;
   const share = sharePoints();

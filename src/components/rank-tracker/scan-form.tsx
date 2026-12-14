@@ -9,8 +9,7 @@ import type { Place, Suggestion } from "@/lib/google/places";
 import type { Business, ScanRow } from "@/lib/rank-tracker/engine";
 import {
   activePoints, buildGrid, distances, estimateCost, fmtDist, FREQS, fromM, GRID_SIZES, LISTS, MAX_POINTS, polygonCenter, polygonSpacing, pricePerCheck, toM,
-  type Freq, type GridPoint, type List, type Mode, type Priority, type Shape, type Unit,
-} from "@/lib/rank-tracker/shared";
+  type Freq, type GridPoint, type List, type Mode, type Priority, type Shape, type Unit, DEFAULT_ZOOM } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
 import { GMap, type MapDot } from "./gmap";
 import { Switch } from "./ui";
@@ -62,11 +61,11 @@ export function ScanForm({ apiKey, scan, keywords, groups, canEdit }: {
   
   const [kwText, setKwText] = useState("");
   const [kwTags, setKwTags] = useState("");
-  const [lists, setLists] = useState<List[]>(scan?.lists ?? ["maps"]);
+  const [lists, setLists] = useState<List[]>(scan?.lists ?? ["finder"]);
   const [language, setLanguage] = useState(scan?.language_code ?? "en");
   const [device, setDevice] = useState<"desktop" | "mobile">(scan?.device ?? "desktop");
   const [priority, setPriority] = useState<Priority>(scan?.priority ?? "normal");
-  const [zoom, setZoom] = useState<number>(scan?.zoom ?? 13);
+  const [zoom, setZoom] = useState<number>(scan?.zoom ?? DEFAULT_ZOOM);
 
   const tzDefault = useMemo(() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return "UTC"; } }, []);
   const [freq, setFreq] = useState<Freq>(scan?.schedule?.freq ?? "once");
@@ -314,15 +313,15 @@ export function ScanForm({ apiKey, scan, keywords, groups, canEdit }: {
                   <div className="space-y-2">
                     {LISTS.map((l) => (
                       <div key={l.id} className="flex items-start gap-3 rounded-lg border border-border p-3">
-                        <span className="flex-1 text-xs text-secondary"><span className="block text-sm font-medium text-foreground">{l.label} <span className="text-xs font-normal text-muted">{l.id === "maps" ? `$${pricePerCheck(l.id, priority).toFixed(4)} a check` : `+$${pricePerCheck(l.id, priority).toFixed(4)} per check`}</span></span>{l.help}{l.id === "maps" && " Always tracked."}</span>
-                        <Switch label={l.label} on={lists.includes(l.id)} disabled={l.id === "maps"} onChange={(on) => setLists(on ? [...lists, l.id] : lists.filter((x) => x !== l.id))} />
+                        <span className="flex-1 text-xs text-secondary"><span className="block text-sm font-medium text-foreground">{l.label} <span className="text-xs font-normal text-muted">{`$${pricePerCheck(l.id, priority).toFixed(4)} per check`}</span></span>{l.help}</span>
+                        <Switch label={l.label} on={lists.includes(l.id)} disabled={lists.length === 1 && lists.includes(l.id)} onChange={(on) => setLists(on ? [...lists, l.id] : lists.filter((x) => x !== l.id))} />
                       </div>
                     ))}
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div><span className={label}>Speed</span><div className="flex gap-1"><button type="button" className={seg(priority === "normal")} onClick={() => setPriority("normal")}>Normal</button><button type="button" className={seg(priority === "high")} onClick={() => setPriority("high")}>High, 2× price</button></div></div>
-                  <div><label className={label} htmlFor="rt-zoom">Map zoom per search</label><select id="rt-zoom" value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className={input}>{[11, 12, 13, 14, 15, 16, 17].map((z) => <option key={z} value={z}>{z}z{z === 13 ? " (default)" : ""}</option>)}</select></div>
+                  <div><label className={label} htmlFor="rt-zoom">Map zoom per search</label><select id="rt-zoom" value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className={input}>{[12, 13, 14, 15, 16, 17].map((z) => <option key={z} value={z}>{z}z{z === DEFAULT_ZOOM ? " (default)" : ""}{z === 17 ? " (Maps only; Local Finder uses 16z)" : ""}</option>)}</select><p className="mt-1 text-[11px] text-muted">Every run uses this zoom, so runs stay comparable. Changing it makes new runs differ from old ones.</p></div>
                 </div>
                 <p className="text-xs text-muted">Normal: DataForSEO standard queue, results in about 5 minutes (up to 45). High: priority queue, about a minute.</p>
                 <p className="rounded-lg bg-surface-muted px-3 py-2 text-xs text-secondary">Data source: <b>SERP API: DataForSEO</b> (Google Maps, Google Search local pack, Local Finder)</p>

@@ -5,7 +5,7 @@ import { appUrl } from "@/lib/app-url";
 import { assertBudget, BudgetError, recordSpend, type SpendSource } from "@/lib/dataforseo/budget";
 import { dfsGet, DfsError, dfsTaskPostMany } from "@/lib/dataforseo/client";
 import {
-  DEPTH, estimateCost, MAX_POINTS, nextRun, normName, pointMetrics,
+  DEPTH, estimateCost, failAction, MAX_ATTEMPTS, MAX_POINTS, nextRun, normName, pointMetrics, resultRank, retryState, searchZoom,
   type GridPoint, type List, type Priority, type RunStatus, type Schedule, type Shape, type Unit, type Mode,
 } from "./shared";
 
@@ -32,7 +32,7 @@ export interface RunConfig {
   lists: List[]; priority: Priority; language: string; device: string; zoom: number; business: Business; keywordIds: string[] | null;
 }
 export interface TopEntry {
-  title: string; cid: string | null; place_id: string | null; rank: number; address: string | null; rating: number | null; reviews: number | null;
+  title: string; cid: string | null; place_id: string | null; rank: number; abs?: number | null; address: string | null; rating: number | null; reviews: number | null;
   category: string | null; phone: string | null; hours: string | null; lat: number | null; lng: number | null; domain: string | null; url: string | null;
 }
 
@@ -64,6 +64,8 @@ function pingback(taskId: string): string | null {
 /* ------------------------------------------------------------------ start */
 export async function startRun(admin: SupabaseClient, input: {
   scanId: string; clientId: string; keywordIds?: string[] | null; lists?: List[] | null; trigger: "manual" | "schedule"; userId?: string | null; confirmed?: boolean;
+  /** always show the cost first (Run this keyword now), not only above $1 */
+  ask?: boolean;
 }): Promise<{ runId: string; estimate: number; searches: number } | { confirm: true; estimate: number; searches: number }> {
   const { data: scan } = await admin.from("rt_scans").select("*").eq("id", input.scanId).eq("client_id", input.clientId).maybeSingle();
   if (!scan) throw new RunError("Scan not found.");
@@ -80,7 +82,7 @@ export async function startRun(admin: SupabaseClient, input: {
   const est = estimateCost(cfg.points.length, kws.length, cfg.lists, cfg.priority);
   const source: SpendSource = input.trigger === "schedule" ? "auto" : "manual";
   await assertBudget(admin, s.client_id, est.cost, source);
-  if (input.trigger === "manual" && est.cost > 1 && !input.confirmed) return { confirm: true, estimate: est.cost, searches: est.searches };
+  if (input.trigger === "manual" && (est.cost > 1 || input.ask) && !input.confirmed) return { confirm: true, estimate: est.cost, searches: est.searches };
 
   const { data: run, error } = await admin.from("rt_runs").insert({
     scan_id: s.id, client_id: s.client_id, status: "queued", trigger: input.trigger, config: cfg, config_version: s.config_version,
@@ -115,10 +117,11 @@ export async function pump(admin: SupabaseClient, runId: string, budgetMs = 20_0
   const cfg = run.config as RunConfig;
   const source: SpendSource = run.trigger === "schedule" ? "auto" : "manual";
 
-  // 1. post waiting searches, 100 per request
-  while (Date.now() < until) {
-    const { data: pending } = await admin.from("rt_tasks").select("id, client_id, keyword, list, lat, lng, dfs_id, attempts, updated_at").eq("run_id", runId).eq("status", "pending").limit(300);
-    if (!pending?.length) break;
+  // 1. post waiting searches (those not waiting out a retry delay), 100 per request
+  let stopped = false;
+  while (Date.now() < until && !stopped) {
+    const pending = await duePending(admin, runId);
+    if (!pending.length) break;
     for (const list of ["maps", "pack", "finder"] as List[]) {
       const batch = (pending as TaskRow[]).filter((t) => t.list === list);
       for (let i = 0; i < batch.length; i += 100) {
@@ -127,7 +130,7 @@ export async function pump(admin: SupabaseClient, runId: string, budgetMs = 20_0
           const body: Record<string, unknown> = {
             keyword: t.keyword, language_code: cfg.language, device: cfg.device, depth: DEPTH[list], priority: cfg.priority === "high" ? 2 : 1, tag: t.id,
             // Maps and Local Finder: "lat,lng,zoom"; Google Search (local pack): "lat,lng,radius in meters"
-            location_coordinate: list === "pack" ? `${t.lat},${t.lng},200` : `${t.lat},${t.lng},${Math.min(list === "finder" ? 18 : 21, cfg.zoom)}z`,
+            location_coordinate: list === "pack" ? `${t.lat},${t.lng},200` : `${t.lat},${t.lng},${searchZoom(list, cfg.zoom)}z`,
           };
           const pb = pingback(t.id);
           if (pb) body.pingback_url = pb;
@@ -137,23 +140,25 @@ export async function pump(admin: SupabaseClient, runId: string, budgetMs = 20_0
         try { answers = await dfsTaskPostMany(run.client_id, `${PATH[list]}/task_post`, bodies); }
         catch (e) {
           if (e instanceof DfsError && (e.kind === "payment" || e.kind === "auth" || e.kind === "config")) {
-            await admin.from("rt_tasks").update({ status: "failed", error: e.message.slice(0, 200) }).eq("run_id", runId).eq("status", "pending");
-            await admin.from("rt_runs").update({ error: e.message.slice(0, 300) }).eq("id", runId);
+            await stopRun(admin, runId, e.kind === "payment" ? 40200 : e.kind === "auth" ? 40100 : null, e.message);
+            stopped = true;
             break;
           }
-          await admin.from("rt_tasks").update({ attempts: chunk[0].attempts + 1 }).in("id", chunk.map((t) => t.id));
-          if (chunk[0].attempts + 1 >= 3) await admin.from("rt_tasks").update({ status: "failed", error: e instanceof Error ? e.message.slice(0, 200) : "post failed" }).in("id", chunk.map((t) => t.id));
+          // busy, timed out or unreachable: every search of the request waits and tries again
+          await Promise.all(chunk.map((t) => retryLater(admin, t, null, e instanceof Error ? e.message : "Couldn't reach DataForSEO.")));
           continue;
         }
         let spent = 0;
-        await Promise.all(chunk.map((t, k) => {
+        await Promise.all(chunk.map(async (t, k) => {
           const a = answers.find((x) => x.tag === t.id) ?? answers[k];
           spent += a?.cost ?? 0;
-          return a?.id
-            ? admin.from("rt_tasks").update({ status: "posted", dfs_id: a.id, cost: a.cost, attempts: t.attempts + 1, updated_at: new Date().toISOString() }).eq("id", t.id).eq("status", "pending")
-            : admin.from("rt_tasks").update({ status: "failed", attempts: t.attempts + 1, error: `${a?.message ?? "not accepted"} (${a?.status ?? "?"})`.slice(0, 200) }).eq("id", t.id);
+          if (a?.id) return admin.from("rt_tasks").update({ status: "posted", dfs_id: a.id, cost: a.cost, attempts: t.attempts + 1, error: null, updated_at: new Date().toISOString() }).eq("id", t.id).eq("status", "pending");
+          const why = `${a?.message ?? "not accepted"}`.slice(0, 200), code = a?.status ?? null;
+          if (failAction(code) === "stop") { await stopRun(admin, runId, code, why); stopped = true; return; }
+          return retryLater(admin, t, code, why);
         }));
         await recordSpend(admin, run.client_id, `rank_tracker_${list}`, spent, source);
+        if (stopped) break;
       }
     }
   }
@@ -182,14 +187,65 @@ export async function collect(admin: SupabaseClient, t: TaskRow, cfg: RunConfig)
     if (Date.now() - new Date(t.updated_at).getTime() > STALE_MS) await admin.from("rt_tasks").update({ status: "failed", error: "DataForSEO didn't finish the search within 24 hours." }).eq("id", t.id);
     return false;
   }
-  if (r.status === 20000 || r.status === 40102) {
-    const top = r.status === 20000 ? parseTop(t.list, r.result) : [];
-    const rank = matchRank(top, cfg.business);
-    await admin.from("rt_tasks").update({ status: "done", rank, top, error: null, updated_at: new Date().toISOString() }).eq("id", t.id).eq("status", "posted");
+  if (r.status === 20000) {
+    const top = parseTop(t.list, r.result);
+    const hit = matchHit(top, cfg.business);
+    const checkUrl = typeof r.result?.check_url === "string" ? r.result.check_url : null;
+    await writeDone(admin, t.id, { rank: hit?.rank ?? null, top, error: null, error_code: null, check_url: checkUrl, matched_by: hit?.by ?? null, rank_absolute: hit?.abs ?? null });
     return true;
   }
-  await admin.from("rt_tasks").update({ status: "failed", error: `DataForSEO ${r.status}` }).eq("id", t.id);
+  if (r.status === 40102) {
+    // Google had no results here: a real answer (not in the list), noted so the point can say "no results"
+    await writeDone(admin, t.id, { rank: null, top: [], error: "No search results at this point.", error_code: 40102 });
+    return true;
+  }
+  const why = `DataForSEO ${r.status}`;
+  if (failAction(r.status) === "stop") { await admin.from("rt_tasks").update({ status: "failed", error: why, error_code: r.status }).eq("id", t.id); return true; }
+  await retryLater(admin, t, r.status, why);
   return true;
+}
+
+/** Saves a finished search (the audit columns arrive with migration 49: without them the rank is still saved). */
+async function writeDone(admin: SupabaseClient, id: string, v: Record<string, unknown>) {
+  const now = new Date().toISOString();
+  const { error } = await admin.from("rt_tasks").update({ status: "done", ...v, updated_at: now }).eq("id", id).eq("status", "posted");
+  if (error) await admin.from("rt_tasks").update({ status: "done", rank: v.rank, top: v.top, error: v.error ?? null, updated_at: now }).eq("id", id).eq("status", "posted");
+}
+
+/** Searches waiting to be sent: not yet sent, or whose retry delay has passed. */
+async function duePending(admin: SupabaseClient, runId: string): Promise<TaskRow[]> {
+  const cols = "id, client_id, keyword, list, lat, lng, dfs_id, attempts, updated_at";
+  const q = await admin.from("rt_tasks").select(cols).eq("run_id", runId).eq("status", "pending").or(`next_at.is.null,next_at.lte.${new Date().toISOString()}`).limit(300);
+  if (!q.error) return (q.data ?? []) as TaskRow[];
+  const old = await admin.from("rt_tasks").select(cols).eq("run_id", runId).eq("status", "pending").limit(300); // before migration 49
+  return (old.data ?? []) as TaskRow[];
+}
+
+/**
+ * One point's search failed for a reason worth retrying: it waits (full-jitter backoff) and is sent again, up to
+ * MAX_ATTEMPTS times in all. After that it is an error point: shown as "E", left out of every average, never "20+".
+ */
+async function retryLater(admin: SupabaseClient, t: TaskRow, code: number | null, why: string) {
+  const st = retryState(t.attempts, code, Math.random(), Date.now());
+  const base = { attempts: st.attempts, error: why.slice(0, 200), dfs_id: null, updated_at: new Date().toISOString(), error_code: code, next_at: st.nextAt };
+  const v = st.status === "failed"
+    ? { ...base, status: "failed", error: st.attempts >= MAX_ATTEMPTS ? `${why.slice(0, 160)} (gave up after ${st.attempts} tries)` : why.slice(0, 200) }
+    : { ...base, status: "pending" };
+  const { error } = await admin.from("rt_tasks").update(v).eq("id", t.id);
+  if (error) { // before migration 49: no retry delay or code columns
+    const { error_code: _c, next_at: _n, ...rest } = v as Record<string, unknown>;
+    void _c; void _n;
+    await admin.from("rt_tasks").update(rest).eq("id", t.id);
+  }
+}
+
+/** A problem every further search would hit too (payment, login): the run stops and says why. */
+async function stopRun(admin: SupabaseClient, runId: string, code: number | null, why: string) {
+  const msg = `Stopped: ${why}${code ? ` (DataForSEO ${code})` : ""}`.slice(0, 300);
+  const v = { status: "failed", error: why.slice(0, 200), error_code: code };
+  const { error } = await admin.from("rt_tasks").update(v).eq("run_id", runId).eq("status", "pending");
+  if (error) await admin.from("rt_tasks").update({ status: "failed", error: why.slice(0, 200) }).eq("run_id", runId).eq("status", "pending");
+  await admin.from("rt_runs").update({ error: msg }).eq("id", runId);
 }
 
 const s = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -203,7 +259,7 @@ export function parseTop(list: List, result: Record<string, unknown> | null): To
     const rating = (x.rating ?? {}) as { value?: number; votes_count?: number };
     const wh = (x.work_hours ?? {}) as { current_status?: string };
     return {
-      title: String(x.title ?? ""), cid: s(x.cid), place_id: s(x.place_id), rank: i + 1,
+      title: String(x.title ?? ""), cid: s(x.cid), place_id: s(x.place_id), rank: i + 1, abs: n(x.rank_absolute),
       address: s(x.address) ?? addressFrom(x.description), rating: n(rating.value), reviews: n(rating.votes_count),
       category: s(x.category), phone: s(x.phone), hours: s(wh.current_status), lat: n(x.latitude), lng: n(x.longitude), domain: s(x.domain), url: s(x.url),
     };
@@ -219,15 +275,40 @@ function addressFrom(d: unknown): string | null {
 const host = (u: string | null | undefined) => { try { return u ? new URL(u).hostname.replace(/^www\./, "") : null; } catch { return null; } };
 /** Position of the tracked business: by CID, then Place ID, then the same name (and website when known). */
 export function matchRank(top: TopEntry[], b: Business): number | null {
-  const hit = (b.cid && top.find((e) => e.cid === b.cid)) || (b.place_id && top.find((e) => e.place_id === b.place_id))
-    || top.find((e) => normName(e.title) === normName(b.name) && (!b.website || !e.domain || e.domain === host(b.website)));
-  return hit ? hit.rank : null;
+  return matchHit(top, b)?.rank ?? null;
+}
+/** The tracked business's listing and how it was recognised (the point popup shows "name match" for the last). */
+export function matchHit(top: TopEntry[], b: Business): { rank: number; abs: number | null; by: "cid" | "place_id" | "name" } | null {
+  const byCid = b.cid ? top.find((e) => e.cid === b.cid) : undefined;
+  if (byCid) return { rank: byCid.rank, abs: byCid.abs ?? null, by: "cid" };
+  const byPlace = b.place_id ? top.find((e) => e.place_id === b.place_id) : undefined;
+  if (byPlace) return { rank: byPlace.rank, abs: byPlace.abs ?? null, by: "place_id" };
+  // a name only counts when neither id can decide (the listing carries no id we could compare)
+  const byName = top.find((e) => !(b.cid && e.cid) && !(b.place_id && e.place_id) && normName(e.title) === normName(b.name) && (!b.website || !e.domain || e.domain === host(b.website)));
+  return byName ? { rank: byName.rank, abs: byName.abs ?? null, by: "name" } : null;
+}
+
+type SettleRow = { keyword_id: string; keyword: string; list: List; point_idx: number; status: string; rank: number | null; cost: number | null };
+/**
+ * Every search of a run. The database hands out at most 1,000 rows per request, so a large run (13x13 x 5 keywords x
+ * 2 lists = 1,690 searches) is read page by page: reading only the first page closed runs early and showed the
+ * unread points as errors. Null if a page can't be read.
+ */
+export async function allTasks(admin: SupabaseClient, runId: string): Promise<SettleRow[] | null> {
+  const out: SettleRow[] = [];
+  for (let from = 0; from < 200_000; from += 1000) {
+    const { data, error } = await admin.from("rt_tasks").select("keyword_id, keyword, list, point_idx, status, rank, cost").eq("run_id", runId).order("id").range(from, from + 999);
+    if (error) return null;
+    out.push(...((data ?? []) as SettleRow[]));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
 }
 
 /** Updates the run's counters, and when nothing is left to search, stores the results per keyword and list. */
 export async function settle(admin: SupabaseClient, runId: string): Promise<RunStatus> {
-  const { data: tasks } = await admin.from("rt_tasks").select("keyword_id, keyword, list, point_idx, status, rank, cost").eq("run_id", runId).limit(100_000);
-  const all = tasks ?? [];
+  const all = await allTasks(admin, runId);
+  if (!all) return "running"; // couldn't read every search: decide nothing this time
   const done = all.filter((t) => t.status === "done").length, failed = all.filter((t) => t.status === "failed").length;
   const cost = all.reduce((a, t) => a + Number(t.cost ?? 0), 0);
   const open = all.length - done - failed;
@@ -235,14 +316,14 @@ export async function settle(admin: SupabaseClient, runId: string): Promise<RunS
     await admin.from("rt_runs").update({ done, failed, cost }).eq("id", runId).in("status", ["queued", "running"]);
     return "running";
   }
-  const { data: run } = await admin.from("rt_runs").select("scan_id, client_id, config, status").eq("id", runId).single();
+  const { data: run } = await admin.from("rt_runs").select("scan_id, client_id, config, status, error").eq("id", runId).single();
   if (!["queued", "running"].includes(run!.status)) return run!.status as RunStatus;
   const cfg = run!.config as RunConfig;
   const groups = new Map<string, typeof all>();
   for (const t of all) { const k = `${t.keyword_id}|${t.list}`; groups.set(k, [...(groups.get(k) ?? []), t]); }
   const rows = [...groups.values()].map((g) => {
     const byIdx = new Map(g.map((t) => [t.point_idx, t]));
-    const ranks = cfg.points.map((p) => { const t = byIdx.get(p.idx); return !t || t.status !== "done" ? -1 : t.rank ?? null; });
+    const ranks = cfg.points.map((p) => resultRank(byIdx.get(p.idx)));
     const m = pointMetrics(ranks);
     return {
       run_id: runId, scan_id: run!.scan_id, client_id: run!.client_id, keyword_id: g[0].keyword_id, keyword: g[0].keyword, list: g[0].list, ranks,
@@ -251,8 +332,35 @@ export async function settle(admin: SupabaseClient, runId: string): Promise<RunS
   });
   if (rows.length) await admin.from("rt_results").upsert(rows, { onConflict: "run_id,keyword_id,list" });
   const status: RunStatus = done === 0 ? "failed" : failed > 0 ? "partial" : "complete";
-  await admin.from("rt_runs").update({ status, done, failed, cost, finished_at: new Date().toISOString(), error: done === 0 ? "Every search failed." : null }).eq("id", runId).in("status", ["queued", "running"]);
+  await admin.from("rt_runs").update({ status, done, failed, cost, finished_at: new Date().toISOString(), error: run!.error ?? (done === 0 ? "Every search failed." : null) }).eq("id", runId).in("status", ["queued", "running"]);
   return status;
+}
+
+/**
+ * "Retry errors": searches the failed points of a finished run again (all of them, one keyword's, or one point) and
+ * merges the answers into the same run. Points that already have an answer are not searched (or paid) again.
+ */
+export async function retryFailed(admin: SupabaseClient, runId: string, only: { keywordId?: string | null; list?: List | null; pointIdx?: number | null } = {}) {
+  const { data: run } = await admin.from("rt_runs").select("id, scan_id, client_id, status").eq("id", runId).maybeSingle();
+  if (!run) throw new RunError("Run not found.");
+  if (["queued", "running"].includes(run.status)) throw new RunError("This run is still in progress.");
+  if (run.status === "cancelled") throw new RunError("This run was cancelled. Start a new run instead.");
+  let q = admin.from("rt_tasks").select("id", { count: "exact", head: true }).eq("run_id", runId).eq("status", "failed").neq("error", "Cancelled");
+  if (only.keywordId) q = q.eq("keyword_id", only.keywordId);
+  if (only.list) q = q.eq("list", only.list);
+  if (only.pointIdx != null) q = q.eq("point_idx", only.pointIdx);
+  const { count } = await q;
+  // with no failed search the run is still reopened: answers that arrived after it closed are collected (free) and its
+  // maps are rebuilt from every stored answer
+  const { error: busy } = await admin.from("rt_runs").update({ status: "running", finished_at: null, error: null }).eq("id", runId);
+  if (busy) throw new RunError(/rt_runs_one_active|duplicate key/.test(busy.message) ? "Another run of this scan is in progress. Wait for it to finish." : busy.message);
+  let u = admin.from("rt_tasks").update({ status: "pending", attempts: 0, error: null, dfs_id: null, updated_at: new Date().toISOString() }).eq("run_id", runId).eq("status", "failed").neq("error", "Cancelled");
+  if (only.keywordId) u = u.eq("keyword_id", only.keywordId);
+  if (only.list) u = u.eq("list", only.list);
+  if (only.pointIdx != null) u = u.eq("point_idx", only.pointIdx);
+  await u;
+  await pump(admin, runId, 20_000).catch((e) => console.error("rank-tracker retry", e));
+  return count ?? 0;
 }
 
 /** Stops a run: searches not yet posted are cancelled (not billed); finished ones are kept. */
@@ -265,7 +373,7 @@ export async function cancelRun(admin: SupabaseClient, runId: string) {
 
 /* ------------------------------------------------------------------ cron */
 /** Advances every open run, then starts scheduled scans that are due. */
-export async function cronTick(admin: SupabaseClient, deadline: number) {
+export async function cronTick(admin: SupabaseClient, deadline: number, opts: { sweepOnly?: boolean } = {}) {
   const out = { advanced: 0, started: 0, waiting: 0, failed: 0 };
   const { data: open } = await admin.from("rt_runs").select("id").in("status", ["queued", "running"]).order("created_at").limit(50);
   for (const r of open ?? []) {
@@ -273,6 +381,8 @@ export async function cronTick(admin: SupabaseClient, deadline: number) {
     await pump(admin, r.id, Math.min(40_000, deadline - Date.now() - 20_000)).catch(() => undefined);
     out.advanced++;
   }
+  // the sweep (every few minutes) only moves open runs on: retries whose delay has passed, results whose pingback was missed
+  if (opts.sweepOnly) return out;
   const { data: due } = await admin.from("rt_scans").select("id, client_id, schedule, clients!inner(archived_at)").lte("next_run_at", new Date().toISOString()).is("clients.archived_at", null).limit(100);
   for (const sc of due ?? []) {
     if (Date.now() > deadline - 40_000) break;

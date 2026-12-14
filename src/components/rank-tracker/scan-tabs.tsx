@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, FileDown, Flag, Globe, LayoutGrid, MoreHorizontal, Plus, Search, Settings2, TrendingUp } from "lucide-react";
-import { competitorsAction, deleteRunsAction, runNoteAction, updateKeywordsAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
+import { competitorsAction, deleteRunsAction, retryErrorsAction, runNoteAction, updateKeywordsAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote } from "@/components/dashboard/source";
 import type { ResultInfo } from "@/lib/rank-tracker/load";
-import { dotColor, dotText, fmtDist, LISTS, pointDelta, type Unit } from "@/lib/rank-tracker/shared";
+import { dotColor, dotText, fmtDist, LISTS, mapsHereUrl, pointDelta, searchHereUrl, searchZoom, type Unit } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
 import { gridPng, LineChart } from "./charts";
 import { PointMap } from "./point-map";
@@ -297,17 +297,51 @@ export function SpotTab({ c, spot }: { c: ViewCtx; spot: Spot | null }) {
           <button type="button" disabled={c.point >= pts.length - 1} onClick={() => c.setPoint(c.point! + 1)} className="h-8 rounded-md border border-border px-2 text-sm disabled:opacity-30">›</button>
         </div>
         <div className={card}>
-          <div className="flex items-center gap-3"><span className="grid size-12 place-items-center rounded-full text-base font-semibold" style={{ background: dotColor(rank).bg, color: dotColor(rank).text }}>{dotText(rank)}</span>
-            <div><p className="text-sm font-semibold">{rank == null ? "Not in the top 20" : rank === -1 ? "Not searched" : `Rank ${rank}`}</p>{was !== undefined && <p className="text-xs text-secondary">Was {dotText(was)} on {fmtShort(c.cmp!.at)}</p>}</div></div>
+          <div className="flex items-center gap-3"><span className="grid size-12 place-items-center rounded-full text-base font-semibold" style={{ background: dotColor(rank).bg, color: dotColor(rank).text, boxShadow: dotColor(rank).ring ? `inset 0 0 0 2px ${dotColor(rank).ring}` : undefined }}>{dotText(rank)}</span>
+            <div><p className="text-sm font-semibold">{rank == null ? (spot?.errorCode === 40102 ? "No results at this point" : "Not in the top 20") : rank === -1 ? "Error: this point has no answer" : `Rank ${rank}`}</p>{was !== undefined && <p className="text-xs text-secondary">Was {dotText(was)} on {fmtShort(c.cmp!.at)}</p>}</div></div>
+          {rank === -1 && spot && spot.status !== "failed" && (
+            <div className="mt-3 rounded-md bg-warn-soft px-2.5 py-2 text-xs">
+              <p className="font-medium text-warn">{spot.status === "done" ? `The answer is stored (${spot.rank == null ? "not in the top 20" : `rank ${spot.rank}`}), but this map was made before it was read.` : "The answer hadn't arrived when this map was made."}</p>
+              <p className="mt-0.5 text-secondary">Retry errors (above the map) rebuilds the map from the stored answers, without new searches.</p>
+            </div>
+          )}
+          {rank === -1 && (!spot || spot.status === "failed") && (
+            <div className="mt-3 rounded-md bg-negative-soft px-2.5 py-2 text-xs">
+              <p className="font-medium text-negative">{spot?.error ?? "The search failed."}{spot?.errorCode ? ` (DataForSEO ${spot.errorCode})` : ""}</p>
+              {spot && <p className="mt-0.5 text-secondary">{spot.attempts} attempt{spot.attempts === 1 ? "" : "s"}{spot.updatedAt ? ` · last ${fmtDate(spot.updatedAt, true)}` : ""}. Left out of AGR, ATGR and SoLV.</p>}
+              {c.canEdit && cur && <button type="button" disabled={c.busy} onClick={() => c.act(() => retryErrorsAction(c.run!.id, { keywordId: cur.keywordId, list: c.list, pointIdx: p.idx }))} className="mt-2 h-7 rounded-md bg-negative px-2.5 font-medium text-white disabled:opacity-50">Retry this point</button>}
+            </div>
+          )}
           <dl className="mt-3 space-y-1 text-xs"><div className="flex justify-between"><dt className="text-muted">Coordinates</dt><dd className="tabular-nums">{p.lat.toFixed(5)}, {p.lng.toFixed(5)}</dd></div>
             <div className="flex justify-between"><dt className="text-muted">Keyword</dt><dd>{cur?.keyword}</dd></div><div className="flex justify-between"><dt className="text-muted">List</dt><dd>{LISTS.find((l) => l.id === c.list)!.label}</dd></div></dl>
-          <a href={`https://www.google.com/maps/search/${encodeURIComponent(cur?.keyword ?? "")}/@${p.lat},${p.lng},14z`} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs font-medium text-accent">Open this search on Google Maps ↗</a>
+          {spot && (spot.matchedBy || spot.rankAbsolute != null || spot.dfsId || spot.cost != null) && (
+            <dl className="mt-2 space-y-1 border-t border-hairline pt-2 text-xs">
+              {spot.matchedBy && <div className="flex justify-between"><dt className="text-muted">Matched by</dt><dd>{spot.matchedBy === "name" ? "name match" : spot.matchedBy === "cid" ? "CID" : "Place ID"}</dd></div>}
+              {spot.rankAbsolute != null && <div className="flex justify-between"><dt className="text-muted">Position on the page</dt><dd className="tabular-nums">{spot.rankAbsolute}</dd></div>}
+              {spot.dfsId && <div className="flex justify-between gap-2"><dt className="text-muted">DataForSEO task</dt><dd className="truncate font-mono text-[10px]">{spot.dfsId}</dd></div>}
+              {spot.cost != null && spot.cost > 0 && <div className="flex justify-between"><dt className="text-muted">Cost</dt><dd className="tabular-nums">${spot.cost.toFixed(4)}</dd></div>}
+            </dl>
+          )}
+          <div className="mt-2 flex flex-col gap-1 text-xs font-medium">
+            {cur && <button type="button" onClick={() => window.open(searchHereUrl(cur.keyword, p.lat, p.lng, Date.now()), "_blank", "noopener,noreferrer")} className="text-left text-accent">Search from here (Google Search) ↗</button>}
+            {cur && <a href={spot?.checkUrl && c.list === "maps" ? spot.checkUrl : mapsHereUrl(cur.keyword, p.lat, p.lng, searchZoom(c.list, c.run.config.zoom))} target="_blank" rel="noreferrer" className="text-accent">Maps view, then press Search this area ↗</a>}
+            {spot?.checkUrl && <a href={spot.checkUrl} target="_blank" rel="noreferrer" className="text-accent">DataForSEO check URL ↗</a>}
+            <details className="font-normal text-secondary"><summary className="cursor-pointer font-medium text-accent">How to verify</summary>
+              <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+                <li>Open a private window, signed out of Google.</li>
+                <li>Block location for google.com in that window.</li>
+                <li>Open &quot;Search from here&quot; (or the Maps view).</li>
+                <li>On Maps, press Search this area.</li>
+                <li>Compare with the businesses listed here. If the page footer or the results show another country, the check isn&apos;t valid. Local Finder and Maps are different lists: compare the one this run used ({LISTS.find((l) => l.id === c.list)!.label}).</li>
+              </ol>
+            </details>
+          </div>
         </div>
         {history.length > 1 && <div className={card}><p className="text-xs text-muted">This point over the runs</p><div className="mt-2 flex flex-wrap gap-1">{history.map((h) => <span key={h.at} title={fmtDate(h.at)} className="grid size-7 place-items-center rounded-full text-[10px] font-semibold" style={{ background: dotColor(h.rank).bg, color: dotColor(h.rank).text }}>{dotText(h.rank)}</span>)}</div></div>}
       </div>
       <div>
         <p className={h3}>Businesses returned at this point</p>
-        {!spot ? <p className="mt-2 text-sm text-muted">Loading…</p> : !spot.top.length ? <p className="mt-2 text-sm text-muted">{spot.status === "failed" ? "This search failed." : "No local results at this point."}</p> : (
+        {!spot ? <p className="mt-2 text-sm text-muted">Loading…</p> : !spot.top.length ? <p className="mt-2 text-sm text-muted">{spot.status === "failed" ? "This search failed: no businesses to show." : "No local results at this point."}</p> : (
           <ol className="mt-2 divide-y divide-hairline rounded-lg border border-border">
             {spot.top.map((t) => {
               const you = t.rank === spot.rank;

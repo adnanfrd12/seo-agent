@@ -8,7 +8,7 @@ import { localIdentity } from "@/lib/dataforseo/local";
 import { autocomplete, placeDetails, PlacesError, resolveMapsUrl, textSearch, type Place, type Suggestion } from "@/lib/google/places";
 import { LbmSyncError, syncLbmScans } from "@/lib/rank-tracker/lbm";
 import { loadRunData, type RunData } from "@/lib/rank-tracker/load";
-import { cancelRun, pump, RunError, startRun, type Business, type RunConfig, type TopEntry } from "@/lib/rank-tracker/engine";
+import { cancelRun, pump, retryFailed, RunError, startRun, type Business, type RunConfig, type TopEntry } from "@/lib/rank-tracker/engine";
 import {
   distanceM, GRID_SIZES, MAX_KEYWORDS, MAX_POINTS, NOT_FOUND, nextRun, normName,
   type GridPoint, type List, type Mode, type Priority, type Schedule, type Shape, type Unit,
@@ -83,7 +83,7 @@ function validate(i: ScanInput): string | null {
   if (!Array.isArray(i.points) || !i.points.length || i.points.length > MAX_POINTS + 100) return "The grid has no points.";
   if (!i.points.some((p) => p.on)) return "Turn at least one grid point on.";
   if (i.points.filter((p) => p.on).length > MAX_POINTS) return `At most ${MAX_POINTS} active points.`;
-  if (!i.lists?.includes("maps")) return "Google Maps is always tracked.";
+  if (!i.lists?.length || i.lists.some((l) => !["maps", "pack", "finder"].includes(l))) return "Choose at least one result list (Local Finder is recommended).";
   if (!i.name?.trim()) return "Name the scan.";
   return null;
 }
@@ -111,7 +111,7 @@ export async function saveScanAction(input: ScanInput, opts: { run?: boolean; co
     radius_m: Math.round(input.radiusM * 100) / 100, spacing_m: Math.round(input.spacingM * 100) / 100, polygon: input.shape === "area" ? input.polygon : null,
     points: input.points.map((p) => ({ lat: Number(p.lat.toFixed(7)), lng: Number(p.lng.toFixed(7)), on: !!p.on, row: p.row ?? null, col: p.col ?? null, custom: !!p.custom })),
     lists: [...new Set(input.lists.filter((l) => ["maps", "pack", "finder"].includes(l)))], language_code: /^[a-z]{2}(-[A-Z]{2})?$/.test(input.language) ? input.language : "en",
-    device: input.device === "mobile" ? "mobile" : "desktop", priority: input.priority === "high" ? "high" : "normal", zoom: Math.min(18, Math.max(4, Math.round(input.zoom || 13))),
+    device: input.device === "mobile" ? "mobile" : "desktop", priority: input.priority === "high" ? "high" : "normal", zoom: Math.min(17, Math.max(12, Math.round(input.zoom || 14))),
     schedule, next_run_at: nextRun(schedule, new Date())?.toISOString() ?? null, tags: cleanTags(input.tags), updated_at: new Date().toISOString(),
   };
   try {
@@ -148,11 +148,11 @@ export async function saveScanAction(input: ScanInput, opts: { run?: boolean; co
   } catch (e) { return fail(e); }
 }
 
-export async function runAction(scanId: string, opts: { keywordIds?: string[]; lists?: List[]; confirmed?: boolean } = {}): Promise<R<{ message: string; runId?: string; confirm?: { estimate: number; searches: number } }>> {
+export async function runAction(scanId: string, opts: { keywordIds?: string[]; lists?: List[]; confirmed?: boolean; ask?: boolean } = {}): Promise<R<{ message: string; runId?: string; confirm?: { estimate: number; searches: number } }>> {
   const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
   if (!uuid(scanId)) return { ok: false, error: "Scan not found." };
   try {
-    const r = await startRun(createAdminClient(), { scanId, clientId: g.client.id, keywordIds: ids(opts.keywordIds), lists: opts.lists ?? null, trigger: "manual", userId: g.user?.id ?? null, confirmed: opts.confirmed });
+    const r = await startRun(createAdminClient(), { scanId, clientId: g.client.id, keywordIds: ids(opts.keywordIds), lists: opts.lists ?? null, trigger: "manual", userId: g.user?.id ?? null, confirmed: opts.confirmed, ask: opts.ask });
     revalidatePath(PATH);
     if ("confirm" in r) return { ok: true, message: "", confirm: { estimate: r.estimate, searches: r.searches } };
     return { ok: true, runId: r.runId, message: `Started: ${r.searches} searches, about $${r.estimate.toFixed(3)}.` };
@@ -197,6 +197,39 @@ export async function cancelRunAction(runId: string): Promise<R<{ message: strin
   const { data } = await admin.from("rt_runs").select("id").eq("id", runId).eq("client_id", g.client.id).maybeSingle();
   if (!data) return { ok: false, error: "Run not found." };
   try { await cancelRun(admin, runId); revalidatePath(PATH); return { ok: true, message: "Cancelled. Finished searches are kept." }; } catch (e) { return fail(e); }
+}
+
+/** "Retry errors" / "Retry this point": searches a finished run's failed points again and merges the answers in. */
+export async function retryErrorsAction(runId: string, only: { keywordId?: string | null; list?: List | null; pointIdx?: number | null } = {}): Promise<R<{ message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  if (!uuid(runId)) return { ok: false, error: "Run not found." };
+  const admin = createAdminClient();
+  const { data } = await admin.from("rt_runs").select("id").eq("id", runId).eq("client_id", g.client.id).maybeSingle();
+  if (!data) return { ok: false, error: "Run not found." };
+  try {
+    const n = await retryFailed(admin, runId, {
+      keywordId: uuid(only.keywordId) ? only.keywordId : null, list: only.list && ["maps", "pack", "finder"].includes(only.list) ? only.list : null,
+      pointIdx: Number.isInteger(only.pointIdx) ? only.pointIdx : null,
+    });
+    revalidatePath(PATH);
+    return { ok: true, message: n ? `Searching ${n} failed point${n === 1 ? "" : "s"} again; answers already stored are reused. The map updates when they finish.` : "Rebuilding this run from its stored answers (no new searches). The map updates in a moment." };
+  } catch (e) { return fail(e); }
+}
+
+/**
+ * Deletes one keyword's results of one run (every list), not the run's other keywords. Soft: Undo brings them back.
+ * Needs migration 20261214000049 (rt_results.deleted_at).
+ */
+export async function deleteKeywordRunAction(runId: string, keywordId: string, undo = false): Promise<R<{ message: string }>> {
+  const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
+  if (!uuid(runId) || !uuid(keywordId)) return { ok: false, error: "Run not found." };
+  const admin = createAdminClient();
+  const { data, error } = await admin.from("rt_results").update({ deleted_at: undo ? null : new Date().toISOString() })
+    .eq("client_id", g.client.id).eq("run_id", runId).eq("keyword_id", keywordId).select("id");
+  if (error) return /deleted_at/.test(error.message) ? { ok: false, error: "Deleting one keyword's run needs migration 20261214000049_rank_tracker_points.sql in Supabase." } : fail(error);
+  if (!data?.length) return { ok: false, error: "Run not found." };
+  revalidatePath(PATH);
+  return { ok: true, message: undo ? "Restored." : "Deleted." };
 }
 
 /** Delete finished runs and everything they found (their searches and results). Running runs must be cancelled first. */
@@ -349,13 +382,28 @@ export async function runNoteAction(runId: string, note: string): Promise<R<{ me
 }
 
 /* ------------------------------------------------------------------ point and competitor detail (stored results, free) */
-export interface Spot { idx: number; lat: number; lng: number; rank: number | null; status: string; top: TopEntry[] }
+export interface Spot {
+  idx: number; lat: number; lng: number; rank: number | null; status: string; top: TopEntry[];
+  /** what DataForSEO said and how the business was matched (after migration 49), for checking a point by hand */
+  error: string | null; errorCode: number | null; attempts: number; updatedAt: string | null; checkUrl: string | null; matchedBy: string | null;
+  rankAbsolute: number | null; dfsId: string | null; cost: number | null;
+}
 
 export async function spotAction(runId: string, keywordId: string, list: List, idx: number): Promise<R<{ spot: Spot | null }>> {
   const g = await member(); if ("error" in g) return { ok: false, error: g.error! };
   const db = await createClient();
-  const { data } = await db.from("rt_tasks").select("point_idx, lat, lng, rank, status, top").eq("run_id", runId).eq("keyword_id", keywordId).eq("list", list).eq("point_idx", idx).maybeSingle();
-  return { ok: true, spot: data ? { idx: data.point_idx, lat: data.lat, lng: data.lng, rank: data.rank, status: data.status, top: (data.top ?? []) as TopEntry[] } : null };
+  const base = "point_idx, lat, lng, rank, status, top, error, attempts, updated_at, dfs_id, cost";
+  const q = (cols: string) => db.from("rt_tasks").select(cols).eq("run_id", runId).eq("keyword_id", keywordId).eq("list", list).eq("point_idx", idx).maybeSingle();
+  let r = await q(`${base}, error_code, check_url, matched_by, rank_absolute`);
+  if (r.error) r = await q(base); // before migration 49
+  const x = r.data as Record<string, unknown> | null;
+  if (!x) return { ok: true, spot: null };
+  const n = (v: unknown) => (v == null ? null : Number(v));
+  return { ok: true, spot: {
+    idx: Number(x.point_idx), lat: Number(x.lat), lng: Number(x.lng), rank: n(x.rank), status: String(x.status), top: (x.top ?? []) as TopEntry[],
+    error: (x.error as string) ?? null, errorCode: n(x.error_code), attempts: Number(x.attempts ?? 0), updatedAt: (x.updated_at as string) ?? null,
+    checkUrl: (x.check_url as string) ?? null, matchedBy: (x.matched_by as string) ?? null, rankAbsolute: n(x.rank_absolute), dfsId: (x.dfs_id as string) ?? null, cost: n(x.cost),
+  } };
 }
 
 export interface Competitor {

@@ -21,7 +21,11 @@ async function handle(request: NextRequest) {
   if (!authorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const admin = createAdminClient();
   try {
-    const summary = await loggedRun(admin, "rank-tracker", () => cronTick(admin, Date.now() + 270_000));
+    // ?sweep=1 (every 5 minutes): finish open runs only; the twice-daily call also starts scheduled scans
+    const sweep = request.nextUrl.searchParams.get("sweep") === "1";
+    const summary = sweep
+      ? await cronTick(admin, Date.now() + 100_000, { sweepOnly: true })
+      : await loggedRun(admin, "rank-tracker", () => cronTick(admin, Date.now() + 270_000));
     return NextResponse.json(summary);
   } catch {
     return NextResponse.json({ error: "Rank tracker run failed" }, { status: 500 });
