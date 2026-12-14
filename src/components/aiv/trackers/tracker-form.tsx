@@ -135,7 +135,7 @@ export function TrackerForm({ initial, lists, engines, budgetLeft, limit }: { in
                   </details>
                 );
               }) : <p className="aiv-hp">No saved lists yet. Lists you build in Prompt research show here.</p>}
-              <p className="aiv-hp">Open a list to tick single prompts, or tick the box beside its name to take all of them. Need more? <Link className="aiv-lk" href="/ai-visibility/prompt-research">Find prompts in prompt research</Link></p>
+              <p className="aiv-hp">Open a list to tick single prompts, or tick the box beside its name to take all of them. Need more? <Link className="aiv-lk" href="/ai-visibility/prompts">Find prompts in prompt research</Link></p>
             </div>
             <div className="aiv-so" style={{ display: "block" }}>
               <b style={{ fontWeight: 600 }}>Prompts in this tracker</b>
