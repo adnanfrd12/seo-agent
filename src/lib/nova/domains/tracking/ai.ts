@@ -9,7 +9,7 @@ import { bullets, fromAction, plural, read, ToolError, write, type ExecResult, t
 import { ACTIVE_NOTE, ageDays, andList, capJson, compact, dfsBudget, money, NO_TARGET, quoted, readTarget, uniq } from "./shared";
 
 /** AI visibility: questions asked to AI assistants, which assistants, live web search, and the brand lookup (ai-visibility/actions.ts does the changes). */
-const PATHS = ["/ai-visibility"];
+const PATHS = ["/ai-visibility", "/ai-visibility/classic"];
 const MIGRATION = "AI visibility isn't set up yet: database migration 20261030000020 is missing.";
 // runAiChecks() never spends more than this per client in one run (RUN_COST_LIMIT in src/lib/ai/visibility.ts, not exported)
 const RUN_COST_LIMIT = 1.5;

@@ -74,3 +74,59 @@ test("dictionary has the reference's 66 terms and no sample brand data", () => {
   for (const k of ["vis", "det", "men", "pos", "lpos", "top3", "sov", "cit", "own", "sent", "credit"]) assert.ok(TERM[k], k);
   assert.ok(!/brightline|smileco|dental|invisalign/i.test(JSON.stringify(DICTIONARY)));
 });
+
+import { brandStats, domainStats, fanoutStats, gaps, kpis, sourceType, visibilityScore, weekOf, type BrandRow, type CiteRow, type FanRow, type RunRow } from "@/lib/aiv/metrics";
+
+const run = (id: string, o: Partial<RunRow> = {}): RunRow => ({ id, prompt_id: "p1", engine: "chatgpt", run_at: "2026-12-10T10:00:00Z", batch_id: "b1", detected: false, mention_count: 0, position: null, in_top3: false, owned_citation: false, sentiment: null, searched: false, cost: 0, ...o });
+const brand = (run_id: string, name: string, position: number, o: Partial<BrandRow> = {}): BrandRow => ({ run_id, brand_name: name, domain: null, position, mention_count: 1, is_own: false, sentiment: null, ...o });
+
+test("visibility score: first place 100, second 85, not named 0, averaged per engine then weighted", () => {
+  assert.equal(visibilityScore([run("a", { detected: true, position: 1 }), run("b", { detected: true, position: 2 }), run("c")]), (100 + 85 + 0) / 3);
+  // two engines: chatgpt weight .30 and perplexity .20 renormalise to .6 / .4
+  const v = visibilityScore([run("a", { detected: true, position: 1 }), run("b", { engine: "perplexity" })]);
+  assert.ok(Math.abs(v - 60) < 1e-9);
+});
+
+test("KPIs: detection, top 3, average position only where named, share of voice, sentiment", () => {
+  const runs = [run("a", { detected: true, position: 1, in_top3: true, mention_count: 2 }), run("b", { detected: true, position: 4 }), run("c"), run("d")];
+  const brands = [brand("a", "Acme", 1, { is_own: true, mention_count: 2, sentiment: "positive" }), brand("a", "Rival", 2), brand("b", "Acme", 4, { is_own: true, sentiment: "neutral" }), brand("b", "Rival", 1), brand("c", "Rival", 1)];
+  const k = kpis(runs, brands, []);
+  assert.equal(k.runs, 4); assert.equal(k.detection, 50); assert.equal(k.top3, 25); assert.equal(k.position, 2.5);
+  assert.equal(k.mentions, 3); assert.equal(k.sov, (3 / 6) * 100); assert.equal(k.sentiment, 50);
+});
+
+test("brand stats put the own brand first and count each run once for visibility", () => {
+  const runs = [run("a", { detected: true, position: 2 }), run("b")];
+  const brands = [brand("a", "Acme", 2, { is_own: true }), brand("a", "Rival", 1), brand("a", "rival", 3), brand("b", "Rival", 1)];
+  const s = brandStats(runs, brands, [], "Acme");
+  assert.equal(s[0].name, "Acme"); assert.equal(s[0].visibility, 50);
+  const r = s.find((x) => x.name.toLowerCase() === "rival")!;
+  assert.equal(r.runs, 2); assert.equal(r.visibility, 100); assert.equal(r.mentions, 3);
+});
+
+test("gaps list prompts and engines where a competitor is named and the brand is not", () => {
+  const runs = [run("a", { prompt_id: "p1", engine: "claude" }), run("b", { prompt_id: "p2", detected: true, position: 1 })];
+  const brands = [brand("a", "Rival", 1), brand("b", "Acme", 1, { is_own: true })];
+  const g = gaps(runs, brands, new Map([["p1", "best x"], ["p2", "y"]]));
+  assert.deepEqual(g, [{ prompt: "best x", engine: "claude", competitors: ["Rival"] }]);
+});
+
+test("source types and domain stats", () => {
+  assert.equal(sourceType("acme.com", "acme.com", new Set()), "owned");
+  assert.equal(sourceType("rival.com", "acme.com", new Set(["rival.com"])), "competitor");
+  assert.equal(sourceType("reddit.com", null, new Set()), "community");
+  assert.equal(sourceType("yelp.com", null, new Set()), "directory");
+  assert.equal(sourceType("en.wikipedia.org", null, new Set()), "reference");
+  assert.equal(sourceType("example-news.com", null, new Set()), "editorial");
+  const cites: CiteRow[] = [{ run_id: "a", url: "https://x.com/1", canonical_url: "https://x.com/1", domain: "x.com", title: null, is_owned: false, near_brand_mention: false }, { run_id: "a", url: "https://x.com/2", canonical_url: "https://x.com/2", domain: "x.com", title: null, is_owned: false, near_brand_mention: false }];
+  const d = domainStats(cites, [run("a")], [brand("a", "Acme", 1)], null, new Set());
+  assert.equal(d[0].citations, 2); assert.equal(d[0].urls, 2); assert.equal(d[0].share, 100); assert.equal(d[0].brands, 1);
+});
+
+test("fanout stats and the week start", () => {
+  const runs = [run("a", { searched: true }), run("b", { searched: true }), run("c")];
+  const fans: FanRow[] = [{ run_id: "a", query: "Q one", probed_domain: null }, { run_id: "a", query: "q one", probed_domain: null }, { run_id: "b", query: "two", probed_domain: null }];
+  const f = fanoutStats(runs, fans);
+  assert.equal(f.searches, 3); assert.equal(f.unique, 2); assert.equal(f.perRun, 1.5); assert.ok(Math.abs(f.coverage - 66.666666) < 0.01);
+  assert.equal(weekOf("2026-12-10T10:00:00Z"), "2026-12-07");
+});

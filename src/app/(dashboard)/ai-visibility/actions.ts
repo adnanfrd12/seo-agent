@@ -32,6 +32,7 @@ export async function addAiPrompts(input: string): Promise<Result> {
   const { error } = await g.db.from("ai_prompts").upsert(rows, { onConflict: "client_id,prompt", ignoreDuplicates: true });
   if (error) return { ok: false, error: "Could not save the questions." };
   revalidatePath("/ai-visibility");
+  revalidatePath("/ai-visibility/classic");
   const { data: c } = await g.db.from("clients").select("settings").eq("id", g.client.id).maybeSingle();
   return { ok: true, message: `Added ${rows.length} question${rows.length > 1 ? "s" : ""}. They are checked automatically in the next daily run, or use "Check now" (about $${(rows.length * promptEstimate(enginesFrom(c?.settings))).toFixed(2)}).` };
 }
@@ -42,6 +43,7 @@ export async function removeAiPrompt(id: string): Promise<Result> {
   const { error } = await g.db.from("ai_prompts").delete().eq("id", id).eq("client_id", g.client.id);
   if (error) return { ok: false, error: "Could not remove the question." };
   revalidatePath("/ai-visibility");
+  revalidatePath("/ai-visibility/classic");
   return { ok: true, message: "Removed." };
 }
 
@@ -53,6 +55,7 @@ export async function setAiSearch(on: boolean): Promise<Result> {
   const { error } = await g.db.from("clients").update({ settings: { ...((data?.settings as Record<string, unknown>) ?? {}), ai_search: on } }).eq("id", g.client.id);
   if (error) return { ok: false, error: "Could not save." };
   revalidatePath("/ai-visibility");
+  revalidatePath("/ai-visibility/classic");
   return { ok: true, message: on ? "Live web search is on." : "Live web search is off (cheaper, uses Claude's own knowledge)." };
 }
 
@@ -66,6 +69,7 @@ export async function setAiEngines(engines: string[]): Promise<Result> {
   const { error } = await g.db.from("clients").update({ settings: { ...((data?.settings as Record<string, unknown>) ?? {}), ai_engines: list } }).eq("id", g.client.id);
   if (error) return { ok: false, error: "Could not save." };
   revalidatePath("/ai-visibility");
+  revalidatePath("/ai-visibility/classic");
   return { ok: true, message: `Checking ${list.map((e: EngineKey) => ENGINES[e].label).join(", ")} (about $${promptEstimate(list).toFixed(2)} per question).` };
 }
 
@@ -92,6 +96,7 @@ export async function runAiVisibilityNow(force: boolean): Promise<Result> {
     await refreshLlmMentions({ admin: g.db, clientId: g.client.id, source: "manual" }, target, llmTopics((qs ?? []).map((q) => String(q.prompt)), ranked, me?.city ?? null, (prof?.data as { category?: string } | null)?.category ?? null), force);
   }
   revalidatePath("/ai-visibility");
+  revalidatePath("/ai-visibility/classic");
   if (r.checked === 0 && r.errors.length) return { ok: false, error: r.errors[0] };
   const warn = r.errors.length ? ` Some answers failed: ${[...new Set(r.errors)].slice(0, 2).join("; ")}.` : "";
   const bits = [r.checked ? `Checked ${r.checked} question${r.checked > 1 ? "s" : ""} ($${r.cost.toFixed(2)})` : "Nothing needed checking", r.skipped ? `${r.skipped} already checked this week` : "", r.stopped === "time" ? "ran out of time; press again to continue" : ""].filter(Boolean);
@@ -107,6 +112,7 @@ export async function refreshBrandLookupNow(): Promise<Result> {
   const brands = await brandNamesFor(g.db, g.client.id, target.domain.replace(/^www\./, ""));
   const r = await refreshBrandLookup({ admin: g.db, clientId: g.client.id, source: "manual" }, target, brands);
   revalidatePath("/ai-visibility");
+  revalidatePath("/ai-visibility/classic");
   if (r.error && !r.fetched) return { ok: false, error: r.error };
   return { ok: true, message: r.fetched ? `Brand lookup updated for ${brands.join(", ")} ($${r.cost.toFixed(2)}).` : "The brand lookup is less than a week old; nothing was fetched." };
 }

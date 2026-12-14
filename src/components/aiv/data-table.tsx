@@ -91,6 +91,7 @@ export function DataTable<T>({
               value={q} onChange={(e) => { setQ(e.target.value); setShown(pageSize); }} />
           </label>
         )}
+        {!title && actions}
         <span className="sp">
           <span className="tnum">{filtered.length.toLocaleString("en-US")} {filtered.length === 1 ? "row" : "rows"}</span>
           <span style={{ position: "relative" }}>

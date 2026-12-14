@@ -29,8 +29,8 @@ export const PAID: PaidDef[] = [
   { key: "local_posts", label: "Business Profile posts", page: "Local SEO", tool: "run_local_seo", input: { kind: "posts" }, timing: "Starts now, posts arrive in minutes", paths: ["/local-seo"] },
   { key: "platform_reviews", label: "Reviews on every platform", page: "Reviews", tool: "refresh_platform_reviews", input: { mode: "refresh" }, timing: "Up to 90 seconds", paths: ["/reviews"] },
   { key: "social", label: "Social media stats", page: "Social", tool: "refresh_social_stats", input: {}, timing: "Up to 2 minutes", paths: ["/social"] },
-  { key: "ai_visibility", label: "AI visibility questions", page: "AI Visibility", tool: "run_ai_visibility_check", input: {}, timing: "A few minutes", paths: ["/ai-visibility"] },
-  { key: "ai_brand_lookup", label: "AI brand lookup", page: "AI Visibility", tool: "refresh_ai_brand_lookup", input: {}, timing: "About 1 minute", paths: ["/ai-visibility"] },
+  { key: "ai_visibility", label: "AI visibility questions", page: "AI Visibility", tool: "run_ai_visibility_check", input: {}, timing: "A few minutes", paths: ["/ai-visibility", "/ai-visibility/classic"] },
+  { key: "ai_brand_lookup", label: "AI brand lookup", page: "AI Visibility", tool: "refresh_ai_brand_lookup", input: {}, timing: "About 1 minute", paths: ["/ai-visibility", "/ai-visibility/classic"] },
   { key: "seosignalx", label: "SEOSignalX", page: "SEOSignalX", tool: "sync_seosignalx", input: {}, timing: "About 30 seconds", paths: ["/seosignalx"] },
 ];
 export const PAID_KEYS = PAID.map((p) => p.key);
