@@ -161,6 +161,28 @@ function aiSearchGuides(): Record<string, GuideSource> {
       docs: "https://docs.perplexity.ai", cost: "About $2.50 per 1,000 searches plus tokens.",
       queriesNote: "The Agent API's search results carry the queries it ran.",
     }),
+    deepseek: {
+      ...one({
+        name: "DeepSeek", product: "DeepSeek", signup: "https://platform.deepseek.com/api_keys", prefix: "sk-", keyField: "DEEPSEEK_API_KEY", modelField: "DEEPSEEK_MODEL", modelDefault: "deepseek-chat",
+        keys: "DeepSeek Platform → API keys → Create new API key (starts with sk-).", keyStep: "Open https://platform.deepseek.com/api_keys and click **Create new API key**.",
+        billing: "In the DeepSeek Platform open **Top up** and add credits.",
+        docs: "https://api-docs.deepseek.com", cost: "Pay as you go for tokens only (well under $0.01 per answer). DeepSeek has no web search.",
+        queriesNote: "",
+      }),
+      purpose: "DeepSeek answers the tracked prompts in AI Visibility. Its API has no web search, so it answers from what the model already knows and its answers carry no sources.",
+      test: ["Open AI Visibility → Runs and connections. DeepSeek shows **Connected**. Tick DeepSeek on a tracker and run it."],
+    },
+    mistral: {
+      ...one({
+        name: "Mistral", product: "Mistral", signup: "https://console.mistral.ai/api-keys", prefix: "", keyField: "MISTRAL_API_KEY", modelField: "MISTRAL_MODEL", modelDefault: "mistral-medium-latest",
+        keys: "Mistral console → API keys → Create new key.", keyStep: "Open https://console.mistral.ai/api-keys and click **Create new key**.",
+        billing: "In the Mistral console open **Billing**, choose a pay-as-you-go plan and add a payment method.",
+        docs: "https://docs.mistral.ai/agents/connectors/websearch/", cost: "Pay as you go: tokens plus web search calls (roughly $0.01 per answer).",
+        queriesNote: "",
+      }),
+      purpose: "Mistral answers the tracked prompts in AI Visibility with its web search tool on, and {app} records its answer and the sources it cited.",
+      test: ["Open AI Visibility → Runs and connections. Mistral shows **Connected**. Tick Mistral on a tracker and run it."],
+    },
   };
 }
 
@@ -922,6 +944,33 @@ const SOURCES: Record<string, GuideSource> = {
     ],
   },
 
+  cloudflare: {
+    purpose: "AI bot visits in AI Visibility: how often ChatGPT, Claude, Perplexity and other assistants and crawlers request your website's pages, read from Cloudflare's analytics. Google Analytics cannot see bots, so this is the only place these visits show. The token can only read analytics.",
+    cost: "Free. Bot analytics is part of every Cloudflare plan; more detail is kept on paid plans.",
+    time: "About 5 minutes.",
+    requirements: ["The website's domain is on Cloudflare (its DNS runs through Cloudflare).", "A Cloudflare login that can create API tokens for that domain."],
+    parts: [
+      { title: "Create a read-only API token", steps: [
+        { text: "Open https://dash.cloudflare.com/profile/api-tokens and click **Create Token**, then **Create Custom Token**." },
+        { text: "Name it, for example `{app} AI visits`. Under Permissions choose **Zone → Analytics → Read**." },
+        { text: "Under Zone Resources choose **Include → Specific zone →** your domain. Click **Continue to summary**, then **Create Token**, and copy it." },
+      ] },
+      { title: "Find the Zone ID", steps: [{ text: "Open your domain in Cloudflare. On the **Overview** page the right-hand column shows **Zone ID**. Copy it." }] },
+    ],
+    fields: {
+      CLOUDFLARE_API_TOKEN: "Cloudflare → My Profile → API Tokens → Create Custom Token with Zone · Analytics · Read.",
+      CLOUDFLARE_ZONE_ID: "Cloudflare → your domain → Overview → Zone ID (right-hand column).",
+    },
+    test: ["Open AI Visibility → Runs and connections. Cloudflare shows **Connected** after the next nightly import, and the AI bot visits section fills in."],
+    problems: [
+      { problem: "“Authentication error” (10000)", fix: "The token was mistyped or deleted. Create a new token with Zone · Analytics · Read and save it." },
+      { problem: "No data", fix: "Check the Zone ID belongs to the website you track, and that its traffic goes through Cloudflare (orange cloud on)." },
+    ],
+    renewal: ["Tokens keep working until you delete them or they reach an expiry date you set."],
+    checklist: ["Domain is on Cloudflare", "Read-only token created", "Zone ID copied", "Both saved in {app}"],
+    links: [{ label: "Cloudflare API tokens", url: "https://dash.cloudflare.com/profile/api-tokens" }, { label: "Cloudflare GraphQL Analytics API", url: "https://developers.cloudflare.com/analytics/graphql-api/" }],
+    unverified: ["How long Cloudflare keeps bot analytics depends on the plan."],
+  },
   clarity: {
     purpose: "Sessions, rage clicks, dead clicks, scroll depth and JavaScript errors for each client's website. Each client connects with a token from its own Clarity project; there are no organization credentials.",
     cost: "Free.",
