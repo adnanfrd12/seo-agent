@@ -64,9 +64,14 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
   const from = iso(new Date(today.getTime() - (f.days - 1) * 864e5));
   const prevFrom = iso(new Date(today.getTime() - (2 * f.days - 1) * 864e5));
   const tracker = trackers.find((t) => t.id === f.tracker) ?? null;
+  const trafficP = loadTraffic(ctx, from, to, dayList(from, to));
 
   // the prompt, list and region filters of the header: each narrows the set of prompts or trackers the runs may come from
-  const [{ data: topicRows }, { data: tagRows }, { data: listRows }, { data: ptRows }, { data: liRows }, { data: trRows }, { data: compRows }] = await Promise.all([
+  let rq = admin.from("aiv_runs").select("id, prompt_id, tracker_id, engine, run_at, batch_id, detected, mention_count, position, in_top3, owned_citation, sentiment, sentiment_keywords, searched, cost")
+    .eq("brand_id", brand.id).is("error", null).gte("run_at", `${prevFrom}T00:00:00Z`).order("run_at", { ascending: false }).limit(20000);
+  if (tracker) rq = rq.eq("tracker_id", tracker.id);
+  if (f.engine) rq = rq.eq("engine", f.engine);
+  const [{ data: topicRows }, { data: tagRows }, { data: listRows }, { data: ptRows }, { data: liRows }, { data: trRows }, { data: compRows }, { data: runData, error: runErr }, { data: promptData }, { data: sn }] = await Promise.all([
     admin.from("aiv_topics").select("id, name").eq("brand_id", brand.id).order("name"),
     admin.from("aiv_tags").select("id, name").eq("brand_id", brand.id).order("name"),
     admin.from("aiv_prompt_lists").select("id, name").eq("client_id", client.id).is("deleted_at", null).order("name"),
@@ -74,21 +79,14 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
     admin.from("aiv_prompt_list_items").select("id, list_id").eq("client_id", client.id).limit(20000),
     admin.from("aiv_trackers").select("id, country, location").eq("brand_id", brand.id).is("deleted_at", null),
     admin.from("aiv_competitors").select("name, is_confirmed, is_ignored").eq("brand_id", brand.id).limit(5000),
-  ]);
-  const regionOf = (t: { country: string; location: string | null }) => t.location?.trim() || (new Intl.DisplayNames(["en"], { type: "region" }).of(t.country.toUpperCase()) ?? t.country);
-  const regionByTracker = new Map((trRows ?? []).map((t) => [t.id, regionOf(t)]));
-  const options: FilterOptions = { topics: topicRows ?? [], tags: tagRows ?? [], lists: listRows ?? [], regions: [...new Set(regionByTracker.values())].sort() };
-
-  let rq = admin.from("aiv_runs").select("id, prompt_id, tracker_id, engine, run_at, batch_id, detected, mention_count, position, in_top3, owned_citation, sentiment, sentiment_keywords, searched, cost")
-    .eq("brand_id", brand.id).is("error", null).gte("run_at", `${prevFrom}T00:00:00Z`).order("run_at", { ascending: false }).limit(20000);
-  if (tracker) rq = rq.eq("tracker_id", tracker.id);
-  if (f.engine) rq = rq.eq("engine", f.engine);
-  const [{ data: runData, error: runErr }, { data: promptData }, { data: sn }] = await Promise.all([
     rq,
     admin.from("aiv_prompts").select("id, text, tracker_id, ai_volume, search_volume, topic_id, list_item_id").eq("brand_id", brand.id).is("deleted_at", null).limit(20000),
     admin.from("aiv_snapshots").select("id, finished_at").eq("brand_id", brand.id).gte("started_at", `${from}T00:00:00Z`).limit(5000),
   ]);
   if (runErr) throw runErr;
+  const regionOf = (t: { country: string; location: string | null }) => t.location?.trim() || (new Intl.DisplayNames(["en"], { type: "region" }).of(t.country.toUpperCase()) ?? t.country);
+  const regionByTracker = new Map((trRows ?? []).map((t) => [t.id, regionOf(t)]));
+  const options: FilterOptions = { topics: topicRows ?? [], tags: tagRows ?? [], lists: listRows ?? [], regions: [...new Set(regionByTracker.values())].sort() };
   type RunFull = RunRow & { tracker_id: string; sentiment_keywords: { phrase: string; tone: string }[] };
   const allRuns = (runData ?? []).map((r) => ({ ...r, cost: Number(r.cost) })) as RunFull[];
   const allowed = (() => {
@@ -249,7 +247,7 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
   const probed = new Map<string, { domain: string; appearances: number; engines: Set<string> }>();
   for (const x of fans) { if (!x.probed_domain) continue; const r = runById.get(x.run_id); const e = probed.get(x.probed_domain) ?? { domain: x.probed_domain, appearances: 0, engines: new Set<string>() }; e.appearances++; if (r) e.engines.add(r.engine); probed.set(x.probed_domain, e); }
 
-  const traffic = await loadTraffic(ctx, from, to, days);
+  const traffic = await trafficP;
   const recs = recommend({ k, stats, gaps: gapRows, domains, cur, prompts, ctx, tracker: !!tracker, traffic });
 
   return {
