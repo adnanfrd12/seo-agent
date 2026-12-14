@@ -46,7 +46,7 @@ export function GbpPostsTable({ posts, idx, source }: { posts: GbpPostFull[]; id
   });
   return (
     <ResearchTable title="Posts" rows={rows} pageSize={12} defaultLayout="grid" csvName="business-profile-posts"
-      grid={{ title: "title", meta: ["published", "type", "status", "area", "button"] }}
+      grid={{ title: "title", table: ["published", "type", "status", "area", "button", "linking", "media"] }}
       searchKeys={["title", "title_desc", "type", "area", "linking"]} initialSort={{ key: "published", dir: "desc" }}
       facets={[{ key: "type", label: "Type" }, { key: "status", label: "Status" }, { key: "button", label: "Button" }]}
       note={`Source: ${source}. Google doesn't report views or clicks per post; each post page shows the profile's actions before and after it.`}

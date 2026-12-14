@@ -172,6 +172,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
       service: p.target_service?.title ?? "", suggested: p.target_service ? "" : p.suggested_service?.title ?? "",
       links_out: p.internal_links, links_in: a.inbound.get(pathOf(p.url))?.length ?? 0,
       clicks: f?.clicks ?? 0, impressions: f?.impressions ?? 0, position: f?.position ?? null, top_query: f?.top[0]?.query ?? "",
+      ctr: f && f.impressions > 0 ? `${((f.clicks / f.impressions) * 100).toFixed(1)}%` : "", sessions: f?.sessions ?? 0, views: f?.views ?? 0,
       dfs_kw: p.keywords?.dfs?.[0]?.keyword ?? "", dfs_volume: p.keywords?.dfs?.[0]?.volume ?? null, dfs_pos: p.keywords?.dfs?.[0]?.position ?? null, dfs_count: p.keywords?.dfs?.length ?? 0,
       issues: issues.length, month: p.published_date ? monthLabel(p.published_date.slice(0, 7), true) : "", read: p.url,
       this_month: Boolean(p.published_date?.startsWith(month)), no_service: !p.target_service, not_indexed: issues.includes("not_indexed"), orphan: issues.includes("orphan"),
@@ -257,7 +258,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
       </div>
 
       <div className="mt-6">
-        <ResearchTable title="All posts" source={gscOn ? [blogSrc, "gsc", "ga4"] : [blogSrc, "ga4"]} rows={rows} grid={{ title: "title", meta: ["published", "area", "words", "clicks", "service"] }} pageSize={25} csvName={`blog-posts-${client.name.replace(/[^\w-]+/g, "-")}`}
+        <ResearchTable title="All posts" source={gscOn ? [blogSrc, "gsc", "ga4"] : [blogSrc, "ga4"]} rows={rows} grid={{ title: "title", table: ["published", "keyword", "area", "places", "service", "words", "links_out", "links_in", "sessions", "views", "clicks", "impressions", "ctr", "position"] }} pageSize={25} csvName={`blog-posts-${client.name.replace(/[^\w-]+/g, "-")}`}
           searchKeys={["title", "keyword", "area", "places", "top_query", "dfs_kw", "service", "suggested"]} initialSort={{ key: "published", dir: "desc" }}
           facets={[{ key: "month", label: "Month" }, { key: "map", label: "Map" }, { key: "area", label: "Neighbourhood" }]}
           presets={[
@@ -270,10 +271,11 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
           columns={[
             { key: "published", label: "Published", type: "date" }, { key: "title", label: "Post", type: "link" }, { key: "words", label: "Words", type: "int" },
             { key: "keyword", label: "Target keyword", type: "keyword" }, { key: "area", label: "Neighbourhood" }, { key: "zip", label: "ZIP" },
-            { key: "crossings", label: "Road crossings", type: "int" }, { key: "landmarks", label: "Landmarks", type: "int" }, { key: "map", label: "Map", type: "badge" },
+            { key: "crossings", label: "Road crossings", type: "int" }, { key: "places", label: "Crossings & landmarks" }, { key: "landmarks", label: "Landmarks", type: "int" }, { key: "map", label: "Map", type: "badge" },
             { key: "service", label: "Service page" }, { key: "suggested", label: "Suggested service page" },
             { key: "links_out", label: "Internal links", type: "int" }, { key: "links_in", label: "Links in", type: "int", hint: "Other posts that link to this one" },
-            { key: "clicks", label: "Clicks", type: "int" }, { key: "impressions", label: "Impressions", type: "int" }, { key: "position", label: "Position", type: "dec" },
+            { key: "sessions", label: "Sessions", type: "int" }, { key: "views", label: "Page views", type: "int" },
+            { key: "clicks", label: "Clicks", type: "int" }, { key: "impressions", label: "Impressions", type: "int" }, { key: "ctr", label: "CTR" }, { key: "position", label: "Position", type: "dec" },
             { key: "top_query", label: "Top query", type: "keyword" },
             { key: "dfs_kw", label: "Top keyword (DataForSEO)", type: "keyword" }, { key: "dfs_volume", label: "Volume", type: "int" }, { key: "dfs_pos", label: "Rank", type: "int" }, { key: "dfs_count", label: "Ranking keywords", type: "int" },
             { key: "issues", label: "Issues", type: "int" }, { key: "read", label: "Read", type: "open" },

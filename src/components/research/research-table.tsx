@@ -15,7 +15,8 @@ type Row = Record<string, unknown>;
 /** one line of a row's "View full description" table (row["<key>_facts"]) */
 export interface Fact { label: string; value: string; href?: string }
 /** Table / Grid toggle: the grid shows each row as a card with its image, title (a "link" column) and a few values */
-export interface GridConfig { title: string; meta?: string[] }
+/** table: columns shown as a small label / value table on every card, under the thumbnail (in place of meta) */
+export interface GridConfig { title: string; meta?: string[]; table?: string[] }
 
 const nf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -282,7 +283,19 @@ export function ResearchTable({ title, rows, columns, searchKeys = [], presets =
                       {typeof href === "string" && href
                         ? <a href={href} className="line-clamp-2 text-sm font-semibold leading-snug underline-offset-2 hover:underline" title={text}>{text}</a>
                         : <p className="line-clamp-2 text-sm font-semibold leading-snug">{text}</p>}
-                      {meta.length > 0 && (
+                      {grid.table && (
+                        <table className="mt-2 w-full text-xs">
+                          <tbody>
+                            {grid.table.map((m) => columns.find((c) => c.key === m)).filter((c): c is Col => Boolean(c)).map((c) => (
+                              <tr key={c.key} className="border-t border-hairline first:border-t-0">
+                                <th scope="row" className="w-[45%] py-1 pr-2 text-left align-top font-medium text-muted">{c.label}</th>
+                                <td className="py-1 align-top tabular-nums [overflow-wrap:anywhere]">{r[c.key] == null || r[c.key] === "" ? "—" : <Cell col={c} row={r} />}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                      {!grid.table && meta.length > 0 && (
                         <dl className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
                           {meta.map(({ col, v }) => (
                             <div key={col!.key} className="max-w-full truncate rounded-md bg-surface-muted px-1.5 py-0.5 text-secondary" title={`${col!.label}: ${String(v)}`}>
