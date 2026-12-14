@@ -1,0 +1,13 @@
+# Decisions
+
+One line of reasoning per choice. Newest at the bottom.
+
+1. **This codebase is SEO Insights, not SEOSignalX.** The brief was written for SEOSignalX; its "project" is our `clients` row and its membership check is our `public.is_client_member(client_id)`. Every new table carries `client_id` and uses that check.
+2. **New tables use the prefix `aiv_`, not `ai_`.** `ai_prompts`, `ai_checks` and `ai_usage_events` already exist here with other shapes and are used by the current AI Visibility page and Nova. Reusing those names would break them.
+3. **Colours and fonts: the dashboard's own.** The owner asked for "my dashboard colors and branding, layout as the artifact has". The existing tokens in `src/app/globals.css` already match the brief's palette closely (accent `#e0482e` vs `#d9480f`, brand blue `--series` vs `#2563eb`, same greys), so the module uses the existing tokens plus a few new ones the brief needs (engine colours, chart series order, green note). Fonts stay the dashboard's (IBM Plex Sans, Space Grotesk for titles, IBM Plex Mono). Sizes, spacing, radii, heading levels and layout follow section 7 and the reference.
+4. **Migrations are handed to the owner to apply.** There is no local Supabase or Supabase branch set up for this repo, and the owner's standing rule is "give me the migration file, I apply it in Supabase". Every migration is additive (new tables, functions, policies); none changes or deletes existing data.
+5. **Work happens on branch `ai-visibility-tracker`.** Nothing is pushed or deployed until the owner says so.
+6. **Job engine on Postgres + Vercel Cron.** The repo has no queue vendor; it already runs Vercel Cron (Pro plan, a 5-minute sweep runs today). The engine is `aiv_jobs` with a `for update skip locked` claim function, a worker route protected by `CRON_SECRET`, and a 1-minute tick.
+7. **Route layout.** Report at `/ai-visibility`, then `/ai-visibility/competitive-research`, `/ai-visibility/trackers`, `/ai-visibility/prompt-research`, `/ai-visibility/runs`. The current AI Visibility page (prompt checks with Claude, DataForSEO LLM mentions, brand lookups) moves to `/ai-visibility/classic` and stays reachable until the owner decides whether to retire it; nothing of it is deleted.
+8. **Engines without a key show "Not connected".** Only Anthropic (env) and DataForSEO are connected today. OpenAI, Google AI, Perplexity, xAI, DeepSeek, Mistral and Cloudflare get rows in Integrations and show "Not connected" until a key is added.
+9. **Part 2 (restyle of every existing page) is a later, separate change.** Part 1 builds the shared components first so Part 2 can reuse them.
