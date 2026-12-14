@@ -105,6 +105,36 @@ export const INTEGRATIONS: IntegrationDef[] = [
     consoleUrl: "https://www.perplexity.ai/settings/api", docsUrl: "https://docs.perplexity.ai",
   },
   {
+    id: "deepseek", name: "DeepSeek", category: "ai",
+    description: "DeepSeek's answers in the AI Visibility tracker. It has no web search, so it answers from its own knowledge.",
+    features: ["AI Visibility: DeepSeek"],
+    fields: [
+      f("DEEPSEEK_API_KEY", "API key", { placeholder: "sk-…", help: "platform.deepseek.com → API keys → Create new API key." }),
+      f("DEEPSEEK_MODEL", "Model", { secret: false, required: false, placeholder: "deepseek-chat", help: "Leave empty for the default." }),
+    ],
+    consoleUrl: "https://platform.deepseek.com/api_keys", docsUrl: "https://api-docs.deepseek.com",
+  },
+  {
+    id: "mistral", name: "Mistral", category: "ai",
+    description: "Mistral's answers with web search in the AI Visibility tracker (Conversations API with the web search tool).",
+    features: ["AI Visibility: Mistral"],
+    fields: [
+      f("MISTRAL_API_KEY", "API key", { help: "console.mistral.ai → API keys → Create new key." }),
+      f("MISTRAL_MODEL", "Model", { secret: false, required: false, placeholder: "mistral-medium-latest", help: "Leave empty for the default." }),
+    ],
+    consoleUrl: "https://console.mistral.ai/api-keys", docsUrl: "https://docs.mistral.ai",
+  },
+  {
+    id: "cloudflare", name: "Cloudflare", category: "seo",
+    description: "AI bot visits to your website (ChatGPT, Claude, Perplexity and other assistants and crawlers), read from Cloudflare's analytics. Google Analytics cannot see bots.",
+    features: ["AI Visibility: AI bot visits"],
+    fields: [
+      f("CLOUDFLARE_API_TOKEN", "API token (read-only)", { help: "Cloudflare → My Profile → API Tokens → Create token with Zone · Analytics · Read." }),
+      f("CLOUDFLARE_ZONE_ID", "Zone ID", { secret: false, help: "Cloudflare → your domain → Overview → Zone ID (right column)." }),
+    ],
+    consoleUrl: "https://dash.cloudflare.com/profile/api-tokens", docsUrl: "https://developers.cloudflare.com/analytics/graphql-api/",
+  },
+  {
     id: "dataforseo", name: "DataForSEO", category: "seo",
     description: "Backlinks, rankings, keyword research, competitors, site audits, Lighthouse, local SEO, reviews, AI visibility and search volumes. Paid per request.",
     features: ["Backlinks", "Organic keywords", "Keyword research", "Competitors", "Site audit and Lighthouse", "Rank tracking", "Local SEO and map grids", "Reviews on other platforms", "AI visibility (ChatGPT, Perplexity, Gemini)", "Search volumes"],
