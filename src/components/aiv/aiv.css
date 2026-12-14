@@ -221,7 +221,7 @@ button.aiv-tg { border: 0; cursor: pointer; font-family: inherit; }
 .aiv-rrb[aria-pressed=true] { background: var(--a-ink); color: var(--a-card); border-color: var(--a-ink); }
 
 /* dialog, toast, tooltip */
-.aiv-dialog { border: 1px solid var(--a-line); border-radius: 12px; padding: 0; background: var(--a-card); color: var(--a-ink); width: min(560px, calc(100vw - 32px)); box-shadow: 0 20px 60px #0004; }
+.aiv-dialog { margin: auto; border: 1px solid var(--a-line); border-radius: 12px; padding: 0; background: var(--a-card); color: var(--a-ink); width: min(560px, calc(100vw - 32px)); box-shadow: 0 20px 60px #0004; }
 .aiv-dialog::backdrop { background: #0006; }
 .aiv-dialog .in { padding: 24px; } .aiv-dialog h3 { font: 600 18px var(--a-hd); margin: 0 0 4px; }
 .aiv-dialog .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
