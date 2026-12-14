@@ -1,9 +1,9 @@
 // Run: npm test   (AI Visibility: pure checks, no network, no database, no API keys)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canonicalUrl, displayHost, findBrand, nearBrand, orderBrands, probedDomain, registrableDomain, urlsInText } from "../src/lib/aiv/extract.ts";
-import { ENGINES, runScore, usd, weightsFor } from "../src/lib/aiv/engines.ts";
-import { DICTIONARY, TERM } from "../src/lib/aiv/dictionary.ts";
+import { canonicalUrl, displayHost, findBrand, nearBrand, orderBrands, probedDomain, registrableDomain, urlsInText } from "@/lib/aiv/extract";
+import { ENGINES, runScore, usd, weightsFor } from "@/lib/aiv/engines";
+import { DICTIONARY, TERM } from "@/lib/aiv/dictionary";
 
 test("registrable domain uses multi-part suffixes", () => {
   assert.equal(registrableDomain("https://shop.example.co.uk/a"), "example.co.uk");
