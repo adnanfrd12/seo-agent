@@ -961,10 +961,12 @@ const SOURCES: Record<string, GuideSource> = {
       CLOUDFLARE_API_TOKEN: "Cloudflare → My Profile → API Tokens → Create Custom Token with Zone · Analytics · Read.",
       CLOUDFLARE_ZONE_ID: "Cloudflare → your domain → Overview → Zone ID (right-hand column).",
     },
-    test: ["Open AI Visibility → Runs and connections. Cloudflare shows **Connected** after the next nightly import, and the AI bot visits section fills in."],
+    test: ["Click **Test connection** here. It checks the token and reads one day of this domain's analytics, which is free.", "Then open AI Visibility → Report → AI bot visits and click **Import last 30 days**, or wait for the nightly import."],
     problems: [
       { problem: "“Authentication error” (10000)", fix: "The token was mistyped or deleted. Create a new token with Zone · Analytics · Read and save it." },
       { problem: "No data", fix: "Check the Zone ID belongs to the website you track, and that its traffic goes through Cloudflare (orange cloud on)." },
+      { problem: "“Can't read this zone's analytics”", fix: "The token was made for a different domain or without Analytics · Read. Edit the token in Cloudflare so it includes this zone." },
+      { problem: "The import says a field is unknown", fix: "Cloudflare changed a field name in its analytics API. The report shows Cloudflare's own message; send it to support." },
     ],
     renewal: ["Tokens keep working until you delete them or they reach an expiry date you set."],
     checklist: ["Domain is on Cloudflare", "Read-only token created", "Zone ID copied", "Both saved in {app}"],

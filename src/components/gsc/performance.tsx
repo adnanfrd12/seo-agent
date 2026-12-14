@@ -265,7 +265,7 @@ export function GscPerformance({ initial, period, compare, initialFilters, range
                     domain={m.k === "position" ? ["auto", "auto"] : [0, "auto"]} width={44} tick={{ fill: m.color, fontSize: 11 }} tickLine={false} axisLine={false}
                     tickFormatter={(v: number) => (m.k === "ctr" ? `${(v * 100).toFixed(1)}%` : m.k === "position" ? v.toFixed(0) : compact.format(v))} />
                 ))}
-                <Tooltip contentStyle={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12, color: "var(--foreground)" }}
+                <Tooltip cursor={{ stroke: "var(--border-strong)", strokeWidth: 1 }} wrapperStyle={{ zIndex: 20, outline: "none" }} contentStyle={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12, color: "var(--foreground)", boxShadow: "0 6px 18px rgba(0,0,0,.12)" }} labelStyle={{ fontWeight: 600, marginBottom: 4 }}
                   labelFormatter={(l) => bucketLabel(String(l), gran)}
                   formatter={(v, name) => {
                     const n = String(name), prev = n.startsWith("p_"), m = METRICS.find((x) => x.k === n.replace("p_", ""))!;
@@ -275,7 +275,7 @@ export function GscPerformance({ initial, period, compare, initialFilters, range
                   <Line key={m.k} yAxisId={m.k} type="linear" dataKey={m.k} stroke={m.color} strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
                 ))}
                 {compare && METRICS.filter((m) => on.includes(m.k)).map((m) => (
-                  <Line key={`p_${m.k}`} yAxisId={m.k} type="linear" dataKey={`p_${m.k}`} stroke={m.color} strokeOpacity={0.55} strokeWidth={1.5} strokeDasharray="5 4" dot={false} isAnimationActive={false} />
+                  <Line key={`p_${m.k}`} yAxisId={m.k} type="linear" dataKey={`p_${m.k}`} stroke={m.color} strokeOpacity={0.55} strokeWidth={1.5} strokeDasharray="5 4" dot={false} activeDot={{ r: 3 }} isAnimationActive={false} />
                 ))}
               </LineChart>
             </ResponsiveContainer>

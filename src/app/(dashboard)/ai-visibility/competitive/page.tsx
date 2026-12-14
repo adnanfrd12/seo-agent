@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { Glance, HeadToHead, Plan, PagesTable, PromptsTable, SitesTable, Why } from "@/components/aiv/competitive/competitive-view";
+import { Glance, HeadToHead, MarketPrompts, Plan, PagesTable, PromptsTable, RescanButton, SitesTable, Why } from "@/components/aiv/competitive/competitive-view";
 import { JumpRow } from "@/components/aiv/jump-row";
 import { AivShell } from "@/components/aiv/trackers/shell";
 import { Aiv, EmptyState, ErrorState, PageHead, Section } from "@/components/aiv/ui";
@@ -33,8 +33,8 @@ export default async function CompetitivePage({ searchParams }: { searchParams: 
         <div className="mt" />
         <HeadToHead d={d} />
       </Section>
-      <Section id="prompts" title="Prompts they win" desc={`Where ${d.selected} is named, and how that compares with you.`}><PromptsTable d={d} /></Section>
-      <Section id="pages" title="Their cited pages" desc={`Pages of ${d.selected} that the engines cite when they name them.`}><PagesTable d={d} /></Section>
+      <Section id="prompts" title="Prompts they win" desc={`Where ${d.selected} is named, and how that compares with you.`}><PromptsTable d={d} /><MarketPrompts d={d} /></Section>
+      <Section id="pages" title="Their cited pages" desc={`Pages of ${d.selected} that the engines cite when they name them, next to your closest page.`} actions={<RescanButton d={d} />}><PagesTable d={d} /></Section>
       <Section id="sites" title="Who mentions them" desc="Other sites the engines cite in answers that name them."><SitesTable d={d} /></Section>
       <Section id="why" title="Why they win" desc="A short answer from the numbers, then a scorecard for every tracked competitor."><Why d={d} /></Section>
       <Section id="plan" title="Game plan" desc="Ranked actions built from the tables above."><Plan d={d} /></Section>

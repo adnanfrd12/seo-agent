@@ -6,6 +6,8 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import { ENGINE, SERIES, engineColor, engineName, usd } from "@/lib/aiv/engines";
 import type { ReportData } from "@/lib/aiv/report";
 import { BubbleFig, LineFig } from "../charts";
+import type { ReputationData } from "@/lib/aiv/reputation";
+import { ReputationBlock, reputationStats } from "./extra-sections";
 import { DataTable, type Column } from "../data-table";
 import { Info } from "../info";
 import { StatRow, Card, EmptyState, ExtLink, GreenNote, NotConnected, OriginTag, SourceLabel, Tag } from "../ui";
@@ -182,7 +184,7 @@ export function CitationsSection({ d }: { d: ReportData }) {
 }
 
 /* ------------------------------------------------------------------ 5. sentiment */
-export function SentimentSection({ d }: { d: ReportData }) {
+export function SentimentSection({ d, rep, canEdit }: { d: ReportData; rep: ReputationData; canEdit: boolean }) {
   const s = d.sentiment; const total = s.split.positive + s.split.neutral + s.split.negative;
   const [open, setOpen] = useState<string | null>(null);
   void open; void setOpen;
@@ -199,7 +201,7 @@ export function SentimentSection({ d }: { d: ReportData }) {
       <StatRow items={[
         { label: "Sentiment score", info: "sent", value: pc(d.kpis.sentiment), color: "#65a30d" },
         { label: "Positive", value: total ? pc((s.split.positive / total) * 100) : "-", color: "#0e9f6e" }, { label: "Neutral", value: total ? pc((s.split.neutral / total) * 100) : "-", color: "#8b95a1" }, { label: "Negative", value: total ? pc((s.split.negative / total) * 100) : "-", color: "#dc4a4a" },
-        { label: "Deep reputation score", info: "deep", value: "Not run", color: "#7c4ddb", helper: "Weekly deep run" }, { label: "Awareness", info: "aware", value: "Not run", color: "#0891b2", helper: "Weekly deep run" },
+        ...reputationStats(rep),
       ]} />
       <div className="aiv-g2">
         <Card title="Sentiment over time" helper="Your brand, 7-day average"><LineFig data={s.byDay} series={[{ key: "score", label: d.meta.ownName, color: "#2563eb", me: true }]} unit="%" label="Sentiment over time" /></Card>
@@ -212,8 +214,7 @@ export function SentimentSection({ d }: { d: ReportData }) {
       </div>
       <div className="aiv-card flush mt"><div className="aiv-ct">By brand and engine</div><div className="aiv-cs">How each engine describes each brand</div>
         <DataTable rows={s.byBrand} columns={cols} rowKey={(r) => `${r.brand}|${r.engine}`} searchPlaceholder="Search brands" csvName="sentiment" defaultSort={{ key: "m", dir: "desc" }} /></div>
-      <div className="aiv-card mt"><div className="aiv-ct">Deep reputation <Info term="deep" /></div><div className="aiv-cs">A weekly check of eight reputation pillars with a score for each</div>
-        <p className="aiv-hp">The deep reputation run is not built yet. It needs its own prompts and a scoring model, which come after the report is in use.</p></div>
+      <ReputationBlock r={rep} canEdit={canEdit} />
     </>
   );
 }
@@ -253,16 +254,6 @@ export function FanoutsSection({ d, engines }: { d: ReportData; engines: string[
 }
 
 /* ------------------------------------------------------------------ 7, 8, 9, 10 */
-export function InAppSection() {
-  return (
-    <div className="aiv-g3">
-      {[["Follow-up forms", "Questions ChatGPT asks before it answers, and the answer it pre-selects."], ["Shopping and ads", "Shopping results, merchants and advertisers shown in answers."], ["Local results", "The places AI lists for local searches, with rating and listing gaps."]].map(([t, b]) => (
-        <Card key={t} title={t} helper={b}><NotConnected what="App capture">These come from the apps themselves, which have no API. Capture is not connected for this brand yet, so nothing is counted and no zeros are shown.</NotConnected></Card>
-      ))}
-    </div>
-  );
-}
-
 export function TrafficSection({ d }: { d: ReportData }) {
   const t = d.traffic;
   if (!t.connected) return <NotConnected what="Google Analytics">Connect Google Analytics in Integrations to see the people who came from AI answers.</NotConnected>;
@@ -292,10 +283,6 @@ export function TrafficSection({ d }: { d: ReportData }) {
       ) : <p className="aiv-hp" style={{ marginTop: 12 }}>Google Analytics shows no sessions from AI assistants in this period.</p>}
     </>
   );
-}
-
-export function BotSection() {
-  return <NotConnected what="Cloudflare">AI bot visits are machines, not people, so they are counted apart from visitors. Add a Cloudflare token in Integrations to see which AI crawlers fetch your pages, which requests hit 404s and which bots read robots.txt.</NotConnected>;
 }
 
 export function RecsSection({ d }: { d: ReportData }) {

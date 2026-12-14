@@ -6,7 +6,10 @@ import { ReportBody } from "@/components/aiv/report/report-body";
 import { Aiv, ErrorState, PageHead } from "@/components/aiv/ui";
 import { aivContext, SetupError } from "@/lib/aiv/context";
 import { ENGINE } from "@/lib/aiv/engines";
+import { loadBots } from "@/lib/aiv/bots";
+import { loadInApp } from "@/lib/aiv/inapp";
 import { loadReport, type ReportData, type ReportFilters } from "@/lib/aiv/report";
+import { loadReputation } from "@/lib/aiv/reputation";
 import { rangeLabel as rangeLabelFor } from "@/lib/aiv/ranges";
 import { loadTrackers } from "@/lib/aiv/trackers";
 
@@ -43,7 +46,13 @@ export default async function ReportPage({ searchParams }: { searchParams: SP })
     </>);
   }
 
-  const d = await loadReport(ctx, f, trackers.map((t) => ({ id: t.id, name: t.name, engines: t.engines, days: t.days })));
+  // the three extra reads run next to the main report read; each fails soft to its empty state
+  const [d, bots, inApp, rep] = await Promise.all([
+    loadReport(ctx, f, trackers.map((t) => ({ id: t.id, name: t.name, engines: t.engines, days: t.days }))),
+    loadBots(ctx.admin, ctx.client.id, ctx.cfg, Math.min(days, 30)).catch(() => ({ connected: false, days: 30, total: 0, live: 0, search: 0, training: 0, lastDay: null, byPlatform: [], byBot: [], notFound: [], topPages: [], files: [], daily: [] })),
+    loadInApp(ctx.admin, ctx.client.id, ctx.brand.id, days).catch(() => ({ forms: [], shopping: [], places: [] })),
+    loadReputation(ctx.admin, ctx.client.id, ctx.brand.id, ctx.cfg).catch(() => ({ latest: null, previous: null, estimate: 0, engines: [], dropped: [], canRerunAt: null })),
+  ]);
   const meta = <>Tracker <b>{d.meta.trackerName}</b> · Engines <b>{d.meta.engines} of {d.meta.enginesTotal}</b> · Prompts <b>{d.meta.prompts}</b> · Snapshots <b>{d.meta.snapshots}</b> · Answers <b>{d.meta.answers.toLocaleString("en-US")}</b> · Updated <b>{d.meta.updated ?? "not yet"}</b></>;
 
   const eng = engine ? ctx.engines.find((e) => e.key === engine) : null;
@@ -60,5 +69,5 @@ export default async function ReportPage({ searchParams }: { searchParams: SP })
       <p className="mute" style={{ margin: "6px auto 12px" }}>{t.running ? "A run is going now. The report fills in as answers arrive." : "This tracker has not collected answers in this period. Run it once to fill the report."}</p>
       <Link className="aiv-btn pri" href="/ai-visibility/trackers">Open trackers</Link></div></>);
   }
-  return shell(<>{head(meta, d.options)}<ReportBody d={d} engines={engines} canEdit={ctx.canEdit} matching={engine ? undefined : undefined} /></>);
+  return shell(<>{head(meta, d.options)}<ReportBody d={d} engines={engines} canEdit={ctx.canEdit} bots={bots} inApp={inApp} rep={rep} /></>);
 }

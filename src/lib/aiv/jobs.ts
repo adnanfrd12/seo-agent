@@ -7,19 +7,18 @@ import { canonicalUrl, nearBrand, orderBrands, probedDomain, registrableDomain, 
 import { judgeAnswer, JUDGE_RATE } from "./judge";
 import { budgetBlock, budgetOf, perAnswerCost, priceCall, ratesFor, recordUsage } from "./pricing";
 import { answer, engineConnected, NotAvailable, RateLimited } from "./providers";
+import { Blocked, type Handler, type Job, type Outcome } from "./queue";
+import { pageScan, enqueueCitedPageReads } from "./pages";
+import { marketMentions } from "./market";
+import { botImport, enqueueBotImports } from "./bots";
+import { reputationStep, enqueueWeeklyReputation } from "./reputation";
 
 /**
  * The job engine (brief section 6A). Everything slow or paid is a row in aiv_jobs; short worker calls claim due
  * jobs (for update skip locked), run them a few at a time, store each result on its own and loop until about 70% of
  * the function's time is used. A cut-off call is harmless: the next tick puts its running jobs back in the queue.
  */
-export type Job = {
-  id: string; client_id: string; brand_id: string | null; kind: string; payload: Record<string, unknown>;
-  tracker_id: string | null; snapshot_id: string | null; engine: string | null; attempts: number; max_attempts: number;
-};
-type Outcome = { cost: number };
-
-class Blocked extends Error {}   // ends the job as failed with no retry (budget reached, paused, disconnected)
+export type { Job } from "./queue";
 const BACKOFF = [15, 30, 60];
 const log = (o: Record<string, unknown>) => console.log(`[aiv-job] ${JSON.stringify(o)}`);
 
@@ -188,8 +187,13 @@ async function upsertCompetitors(admin: SupabaseClient, clientId: string, brandI
   }
 }
 
-const HANDLERS: Record<string, (admin: SupabaseClient, job: Job) => Promise<Outcome>> = {
+const HANDLERS: Record<string, Handler> = {
   tracker_answer: runAnswer,
+  page_fetch: pageScan,
+  page_scan: pageScan,
+  market_mentions: marketMentions,
+  bot_import: botImport,
+  reputation_step: reputationStep,
 };
 
 /* ------------------------------------------------------------------ worker */
@@ -265,10 +269,30 @@ export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: {
 export async function tick(admin: SupabaseClient, budgetMs: number) {
   const requeued = Number((await admin.rpc("aiv_requeue_stuck", { p_margin_seconds: 300 })).data ?? 0);
   const opened = await enqueueDue(admin);
+  const scheduled = await scheduled_(admin);
   const { data: open } = await admin.from("aiv_snapshots").select("id").is("finished_at", null).limit(200);
   const w = await runWorker(admin, budgetMs);
   await closeSnapshots(admin, (open ?? []).map((s) => s.id as string));
-  return { requeued, opened, ran: w.ran };
+  return { requeued, opened, scheduled, ran: w.ran };
+}
+
+/**
+ * The slower schedules, checked on every tick but acting only in their window (UTC): reading newly cited pages and
+ * importing AI bot visits at night, the weekly deep reputation heartbeat on Monday 01:30 and its hourly watchdog.
+ * Each enqueue is idempotent per day or per week, so running this every minute never doubles the work.
+ */
+async function scheduled_(admin: SupabaseClient) {
+  const now = new Date(); const h = now.getUTCHours(), m = now.getUTCMinutes();
+  const out: Record<string, number> = {};
+  try {
+    if (m < 2) out.watchdog = Number((await admin.rpc("aiv_reputation_watchdog")).data ?? 0);
+    if (h === 2 && m < 5) out.pages = await enqueueCitedPageReads(admin);
+    if (h === 3 && m < 5) out.bots = await enqueueBotImports(admin);
+    if (now.getUTCDay() === 1 && h === 1 && m >= 30 && m < 35) out.reputation = await enqueueWeeklyReputation(admin);
+  } catch (e) {
+    log({ outcome: "schedule_failed", reason: e instanceof Error ? e.message : String(e) });
+  }
+  return out;
 }
 
 /** Puts a dead or failed job back in the queue (the Retry button on Runs and connections). */

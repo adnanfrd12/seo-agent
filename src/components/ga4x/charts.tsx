@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { fmt, C, GOOD, BAD, type Fmt } from "./fmt";
 
 /* Charts of the GA4 leads screens (the sample dashboard's chart set, in the dashboard's colours).
-   Every mark has a native tooltip (<title>) with its label and exact value. */
+   Line and column charts show a crosshair and a tooltip with every series' value for the day under the pointer. */
 
 const sumOf = (a: number[]) => a.reduce((t, x) => t + x, 0);
 /** SVG coordinates rounded to 0.01 so the server and the browser print the same numbers (no hydration mismatch). */
@@ -14,6 +14,38 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 const esc = (s: string) => s;
 function niceMax(v: number) { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p; }
 const svgCls = "h-auto w-full [&_text]:fill-[var(--muted)] [&_text]:text-[11px] [&_.vl]:fill-[var(--foreground)] [&_.vl]:font-semibold [&_.vl]:text-[10.5px] [&_.vli]:fill-white [&_.vli]:text-[10px] [&_.vli]:font-semibold [&_.grid]:stroke-[var(--hairline)]";
+
+
+/** Hover state shared by the line and column charts: the column under the pointer, mapped from SVG to data space. */
+function useHover(n: number, l: number, r: number, W: number) {
+  const [i, setI] = useState<number | null>(null);
+  const move = (e: React.MouseEvent<SVGRectElement>) => {
+    const box = e.currentTarget.ownerSVGElement!.getBoundingClientRect();
+    const px = ((e.clientX - box.left) / box.width) * W;
+    setI(Math.max(0, Math.min(n - 1, Math.round(((px - l) / (W - l - r)) * (n - 1)))));
+  };
+  const moveBar = (e: React.MouseEvent<SVGRectElement>) => {
+    const box = e.currentTarget.ownerSVGElement!.getBoundingClientRect();
+    const px = ((e.clientX - box.left) / box.width) * W;
+    setI(Math.max(0, Math.min(n - 1, Math.floor(((px - l) / (W - l - r)) * n))));
+  };
+  return { i, move, moveBar, leave: () => setI(null) };
+}
+function Tip({ at, W, H, label, rows, f }: { at: number; W: number; H: number; label: string; rows: { name: string; color: string; v: number | null; dash?: boolean }[]; f: Fmt }) {
+  void H;
+  const left = (at / W) * 100, flip = left > 62;
+  return (
+    <div className="pointer-events-none absolute top-1 z-10 min-w-[130px] rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs shadow-lg" style={{ left: `${left}%`, transform: `translateX(${flip ? "calc(-100% - 10px)" : "10px"})` }}>
+      <div className="mb-1 font-semibold text-foreground">{label}</div>
+      {rows.map((q) => (
+        <div key={q.name + (q.dash ? "p" : "")} className="flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-1.5 text-muted"><b className="inline-block size-2 rounded-full" style={{ background: q.color, opacity: q.dash ? 0.55 : 1 }} />{q.name}</span>
+          <span className="font-medium tabular-nums text-foreground">{q.v == null ? "–" : fmt(f, q.v)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export interface Series { name: string; tech?: string; values: (number | null)[]; color: string; dash?: boolean; area?: boolean }
 
@@ -48,7 +80,10 @@ function LineSvg({ labels, series, h = 230, f = "k", invert }: { labels: string[
   const step = Math.max(1, Math.ceil(labels.length / 7));
   const solid = series.filter((s) => !s.dash);
   const allLab = labels.length <= 16 && solid.length <= 2;
+  const hv = useHover(labels.length, l, r, W);
   return (
+    <div className="relative">
+    {hv.i != null && <Tip at={x(hv.i)} W={W} H={H} label={labels[hv.i]} f={f} rows={series.map((s) => ({ name: s.name, color: s.color, v: s.values[hv.i!] ?? null, dash: s.dash }))} />}
     <svg viewBox={`0 0 ${W} ${H}`} className={svgCls} role="img" aria-label={`${series.map((s) => s.name).join(", ")} chart`}>
       {Array.from({ length: nt + 1 }, (_, k) => { const v = lo + ((hi - lo) * k) / nt, yy = y(v); return <g key={k}><line className="grid" x1={l} x2={W - r} y1={yy} y2={yy} /><text x={l - 6} y={yy + 4} textAnchor="end">{invert ? v.toFixed(1) : fmt(f === "pct" ? "pct" : "k", v)}</text></g>; })}
       {labels.map((lb, i) => (i % step === 0 ? <text key={i} x={x(i)} y={H - 8} textAnchor="middle">{lb}</text> : null))}
@@ -61,11 +96,14 @@ function LineSvg({ labels, series, h = 230, f = "k", invert }: { labels: string[
             {s.area && <path d={`${d} L${pts.at(-1)![0]} ${base} L${pts[0][0]} ${base}Z`} fill={s.color} opacity={0.12} />}
             <path d={d} fill="none" stroke={s.color} strokeWidth={s.dash ? 1.6 : 2.2} strokeDasharray={s.dash ? "5 4" : undefined} opacity={s.dash ? 0.7 : 1} strokeLinejoin="round" strokeLinecap="round" />
             {!s.dash && pts.map((q, i) => { const last = i === pts.length - 1; if (!allLab && !last) return null; return <g key={i}><circle cx={q[0]} cy={q[1]} r={last ? 4 : 3} fill="var(--surface)" stroke={s.color} strokeWidth={2} /><text className="vl" x={q[0]} y={q[1] - 8} textAnchor={last && !allLab ? "end" : "middle"} style={{ fill: s.color }}>{fmt(f, q[2])}</text></g>; })}
-            {labels.length <= 200 && pts.map((q) => <circle key={`h${q[3]}`} cx={q[0]} cy={q[1]} r={7} fill="transparent"><title>{`${labels[q[3]]} · ${s.name}: ${fmt(f, q[2])}`}</title></circle>)}
+            {hv.i != null && s.values[hv.i] != null && <circle cx={x(hv.i)} cy={y(s.values[hv.i]!)} r={4.5} fill="var(--surface)" stroke={s.color} strokeWidth={2.2} />}
           </g>
         );
       })}
+      {hv.i != null && <line x1={x(hv.i)} x2={x(hv.i)} y1={t} y2={t + ih} stroke="var(--border-strong)" strokeDasharray="3 3" />}
+      <rect x={l} y={t} width={iw} height={ih} fill="transparent" onMouseMove={hv.move} onMouseLeave={hv.leave} style={{ cursor: "crosshair" }} />
     </svg>
+    </div>
   );
 }
 
@@ -82,8 +120,11 @@ function ColSvg({ labels, series, h = 220, f = "k", stacked = true }: { labels: 
   const bw = iw / Math.max(1, labels.length);
   const nt = ints && mxv <= 8 && lo === 0 ? hi : 4;
   const step = Math.max(1, Math.ceil(labels.length / 12));
+  const hv = useHover(labels.length, l, r, W);
   const grpLab = !stacked && labels.length * S.length <= 48, stkTot = stacked && S.length > 1 && labels.length <= 35, oneLab = S.length === 1 && labels.length <= 35;
   return (
+    <div className="relative">
+    {hv.i != null && <Tip at={l + hv.i * bw + bw / 2} W={W} H={H} label={labels[hv.i]} f={f} rows={[...S.map((s) => ({ name: s.name, color: s.color, v: s.values[hv.i!] as number | null })), ...(stacked && S.length > 1 ? [{ name: "Total", color: "var(--foreground)", v: totals[hv.i] as number | null }] : [])]} />}
     <svg viewBox={`0 0 ${W} ${H}`} className={svgCls} role="img" aria-label="column chart">
       {Array.from({ length: nt + 1 }, (_, k) => { const v = lo + ((hi - lo) * k) / nt, yy = yOf(v); return <g key={k}><line className="grid" x1={l} x2={W - r} y1={yy} y2={yy} /><text x={l - 6} y={yy + 4} textAnchor="end">{fmt(f === "pct" ? "pct" : "k", v)}</text></g>; })}
       {lo < 0 && <line x1={l} x2={W - r} y1={yOf(0)} y2={yOf(0)} stroke="var(--border-strong)" />}
@@ -101,7 +142,7 @@ function ColSvg({ labels, series, h = 220, f = "k", stacked = true }: { labels: 
               if (hh <= 0) return null;
               return (
                 <g key={si}>
-                  <rect x={xx} y={yy} width={Math.max(1, ww)} height={hh} fill={s.color} rx={2.5}><title>{`${lb} · ${s.name}: ${fmt(f, v)}`}</title></rect>
+                  <rect x={xx} y={yy} width={Math.max(1, ww)} height={hh} fill={s.color} rx={2.5} opacity={hv.i == null || hv.i === i ? 1 : 0.55} />
                   {(grpLab || oneLab) ? <text className="vl" x={xx + ww / 2} y={v >= 0 ? yy - 4 : yy + hh + 12} textAnchor="middle">{fmt(f, v)}</text>
                     : stacked && S.length > 1 && hh >= 13 && ww >= 14 ? <text className="vli" x={xx + ww / 2} y={yy + hh / 2 + 4} textAnchor="middle">{fmt(f, v)}</text> : null}
                 </g>
@@ -112,7 +153,9 @@ function ColSvg({ labels, series, h = 220, f = "k", stacked = true }: { labels: 
           </g>
         );
       })}
+      <rect x={l} y={t} width={iw} height={ih} fill="transparent" onMouseMove={hv.moveBar} onMouseLeave={hv.leave} />
     </svg>
+    </div>
   );
 }
 

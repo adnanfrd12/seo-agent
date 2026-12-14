@@ -254,3 +254,12 @@ button.aiv-tg { border: 0; cursor: pointer; font-family: inherit; }
 .aiv .mt { margin-top: 16px; }
 .aiv a.aiv-tg { text-decoration: none; }
 .aiv a.aiv-btn { text-decoration: none; display: inline-flex; align-items: center; }
+/* compact tables inside row details and cards */
+.aiv-mini { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 4px; }
+.aiv-mini th, .aiv-mini td { padding: 6px 8px; border-bottom: 1px solid var(--a-line); text-align: left; vertical-align: top; }
+.aiv-mini th { color: var(--a-mute); font-weight: 500; white-space: nowrap; }
+.aiv-mini td.n { text-align: right; }
+.aiv-bars { display: grid; gap: 8px; }
+.aiv-bar { display: grid; grid-template-columns: 120px 1fr 56px; gap: 10px; align-items: center; font-size: 12.5px; }
+.aiv-bar i { display: block; height: 8px; border-radius: 4px; background: var(--a-soft); overflow: hidden; }
+.aiv-bar i b { display: block; height: 100%; border-radius: 4px; }

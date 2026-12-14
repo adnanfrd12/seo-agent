@@ -278,8 +278,34 @@ async function bing(cfg: OrgConfig): Promise<Outcome> {
   return sites.length ? ok(`Connected. ${plural(sites.length, "site")} in the account (${verified} verified).`) : warn("Connected, but the Bing account has no sites yet.");
 }
 
+/* ------------------------------------------------------------------ Cloudflare: token verify + one tiny analytics read (free) */
+async function cloudflare(cfg: OrgConfig): Promise<Outcome> {
+  const token = cfg.require("CLOUDFLARE_API_TOKEN"), zone = cfg.require("CLOUDFLARE_ZONE_ID").trim();
+  if (!/^[a-f0-9]{32}$/i.test(zone)) return fail("The Zone ID doesn't look right: it is 32 letters and numbers, from your domain's Overview page in Cloudflare.");
+  const auth = { Authorization: `Bearer ${token}` };
+  const v = await call("https://api.cloudflare.com/client/v4/user/tokens/verify", { headers: auth });
+  const vb = await json(v);
+  if (v.status === 401 || v.status === 403 || vb.success === false) return fail("Cloudflare rejected the API token. Create a new token with Zone · Analytics · Read and save it again.");
+  if (obj(vb.result).status && obj(vb.result).status !== "active") return fail(`The Cloudflare token is ${String(obj(vb.result).status)}. Create a new one.`);
+  // one day of request counts for this zone: proves the token can read this zone's analytics
+  const day = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+  const q = await call("https://api.cloudflare.com/client/v4/graphql", {
+    method: "POST", headers: { ...auth, "content-type": "application/json" },
+    body: JSON.stringify({ query: "query($z:String!,$d:Date!){viewer{zones(filter:{zoneTag:$z}){httpRequestsAdaptiveGroups(limit:1,filter:{date:$d}){count}}}}", variables: { z: zone, d: day } }),
+  });
+  const qb = await json(q);
+  const errs = Array.isArray(qb.errors) ? qb.errors.map((e) => String(obj(e).message ?? "")).filter(Boolean) : [];
+  if (errs.length) {
+    if (errs.some((m) => /zone|not authorized|permission|access/i.test(m))) return fail("The token works but can't read this zone's analytics. Check the Zone ID, and that the token has Zone · Analytics · Read for this domain.");
+    return fail(`Cloudflare analytics answered: ${errs[0].slice(0, 160)}`);
+  }
+  const zones = obj(obj(qb.data).viewer).zones;
+  if (!Array.isArray(zones) || !zones.length) return fail("Cloudflare found no zone with that ID for this token. Copy the Zone ID again from the domain's Overview page.");
+  return ok("Connected. The token can read this domain's analytics; AI bot visits import each night, or use Import last 30 days on the report.");
+}
+
 const TESTS: Record<string, (cfg: OrgConfig) => Promise<Outcome>> = {
-  anthropic, dataforseo, google_oauth: googleOauth, google_api: googleApi, google_maps: googleMaps, composio, lbm, seosignalx, bing,
+  anthropic, dataforseo, google_oauth: googleOauth, google_api: googleApi, google_maps: googleMaps, composio, lbm, seosignalx, bing, cloudflare,
 };
 
 /** Whether the Integrations tab offers "Test connection" for this integration. */

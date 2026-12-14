@@ -9,19 +9,47 @@ export interface CompRow { name: string; domain: string | null; confirmed: boole
 export interface PromptLine { id: string; text: string; status: PStatus; ai: number | null; google: number | null; yourPos: number | null; theirPos: number | null; yourEngines: string[]; theirEngines: string[]; winEngines: string[]; topic: string; page: string | null; site: string | null }
 export interface EngineGap { engine: string; their: number; yours: number; gap: number; leader: "them" | "you" | "tie"; prompts: number }
 export interface TopicLine { topic: string; prompts: number; missing: number; lead: number; win: number }
-export interface PageLine { url: string; title: string | null; citations: number; prompts: number; engines: string[]; promptIds: string[] }
+export type Gap = "No page" | "Thinner" | "Older" | "Answer buried" | "Match" | "Not read";
+export interface PageScan { read: boolean; error: string | null; type: string | null; words: number | null; updated: string | null; answerEarly: boolean | null; hasTable: boolean | null; hasList: boolean | null; figures: number | null; schema: string[]; headings: { level: number; text: string }[]; scannedAt: string | null }
+export interface PageLine {
+  url: string; title: string | null; citations: number; prompts: number; engines: string[]; promptIds: string[];
+  scan: PageScan; closest: { url: string; overlap: number; scan: PageScan } | null; gap: Gap;
+}
+export interface MarketLine { question: string; platform: string; ai: number | null; google: number | null; cited: boolean; sources: { url: string; domain: string; title: string | null }[]; tracked: boolean }
 export interface SiteLine { domain: string; names: number; you: number; prompts: number; pages: number; both: "them" | "both" | "you"; gap: number; example: string | null }
 export interface ScoreCol { name: string; isYou: boolean; visibility: number; position: number | null; top3: number; sites: number; citations: number; sentiment: number | null }
-export interface ActionLine { id: string; type: "Get mentioned" | "Create page" | "Improve page"; action: string; prompts: number; demand: number; impact: "High" | "Medium" | "Low"; effort: "High" | "Medium" | "Low"; evidence: "Strong" | "Mixed"; why: string; steps: string[]; promptTexts: string[] }
+export type ActionStatus = "suggested" | "planned" | "in_progress" | "done" | "dismissed";
+export interface Share { you: number; them: number; runs: number }
+export interface ActionLine {
+  id: string; type: "Get mentioned" | "Create page" | "Improve page"; action: string; prompts: number; demand: number; impact: "High" | "Medium" | "Low"; effort: "High" | "Medium" | "Low"; evidence: "Strong" | "Mixed"; why: string; steps: string[]; promptTexts: string[];
+  promptIds: string[]; current: Share; status: ActionStatus; doneAt: string | null; baseline: (Share & { at: string }) | null; after: Share | null;
+}
 export interface CompetitiveData {
   windowDays: number; own: string; ownDomain: string | null; runs: number;
   competitors: CompRow[]; selected: string | null;
   cards: { missing: number; lead: number; win: number; demand: number; pages: number; sites: number };
   byEngine: EngineGap[]; byTopic: TopicLine[]; prompts: PromptLine[]; pages: PageLine[]; sites: SiteLine[];
   scorecard: ScoreCol[]; why: string; plan: ActionLine[]; hasData: boolean;
+  compDomain: string | null; scan: { read: number; total: number; lastRead: string | null };
+  market: { rows: MarketLine[]; fetchedAt: string | null };
 }
 
 const WINDOW = 90;
+const NO_SCAN: PageScan = { read: false, error: null, type: null, words: null, updated: null, answerEarly: null, hasTable: null, hasList: null, figures: null, schema: [], headings: [], scannedAt: null };
+type PageRow = { url: string; page_type: string | null; word_count: number | null; last_modified: string | null; answer_early: boolean | null; has_table: boolean | null; has_list: boolean | null; figures: number | null; schema_types: string[] | null; headings: { level: number; text: string }[] | null; fetch_error: string | null; scanned_at: string | null; fetched_at: string | null; title: string | null };
+const scanOf = (r: PageRow | undefined): PageScan => (!r ? NO_SCAN : {
+  read: !!r.scanned_at, error: r.fetch_error, type: r.page_type, words: r.word_count, updated: r.last_modified, answerEarly: r.answer_early, hasTable: r.has_table,
+  hasList: r.has_list, figures: r.figures, schema: r.schema_types ?? [], headings: r.headings ?? [], scannedAt: r.scanned_at,
+});
+/** How your closest page compares with theirs on what can be measured from both pages. */
+export function gapOf(their: PageScan, mine: PageScan | null): Gap {
+  if (!mine) return "No page";
+  if (!their.read || !mine.read) return "Not read";
+  if (their.words && mine.words != null && mine.words < their.words * 0.7) return "Thinner";
+  if (their.updated && mine.updated && new Date(their.updated).getTime() - new Date(mine.updated).getTime() > 90 * 864e5) return "Older";
+  if (their.answerEarly && mine.answerEarly === false) return "Answer buried";
+  return "Match";
+}
 const CHUNK = 250;
 const norm = (s: string) => s.trim().toLowerCase();
 const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && registrableDomain(a) === registrableDomain(b);
@@ -52,7 +80,7 @@ export async function loadCompetitive(ctx: AivContext, pick: string | null): Pro
     admin.from("aiv_competitors").select("name, domain, is_confirmed, is_ignored").eq("brand_id", brand.id).limit(5000),
   ]);
   const runs = ((runData ?? []) as RunRow[]).map((r) => ({ ...r, cost: Number(r.cost) }));
-  const empty: CompetitiveData = { windowDays: WINDOW, own: brand.brand_name, ownDomain: brand.domain || null, runs: runs.length, competitors: [], selected: null, cards: { missing: 0, lead: 0, win: 0, demand: 0, pages: 0, sites: 0 }, byEngine: [], byTopic: [], prompts: [], pages: [], sites: [], scorecard: [], why: "", plan: [], hasData: false };
+  const empty: CompetitiveData = { windowDays: WINDOW, own: brand.brand_name, ownDomain: brand.domain || null, runs: runs.length, competitors: [], selected: null, cards: { missing: 0, lead: 0, win: 0, demand: 0, pages: 0, sites: 0 }, byEngine: [], byTopic: [], prompts: [], pages: [], sites: [], scorecard: [], why: "", plan: [], hasData: false, compDomain: null, scan: { read: 0, total: 0, lastRead: null }, market: { rows: [], fetchedAt: null } };
   if (!runs.length) return empty;
 
   const ids = runs.map((r) => r.id);
@@ -181,7 +209,34 @@ export async function loadCompetitive(ctx: AivContext, pick: string | null): Pro
     if (namedRuns.has(c.run_id) || ownRuns.has(c.run_id)) { s.prompts.add(run.prompt_id); s.urls.add(c.canonical_url); }
     sites.set(c.domain, s);
   }
-  const pageLines: PageLine[] = [...pages.entries()].map(([url, e]) => ({ url, title: e.title, citations: e.n, prompts: e.prompts.size, engines: [...e.eng], promptIds: [...e.prompts] })).sort((a, b) => b.citations - a.citations);
+  // your pages cited on each prompt (any engine, any run in the window): the candidates for "your closest page"
+  const ownByPrompt = new Map<string, Map<string, number>>();
+  for (const c of cites) {
+    if (!(c.is_owned || same(c.domain, brand.domain))) continue;
+    const run = runBy.get(c.run_id); if (!run) continue;
+    const m = ownByPrompt.get(run.prompt_id) ?? new Map(); m.set(c.canonical_url, (m.get(c.canonical_url) ?? 0) + 1); ownByPrompt.set(run.prompt_id, m);
+  }
+  const closestFor = (promptIds: string[]): { url: string; overlap: number } | null => {
+    const score = new Map<string, number>();
+    for (const pid of promptIds) for (const [u] of ownByPrompt.get(pid) ?? []) score.set(u, (score.get(u) ?? 0) + 1);
+    const best = [...score].sort((a, b) => b[1] - a[1])[0];
+    // below one shared prompt there is no closest page
+    return best && best[1] >= 1 ? { url: best[0], overlap: best[1] / Math.max(promptIds.length, 1) } : null;
+  };
+  const pageBase = [...pages.entries()].map(([url, e]) => ({ url, title: e.title, citations: e.n, prompts: e.prompts.size, engines: [...e.eng], promptIds: [...e.prompts], closestUrl: closestFor([...e.prompts]) })).sort((a, b) => b.citations - a.citations);
+  const scanUrls = [...new Set(pageBase.flatMap((p) => [p.url, ...(p.closestUrl ? [p.closestUrl.url] : [])]))];
+  const scanRows = new Map<string, PageRow>();
+  for (let i = 0; i < scanUrls.length; i += 200) {
+    const { data } = await admin.from("aiv_citation_pages").select("url, title, page_type, word_count, last_modified, answer_early, has_table, has_list, figures, schema_types, headings, fetch_error, scanned_at, fetched_at").eq("brand_id", brand.id).in("url", scanUrls.slice(i, i + 200));
+    for (const r of (data ?? []) as PageRow[]) scanRows.set(r.url, r);
+  }
+  const pageLines: PageLine[] = pageBase.map(({ closestUrl, ...p }) => {
+    const scan = scanOf(scanRows.get(p.url));
+    const closest = closestUrl ? { url: closestUrl.url, overlap: closestUrl.overlap, scan: scanOf(scanRows.get(closestUrl.url)) } : null;
+    return { ...p, title: p.title ?? scanRows.get(p.url)?.title ?? null, scan, closest, gap: gapOf(scan, closest?.scan ?? null) };
+  });
+  const readTimes = [...scanRows.values()].map((r) => r.fetched_at).filter((x): x is string => !!x).sort();
+  const scanInfo = { read: pageLines.filter((p) => p.scan.read || p.scan.error).length, total: pageLines.length, lastRead: readTimes[readTimes.length - 1] ?? null };
   const siteLines: SiteLine[] = [...sites.entries()].filter(([, s]) => s.them.size || s.you.size).map(([domain, s]) => ({
     domain, names: s.them.size, you: s.you.size, prompts: s.prompts.size, pages: s.urls.size, example: s.example,
     both: s.them.size && s.you.size ? "both" as const : s.them.size ? "them" as const : "you" as const, gap: s.them.size - s.you.size,
@@ -208,15 +263,51 @@ export async function loadCompetitive(ctx: AivContext, pick: string | null): Pro
 
   // the plan: one action per group, built from the tables above and kept short
   const plan: ActionLine[] = [];
+  const fresh = () => ({ promptIds: [] as string[], current: { you: 0, them: 0, runs: 0 }, status: "suggested" as ActionStatus, doneAt: null, baseline: null, after: null });
   const missing = promptsAll.filter((p) => p.status === "missing"), leads = promptsAll.filter((p) => p.status === "lead");
   const groupBy = (ps: PromptLine[]) => { const m = new Map<string, PromptLine[]>(); for (const p of ps) { const a = m.get(p.topic) ?? []; a.push(p); m.set(p.topic, a); } return [...m.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 5); };
   const demandOf = (ps: PromptLine[]) => ps.reduce((s, p) => s + (p.ai ?? 0), 0);
   const imp = (n: number): "High" | "Medium" | "Low" => (n >= 8 ? "High" : n >= 3 ? "Medium" : "Low");
-  for (const [topic, ps] of groupBy(missing)) plan.push({ id: `create-${topic}`, type: "Create page", action: `Create a page that answers the ${topic} questions where ${selected} is named instead of you`, prompts: ps.length, demand: demandOf(ps), impact: imp(ps.length), effort: "Medium", evidence: "Strong", why: `${ps.length} prompt${ps.length === 1 ? "" : "s"} in ${topic} name ${selected} and not ${brand.brand_name}. ${ps.filter((p) => p.page).length ? `${ps.filter((p) => p.page).length} of them cite a ${selected} page.` : ""}`.trim(), steps: ["Open the prompts listed under this action and group them into one page or a small set of pages.", "Put the direct answer in the first third of the page, with the figures people ask for.", "Use headings that match the searches the engines run for these prompts (see the Fanouts section of the report).", "Run the tracker again after the page is live to see if you are named."], promptTexts: ps.map((p) => p.text) });
-  for (const [topic, ps] of groupBy(leads)) plan.push({ id: `improve-${topic}`, type: "Improve page", action: `Improve your ${topic} pages so you rank above ${selected}`, prompts: ps.length, demand: demandOf(ps), impact: imp(ps.length), effort: "Low", evidence: "Strong", why: `You are named on ${ps.length} ${topic} prompt${ps.length === 1 ? "" : "s"} but ${selected} ranks higher.`, steps: ["Compare your answer with the page they get cited for on each prompt.", "Move the answer higher and add what theirs has that yours does not.", "Refresh the page date once the content is updated."], promptTexts: ps.map((p) => p.text) });
+  for (const [topic, ps] of groupBy(missing)) plan.push({ id: `create-${topic}`, type: "Create page", action: `Create a page that answers the ${topic} questions where ${selected} is named instead of you`, prompts: ps.length, demand: demandOf(ps), impact: imp(ps.length), effort: "Medium", evidence: "Strong", why: `${ps.length} prompt${ps.length === 1 ? "" : "s"} in ${topic} name ${selected} and not ${brand.brand_name}. ${ps.filter((p) => p.page).length ? `${ps.filter((p) => p.page).length} of them cite a ${selected} page.` : ""}`.trim(), steps: ["Open the prompts listed under this action and group them into one page or a small set of pages.", "Put the direct answer in the first third of the page, with the figures people ask for.", "Use headings that match the searches the engines run for these prompts (see the Fanouts section of the report).", "Run the tracker again after the page is live to see if you are named."], promptTexts: ps.map((p) => p.text), ...fresh() });
+  for (const [topic, ps] of groupBy(leads)) plan.push({ id: `improve-${topic}`, type: "Improve page", action: `Improve your ${topic} pages so you rank above ${selected}`, prompts: ps.length, demand: demandOf(ps), impact: imp(ps.length), effort: "Low", evidence: "Strong", why: `You are named on ${ps.length} ${topic} prompt${ps.length === 1 ? "" : "s"} but ${selected} ranks higher.`, steps: ["Compare your answer with the page they get cited for on each prompt.", "Move the answer higher and add what theirs has that yours does not.", "Refresh the page date once the content is updated."], promptTexts: ps.map((p) => p.text), ...fresh() });
   const only = siteLines.filter((s) => s.both === "them").slice(0, 10);
-  if (only.length) plan.push({ id: "mentioned", type: "Get mentioned", action: `Get named on the ${only.length} sites that name ${selected} and not you`, prompts: new Set(only.flatMap((s) => [...(sites.get(s.domain)?.prompts ?? [])])).size, demand: 0, impact: only.length >= 5 ? "High" : "Medium", effort: "High", evidence: "Strong", why: `Other sites naming a brand is one of the strongest signals AI engines use. ${only.map((s) => s.domain).slice(0, 4).join(", ")} name ${selected} and not ${brand.brand_name}.`, steps: ["Open each site in the Who mentions them table and read how it names them.", "Decide which ones accept contributions, listings or reviews.", "Prepare your pitch and send it yourself. Nothing is sent automatically."], promptTexts: [] });
+  if (only.length) plan.push({ id: "mentioned", type: "Get mentioned", action: `Get named on the ${only.length} sites that name ${selected} and not you`, prompts: new Set(only.flatMap((s) => [...(sites.get(s.domain)?.prompts ?? [])])).size, demand: 0, impact: only.length >= 5 ? "High" : "Medium", effort: "High", evidence: "Strong", why: `Other sites naming a brand is one of the strongest signals AI engines use. ${only.map((s) => s.domain).slice(0, 4).join(", ")} name ${selected} and not ${brand.brand_name}.`, steps: ["Open each site in the Who mentions them table and read how it names them.", "Decide which ones accept contributions, listings or reviews.", "Prepare your pitch and send it yourself. Nothing is sent automatically."], promptTexts: [], ...fresh() });
   plan.sort((a, b) => b.demand - a.demand || b.prompts - a.prompts);
 
-  return { ...empty, hasData: true, competitors: list, selected, cards, byEngine, byTopic, prompts: promptsAll.sort((a, b) => (b.ai ?? 0) - (a.ai ?? 0)), pages: pageLines, sites: siteLines, scorecard, why, plan };
+  // saved status and before/after: share of answers on the action's prompts naming you and naming them
+  const textToId = new Map(promptsAll.map((p) => [p.text, p.id]));
+  const shareOf = (pids: Set<string>, after: string | null): Share => {
+    const rs = runs.filter((r) => pids.has(r.prompt_id) && (!after || r.run_at > after));
+    if (!rs.length) return { you: 0, them: 0, runs: 0 };
+    const pct = (n: number) => Math.round((n / rs.length) * 1000) / 10;
+    return { you: pct(rs.filter((r) => r.detected).length), them: pct(rs.filter((r) => namedRuns.has(r.id)).length), runs: rs.length };
+  };
+  const { data: saved } = await admin.from("aiv_plan_actions").select("action_key, status, done_at, baseline").eq("brand_id", brand.id).eq("competitor", key);
+  const savedBy = new Map((saved ?? []).map((a) => [a.action_key as string, a]));
+  for (const a of plan) {
+    const pids = a.type === "Get mentioned" ? new Set(only.flatMap((x) => [...(sites.get(x.domain)?.prompts ?? [])])) : new Set(a.promptTexts.map((t) => textToId.get(t)).filter((x): x is string => !!x));
+    a.promptIds = [...pids];
+    a.current = shareOf(pids, null);
+    const sv = savedBy.get(a.id);
+    a.status = (sv?.status as ActionStatus) ?? "suggested";
+    a.doneAt = (sv?.done_at as string) ?? null;
+    a.baseline = (sv?.baseline as ActionLine["baseline"]) ?? null;
+    a.after = a.status === "done" && a.doneAt ? shareOf(pids, a.doneAt) : null;
+  }
+
+  // the wider prompt database rows for this competitor's site (DataForSEO LLM Mentions)
+  const compDomain = comp.domain ? registrableDomain(comp.domain) : null;
+  let market: CompetitiveData["market"] = { rows: [], fetchedAt: null };
+  if (compDomain) {
+    const { data: mm, error: me } = await admin.from("aiv_market_mentions").select("question, platform, ai_search_volume, monthly_searches, cited, sources, fetched_at").eq("brand_id", brand.id).eq("competitor_domain", compDomain).order("ai_search_volume", { ascending: false, nullsFirst: false }).limit(2000);
+    if (!me) {
+      const tracked = new Set((promptData ?? []).map((p) => norm(p.text as string)));
+      market = {
+        rows: (mm ?? []).map((m) => ({ question: m.question as string, platform: m.platform as string, ai: m.ai_search_volume as number | null, google: m.monthly_searches as number | null, cited: !!m.cited, sources: (m.sources as MarketLine["sources"]) ?? [], tracked: tracked.has(norm(m.question as string)) })),
+        fetchedAt: (mm ?? []).map((m) => m.fetched_at as string).sort().pop() ?? null,
+      };
+    }
+  }
+
+  return { ...empty, hasData: true, competitors: list, selected, cards, byEngine, byTopic, prompts: promptsAll.sort((a, b) => (b.ai ?? 0) - (a.ai ?? 0)), pages: pageLines, sites: siteLines, scorecard, why, plan, compDomain, scan: scanInfo, market };
 }
