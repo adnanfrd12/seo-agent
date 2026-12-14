@@ -4,7 +4,7 @@ Branch: `ai-visibility-tracker`. Read this, PLAN.md and DECISIONS.md before resu
 
 ## Stages (Part 1)
 - [x] A0. Read the codebase and the reference; PLAN.md, DECISIONS.md, this file. ("Before" screenshots of every page for Part 2: deferred to the start of Part 2.)
-- [ ] A1. Design foundation: tokens, chart theme, shared components, dev gallery.
+- [x] A1. Design foundation: tokens, chart theme, shared components, dev gallery (`/dev/aiv-gallery`). Checked at 1440 and 390 against the reference; screens in `screens/a1-*`.
 - [ ] A. Data model + RLS, job engine (tick + worker), provider factory, connection status, usage and pricing.
 - [ ] B. Trackers (list, form, Once, live estimate), run pipeline and extraction, reruns, Run tracker with progress.
 - [ ] C. Google AI Overview and AI Mode via DataForSEO.
