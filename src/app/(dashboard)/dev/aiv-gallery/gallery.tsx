@@ -21,7 +21,7 @@ function Inner() {
   const [dlg, setDlg] = useState(false);
   return (
     <Aiv>
-      <OpsBar crumbs={["AI Visibility", "Component gallery"]} spent={12.4} budget={50} nextRun="tomorrow, 06:00" connected={2} total={ENGINES.length} />
+      <OpsBar screen="Component gallery" trackers={[{ id: "g1", name: "Sample tracker", prompts: 12, costPerRun: 0.84, last: "Dec 11, 09:30", next: "Dec 18, 09:30", days: 7, status: "active", running: null }]} connected={2} total={ENGINES.length} spent={12.4} budget={50} canRun={false} />
       <div className="aiv-pc">
         <PageHead title="Component gallery" meta={<>Every shared piece of the AI Visibility screens. Values are placeholders.</>}
           filters={<><select className="aiv-dd" aria-label="Period"><option>Last 30 days</option></select><button className="aiv-btn pri" type="button">Primary</button></>} />

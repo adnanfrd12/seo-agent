@@ -247,3 +247,10 @@ button.aiv-tg { border: 0; cursor: pointer; font-family: inherit; }
   .aiv-fz.sel th:nth-child(2), .aiv-fz.sel td:nth-child(2) { min-width: 200px; }
   .aiv-fz.sel th:first-child, .aiv-fz.sel td:first-child { min-width: 36px; }
 }
+
+/* tracker form bits */
+.aiv .aiv-er .n { text-align: right; white-space: nowrap; }
+.aiv .aiv-er .ed, .aiv-est .ed { margin-right: 6px; vertical-align: 1px; }
+.aiv .mt { margin-top: 16px; }
+.aiv a.aiv-tg { text-decoration: none; }
+.aiv a.aiv-btn { text-decoration: none; display: inline-flex; align-items: center; }
