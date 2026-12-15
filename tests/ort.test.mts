@@ -19,7 +19,7 @@ test("the list columns carry the owner's names, never the short formula names", 
   assert.throws(() => metricLabel("nope"));
 });
 
-import { cleanUrl, compactItems, competitorPositions, echoMismatch, isSuspicious, matchesDomain, pageHealth, readPage, top10Overlap, topDomains } from "../src/lib/ort/reader";
+import { cleanUrl, compactItems, competitorPositions, echoMismatch, mergeEcho, isSuspicious, matchesDomain, pageHealth, readPage, top10Overlap, topDomains } from "../src/lib/ort/reader";
 import { DEFAULT_RATES, checkPrice, estimateRun, runsPerMonth } from "../src/lib/ort/prices";
 
 const org = (rank: number, url: string, extra: Record<string, unknown> = {}) => ({ type: "organic", rank_group: rank, rank_absolute: rank + 1, domain: new URL(url).hostname, url, title: "t" + rank, ...extra });
@@ -175,4 +175,15 @@ test("recommendation rules: first fit wins, the top 3 get none, gain is modest a
   assert.equal(recommend(RI({ pos: 6, volume: 100000 }))!.priority, "high");
   assert.equal(stepsFor("dropped", { keyword: "k", page: null, chosen: null }).length, 5);
   assert.equal(pageSwitches(["/a", "/b", "/a", "/a"]), 2);
+});
+
+test("the echo takes the device from the task data, because the result object has none", () => {
+  const asked = { keyword: "dental implants", location_code: 1022, language_code: "en", device: "desktop" };
+  const result = { keyword: "dental implants", location_code: 1022, language_code: "en" };
+  // old behaviour: the result alone has no device, so a correct answer was rejected
+  assert.equal(echoMismatch(asked, result), "The answer was for another device.");
+  const merged = mergeEcho(result, { keyword: "Dental Implants", device: "desktop", os: "windows" });
+  assert.equal(echoMismatch(asked, merged), null);
+  assert.equal(echoMismatch(asked, mergeEcho(result, { device: "mobile" })), "The answer was for another device.");
+  assert.equal(mergeEcho(null, null), null);
 });

@@ -78,6 +78,14 @@ export function echoMismatch(asked: { keyword: string; location_code: number; la
   return null;
 }
 
+/** What a SERP answer says was searched. The result object carries the keyword, place and language, but the device only
+ *  lives on the task's own data block, so the two are merged (reading the device from the result alone made every answer look wrong). */
+export function mergeEcho(res: Record<string, unknown> | null | undefined, data: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+  if (!res && !data) return null;
+  const d = data ?? {}, r = res ?? {};
+  return { keyword: d.keyword ?? r.keyword, location_code: d.location_code ?? r.location_code, language_code: d.language_code ?? r.language_code, device: d.device ?? r.device };
+}
+
 /** Share of the previous top 10 domains that appear anywhere on the new page. */
 export function top10Overlap(prevTop10: string[], page: CompactItem[]): number {
   const prev = new Set(prevTop10.filter(Boolean));

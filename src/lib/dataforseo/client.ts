@@ -47,13 +47,13 @@ async function auth(scope: DfsScope): Promise<{ header: string; orgId: string }>
 
 type TaskResponse = {
   status_code: number; status_message: string; cost?: number;
-  tasks?: { id?: string; status_code: number; status_message: string; cost?: number; result?: Record<string, unknown>[] | null }[];
+  tasks?: { id?: string; status_code: number; status_message: string; cost?: number; data?: Record<string, unknown> | null; result?: Record<string, unknown>[] | null }[];
 };
 
 /** One Live call. Returns the first result object (or null when DataForSEO has no data), what it cost and the task id. */
 export async function dfsPost(
   scope: DfsScope, path: string, body: Record<string, unknown>, opts: { timeoutMs?: number; attempts?: number } = {},
-): Promise<{ result: Record<string, unknown> | null; cost: number; id?: string }> {
+): Promise<{ result: Record<string, unknown> | null; cost: number; id?: string; data?: Record<string, unknown> | null }> {
   const { header } = await auth(scope);
   let lastErr: unknown;
   for (let attempt = 0; attempt < (opts.attempts ?? 3); attempt++) {
@@ -83,8 +83,8 @@ export async function dfsPost(
     const task = json?.tasks?.[0];
     if (!json || !task) throw new DfsError("DataForSEO returned an unreadable response.", "other");
     const cost = Number(task.cost ?? json.cost ?? 0) || 0;
-    if (task.status_code === 20000) return { result: task.result?.[0] ?? null, cost, id: task.id };
-    if (task.status_code === 40102) return { result: null, cost, id: task.id }; // "No Search Results": a valid empty answer
+    if (task.status_code === 20000) return { result: task.result?.[0] ?? null, cost, id: task.id, data: task.data ?? null };
+    if (task.status_code === 40102) return { result: null, cost, id: task.id, data: task.data ?? null }; // "No Search Results": a valid empty answer
     if (task.status_code === 40200 || json.status_code === 40200) throw new DfsError("DataForSEO credit is used up. Top up the balance.", "payment");
     // 40101 is "Internal SE Server Error": the search engine failed this one request (seen when several run at once).
     // It is not a login problem and isn't billed, so it is retried like a busy answer.
@@ -162,14 +162,14 @@ export async function dfsTaskPostMany(scope: DfsScope, path: string, bodies: Rec
  * A free GET (task status). Returns the task's own status code so callers can tell "not found" from "still running".
  * A task can only be read with the account that posted it, so this uses the same organization's account.
  */
-export async function dfsGet(scope: DfsScope, path: string): Promise<{ status: number; result: Record<string, unknown> | null }> {
+export async function dfsGet(scope: DfsScope, path: string): Promise<{ status: number; result: Record<string, unknown> | null; data?: Record<string, unknown> | null }> {
   const { header } = await auth(scope);
   const res = await fetch(`${BASE}${path}`, { headers: { Authorization: header }, signal: AbortSignal.timeout(30_000), cache: "no-store" });
   if (res.status === 401) throw new DfsError(REJECTED, "auth");
   const json = (await res.json().catch(() => null)) as TaskResponse | null;
   const task = json?.tasks?.[0];
   if (!task) throw new DfsError("DataForSEO returned an unreadable response.", "other");
-  return { status: task.status_code, result: task.result?.[0] ?? null };
+  return { status: task.status_code, result: task.result?.[0] ?? null, data: task.data ?? null };
 }
 
 const balanceCache = new Map<string, { at: number; value: number | null }>();

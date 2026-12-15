@@ -1,8 +1,8 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { dfsGet, dfsPost, dfsTaskPostMany, DfsError } from "@/lib/dataforseo/client";
+import { dfsGet, dfsGetAll, dfsPost, dfsTaskPostMany, DfsError } from "@/lib/dataforseo/client";
 import { serverEnv } from "@/lib/env";
-import type { SerpItem } from "./reader";
+import { mergeEcho, type SerpItem } from "./reader";
 
 /**
  * The one place that talks to DataForSEO for rankings (brief section 4). A provider has four moves: post tasks, list the
@@ -55,21 +55,20 @@ export const dataforseo: SerpProvider = {
     return out;
   },
   async ready(clientId, engine) {
-    const r = await dfsGet(clientId, path(engine, "tasks_ready"));
-    const items = ((r.result as { items?: unknown } | null)?.items ?? []) as { id?: string; tag?: string }[];
-    // tasks_ready answers with a list per result object; tolerate both the flat and the nested shape
-    const flat = (Array.isArray(r.result) ? (r.result as { id?: string; tag?: string }[]) : items);
-    return flat.filter((x) => x.id).map((x) => ({ id: String(x.id), tag: x.tag ?? null }));
+    // tasks_ready answers with one flat list of every ready task on the account, so read the whole list (dfsGet keeps only its first row)
+    const rows = await dfsGetAll(clientId, path(engine, "tasks_ready"));
+    const flat = rows.flatMap((r) => (Array.isArray((r as { items?: unknown }).items) ? ((r as { items: unknown[] }).items as Record<string, unknown>[]) : [r]));
+    return flat.filter((x) => x.id).map((x) => ({ id: String(x.id), tag: typeof x.tag === "string" ? x.tag : null }));
   },
   async get(clientId, engine, id) {
     const r = await dfsGet(clientId, path(engine, `task_get/advanced/${id}`));
     const res = r.result as Fetched["result"];
-    return { status: r.status, cost: 0, result: res, echo: res ? { keyword: res.keyword, location_code: res.location_code, language_code: res.language_code, device: res.device } : null };
+    return { status: r.status, cost: 0, result: res, echo: mergeEcho(res, r.data) };
   },
   async live(clientId, engine, task) {
-    const { result, cost, id } = await dfsPost(clientId, path(engine, "live/advanced"), body(task, engine, null), { timeoutMs: 120_000, attempts: 2 });
+    const { result, cost, id, data } = await dfsPost(clientId, path(engine, "live/advanced"), body(task, engine, null), { timeoutMs: 120_000, attempts: 2 });
     const res = result as Fetched["result"];
-    return { id: id ?? `live-${task.tag}`, fetched: { status: 20000, cost, result: res, echo: res ? { keyword: res.keyword, location_code: res.location_code, language_code: res.language_code, device: res.device } : null } };
+    return { id: id ?? `live-${task.tag}`, fetched: { status: 20000, cost, result: res, echo: mergeEcho(res, data) } };
   },
 };
 

@@ -232,8 +232,14 @@ export async function collectOne(admin: SupabaseClient, checkId: string, got: Aw
   const { data: t } = await admin.from("ort_trackers").select("*").eq("id", c.tracker_id).maybeSingle();
   if (!t) return 0;
   const cost = got.cost || Number(c.cost) || 0;
-  if (c.provider_task_id) await recordUsage(admin, { clientId: c.client_id, brandId: null, provider: "dataforseo", model: `serp_${c.engine}`, engine: null, purpose: "ort_rank_check", runId: null, jobId: null, usage: { input: 0, output: 0, cached: 0 }, cost, mode: "vendor" }).catch(() => {});
-  if (c.provider_task_id) await admin.from("aiv_usage").update({ provider_task_id: c.provider_task_id, module: "ort" }).is("provider_task_id", null).eq("purpose", "ort_rank_check").eq("client_id", c.client_id).order("created_at", { ascending: false }).limit(1);
+  // the ledger row for a task is written once: a retried or repeated collect (or a re-read after a rejected answer) must never bill it again
+  if (c.provider_task_id) {
+    const { count: seen } = await admin.from("aiv_usage").select("id", { head: true, count: "exact" }).eq("provider_task_id", c.provider_task_id).eq("purpose", "ort_rank_check");
+    if (!seen) {
+    await recordUsage(admin, { clientId: c.client_id, brandId: null, provider: "dataforseo", model: `serp_${c.engine}`, engine: null, purpose: "ort_rank_check", runId: null, jobId: null, usage: { input: 0, output: 0, cached: 0 }, cost, mode: "vendor" }).catch(() => {});
+    await admin.from("aiv_usage").update({ provider_task_id: c.provider_task_id, module: "ort" }).is("provider_task_id", null).eq("purpose", "ort_rank_check").eq("client_id", c.client_id).order("created_at", { ascending: false }).limit(1);
+    }
+  }
   await admin.from("ort_checks").update({ cost }).eq("id", c.id);
 
   const mismatch = echoMismatch({ keyword: c.keyword, location_code: t.location_code, language_code: t.language_code, device: c.device }, got.echo);
