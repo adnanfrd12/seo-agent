@@ -1,5 +1,6 @@
 "use server";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { budgetBlock, budgetOf, recordUsage } from "@/lib/aiv/pricing";
 import { DfsError, dfsPostAll } from "@/lib/dataforseo/client";
@@ -59,6 +60,14 @@ export async function researchPriceAction(source: string, rows: number, exact: b
   } catch (e) { return fail(e); }
 }
 
+
+/** The country-level code the DataForSEO Labs endpoints accept for a place: a country stays as it is, a city, state or ZIP code becomes its country. */
+async function labsLocation(admin: SupabaseClient, code: number): Promise<number> {
+  const { data: row } = await admin.from("ort_locations").select("location_type, country_iso_code").eq("location_code", code).maybeSingle();
+  if (!row || row.location_type === "Country" || !row.country_iso_code) return code;
+  const { data: c } = await admin.from("ort_locations").select("location_code").eq("country_iso_code", row.country_iso_code).eq("location_type", "Country").limit(1).maybeSingle();
+  return c?.location_code ?? code;
+}
 export async function runResearchAction(raw: z.input<typeof input>): Promise<{ ok: true; id: string; rows: ResearchRow[]; cost: number; tracked: Record<string, string[]> } | Fail> {
   try {
     const ctx = await ortContext(); if (!ctx) return { ok: false, error: "No client selected." };
@@ -78,7 +87,9 @@ export async function runResearchAction(raw: z.input<typeof input>): Promise<{ o
       const est = (await researchPriceAction(i.source, i.rows, i.exact)); if (!est.ok) return est;
       const block = budgetBlock(await budgetOf(ctx.admin, ctx.client.id), est.price); if (block) return { ok: false, error: block };
       const base = { location_code: loc, language_code: lang };
-      const call = async (path: string, body: Record<string, unknown>) => { const r = await dfsPostAll(ctx.client.id, path, { ...base, ...body }); cost += r.cost; return ((r.results[0]?.items ?? []) as Item[]); };
+      // the Labs endpoints take whole countries only (a city code answers 40501 "Invalid Field: location_code"); the Google Ads volume call below keeps the tracker's own place
+      const labs = { location_code: await labsLocation(ctx.admin, loc), language_code: lang };
+      const call = async (path: string, body: Record<string, unknown>) => { const r = await dfsPostAll(ctx.client.id, path, { ...labs, ...body }); cost += r.cost; return ((r.results[0]?.items ?? []) as Item[]); };
       if (i.source === "ideas") rows = (await call("/dataforseo_labs/google/keyword_ideas/live", { keywords: seeds.slice(0, 20), limit: i.rows })).map(parse).filter((r): r is ResearchRow => !!r);
       else if (i.source === "phrases") rows = (await call("/dataforseo_labs/google/keyword_suggestions/live", { keyword: seeds[0], limit: i.rows })).map(parse).filter((r): r is ResearchRow => !!r);
       else if (i.source === "questions") rows = (await call("/dataforseo_labs/google/keyword_suggestions/live", { keyword: seeds[0], limit: Math.min(1000, i.rows * 3) })).map(parse).filter((r): r is ResearchRow => !!r && QUESTION.test(r.keyword)).slice(0, i.rows);

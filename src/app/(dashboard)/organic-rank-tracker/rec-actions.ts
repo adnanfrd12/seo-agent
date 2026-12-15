@@ -143,7 +143,7 @@ export async function refreshTrendingAction(trackerId: string): Promise<{ ok: tr
     if (!t) return { ok: false, error: "That tracker no longer exists." };
     if (!t.trending_enabled) return { ok: false, error: "Trending searches are off for this tracker. Switch them on in the tracker form." };
     if (!t.location_code) return { ok: false, error: "Pick a place in the tracker form first." };
-    const need = 10 * 0.011 + 0.075 + 50 * 0.00012;
+    const need = 10 * 0.011 + 0.09 + 50 * 0.00012;
     const block = budgetBlock(await budgetOf(ctx.admin, ctx.client.id), need);
     if (block) return { ok: false, error: block };
     await enqueue(ctx.admin, [

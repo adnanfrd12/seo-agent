@@ -43,7 +43,7 @@ export async function keywordMetrics(admin: SupabaseClient, job: Job): Promise<O
   const fresh = new Set((have ?? []).filter((h) => Date.now() - new Date(h.fetched_at).getTime() < 30 * 864e5).map((h) => h.keyword as string));
   const todo = words.filter((w) => !fresh.has(w)).slice(0, 1000);
   if (!todo.length) return { cost: 0 };
-  const need = 0.075 + todo.length * 0.00012;
+  const need = 0.09 + todo.length * 0.00012;
   const block = budgetBlock(await budgetOf(admin, t.client_id), need);
   if (block) throw new Blocked("budget reached");
   let results: Record<string, unknown>[] = [], cost = 0;

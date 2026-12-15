@@ -42,7 +42,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   return (
     <OrtShell ctx={ctx} screen="Trackers" tracker={{ id: t.id, name: t.name }}>
       <TrackerView name={t.name} domain={t.domain} meta={meta} rows={rows} rates={rates} run={run} canEdit={ctx.canEdit} competitorsOn={t.competitors_enabled} recCount={0}
-        share={{ active: !!shareRow.data, url: shareUrl }} estimate={{ perKeyword, volumeCall: 0.075, runTotal: est.total }}
+        share={{ active: !!shareRow.data, url: shareUrl }} estimate={{ perKeyword, volumeCall: 0.09, runTotal: est.total }}
         t={{ id: t.id, domain: t.domain, placeName: t.location_name, countryCode: t.location_country_code, language: t.language_code, compare, checkCost: perKeyword, canEdit: ctx.canEdit, gscOn: t.gsc_enabled, bingOn: t.bing_enabled, gaOn: t.ga_enabled, selfOn: t.self_enabled, timezone: t.timezone }}
         extras={{ recommendations: <Recommendations trackerId={t.id} />, trending: <Trending trackerId={t.id} />, competitors: t.competitors_enabled ? <CompetitorsView trackerId={t.id} /> : undefined }} />
     </OrtShell>

@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import { anthropic } from "@/lib/ai/claude";
+import { aiErrorMessage, anthropic } from "@/lib/ai/claude";
 import { configForClient } from "@/lib/org/config";
 import { decryptSecret } from "@/lib/crypto";
 import { DfsError, dfsPostAll } from "@/lib/dataforseo/client";
@@ -99,7 +99,7 @@ export async function trendingMarketJob(admin: SupabaseClient, job: Job): Promis
     topics = picked.map((topic) => ({ topic }));
   }
   if (!topics.length) return { cost: 0 };
-  const need = topics.length * 0.011 + 0.075 + 50 * 0.00012;
+  const need = topics.length * 0.011 + 0.09 + 50 * 0.00012;
   if (budgetBlock(await budgetOf(admin, t.client_id), need)) throw new Blocked("budget reached");
   const from = new Date(Date.now() - 92 * 864e5).toISOString().slice(0, 10);
   const found = new Map<string, { growth: number; topic: string }>();
@@ -255,8 +255,8 @@ export async function aiAnalysisJob(admin: SupabaseClient, job: Job): Promise<Ou
     return { cost };
   } catch (e) {
     if (e instanceof Blocked) throw e;
-    const msg = e instanceof Error ? e.message : "The AI call failed.";
-    await admin.from("ort_ai_analyses").update({ status: "failed", error: /rate/i.test(msg) ? "The AI service is busy. Try again in a minute." : /auth|401|key/i.test(msg) ? "The AI key was rejected. Check it in Integrations." : msg.slice(0, 240) }).eq("id", id);
+    const msg = aiErrorMessage(e);
+    await admin.from("ort_ai_analyses").update({ status: "failed", error: msg.slice(0, 300) }).eq("id", id);
     throw new Blocked(msg);
   }
 }

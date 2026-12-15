@@ -73,7 +73,7 @@ export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate,
         {src === "gsc" || src === "bing" ? <span className="aiv-note" style={{ fontSize: 12 }}>Imported rankings are averages with one decimal. A checked ranking is a whole number. They are different kinds of position and are never mixed in one number.</span> : null}
       </div>
       <StatCards perRow={6} selected={card === "all" ? undefined : card} onSelect={(k) => toggle(k as Card)} items={[
-        { key: "all", label: "Keywords", info: "kwcount", value: scoped.length.toLocaleString("en-US"), helper: card === "all" ? "Click a card to filter the list" : "Click again to show all", source: "Organic Rank Tracker", color: "var(--a-c1, #4f46e5)" },
+        { key: "all", label: "Keywords", info: "kwcount", value: scoped.filter((r) => !r.paused).length.toLocaleString("en-US"), helper: card === "all" ? "Click a card to filter the list" : "Click again to show all", source: "Organic Rank Tracker", color: "var(--a-c1, #4f46e5)" },
         { key: "up", label: "Going up", info: "mup", value: up.length.toLocaleString("en-US"), helper: `Compared with ${t.compare === 1 ? "yesterday" : `${t.compare} days ago`}`, source: "Organic Rank Tracker", color: "#0a8f4e" },
         { key: "down", label: "Going down", info: "mdown", value: down.length.toLocaleString("en-US"), helper: `Compared with ${t.compare === 1 ? "yesterday" : `${t.compare} days ago`}`, source: "Organic Rank Tracker", color: "#c62828" },
         { key: "top3", label: "In top 3", info: "top3", value: top3.length.toLocaleString("en-US"), helper: "Ranking 1, 2 or 3", source: "Organic Rank Tracker", color: "var(--a-c4, #f59e0b)" },
