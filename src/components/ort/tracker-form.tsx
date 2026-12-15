@@ -44,6 +44,7 @@ export function TrackerForm({ initial, rates, gsc, bing, languages, budgetLeft }
   const [picked, setPicked] = useState<{ code: number; name: string; kind: string } | null>(initial.locationCode ? { code: initial.locationCode, name: initial.locationName ?? "", kind: initial.locationKind ?? "city" } : null);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
   const [openHits, setOpenHits] = useState(false);
+  const [hitsFor, setHitsFor] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     if (picked && q === picked.name) return;
@@ -52,7 +53,7 @@ export function TrackerForm({ initial, rates, gsc, bing, languages, budgetLeft }
     if (q.trim().length < 2) { setHits([]); return; }
     timer.current = setTimeout(async () => {
       const r = await searchPlacesAction(q, !f.selfEnabled);
-      if (r.ok) { setHits(r.places); setLoadingPlaces(!!r.loading); setOpenHits(true); }
+      if (r.ok) { setHits(r.places); setHitsFor(q); setLoadingPlaces(!!r.loading); setOpenHits(true); }
     }, 250);
     return () => clearTimeout(timer.current);
   }, [q, picked, f.selfEnabled]);
@@ -144,7 +145,7 @@ export function TrackerForm({ initial, rates, gsc, bing, languages, budgetLeft }
                     : hits.length ? hits.map((h) => (
                       <button key={h.code} type="button" role="option" aria-selected={false} className="aiv-btn sm" style={{ display: "flex", width: "100%", justifyContent: "space-between", border: 0, textAlign: "left" }}
                         onClick={() => { setPicked({ code: h.code, name: h.name, kind: h.kindKey }); setQ(h.name); setOpenHits(false); }}><span>{h.name}</span><small className="mute">{KIND[h.kindKey] ?? h.kind}</small></button>))
-                      : <div className="mute" style={{ padding: 8 }}>No place matches. Try a nearby city or the state.</div>}
+                      : <div className="mute" style={{ padding: 8 }}>{hitsFor === q ? "No place matches. Try a nearby city or the state." : "Searching"}</div>}
                 </div>)}
             </div>
             <p className="aiv-hp">{picked ? <>Found: {picked.name} <small>({KIND[picked.kind] ?? picked.kind})</small>.</> : "Pick a place from the list. Free text that is not on the list cannot be saved."} {f.locked ? "The place is locked after the first run: duplicate the tracker to follow the same keywords from another place." : "Search Console and Bing imports are not tied to a place: they report the site's searches from everywhere."}</p>
