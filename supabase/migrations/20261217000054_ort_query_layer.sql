@@ -127,7 +127,7 @@ end $$;
 
 -- Rising for your site (brief 4C): at least 20 impressions in the last 28 days and at least 30% more than the 28 days before.
 create or replace function public.ort_rising_imports(p_tracker uuid, p_source text)
-returns table (keyword text, impressions int, prev_impressions int, clicks int, position numeric, growth numeric)
+returns table (keyword text, impressions int, prev_impressions int, clicks int, avg_pos numeric, growth numeric)
 language plpgsql stable security invoker set search_path = public as $$
 declare t public.ort_trackers%rowtype; ld date;
 begin

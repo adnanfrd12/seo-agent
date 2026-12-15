@@ -78,9 +78,9 @@ export async function trendingSiteJob(admin: SupabaseClient, job: Job): Promise<
   for (const [source, on] of [["gsc", t.gsc_enabled], ["bing", t.bing_enabled]] as const) {
     if (!on) continue;
     const { data } = await admin.rpc("ort_rising_imports", { p_tracker: t.id, p_source: source });
-    const rows = ((data ?? []) as { keyword: string; impressions: number; prev_impressions: number; clicks: number; position: number; growth: number | null }[]).slice(0, 20);
+    const rows = ((data ?? []) as { keyword: string; impressions: number; prev_impressions: number; clicks: number; avg_pos: number | null; growth: number | null }[]).slice(0, 20);
     await admin.from("ort_trending").delete().eq("tracker_id", t.id).eq("kind", "site").eq("source", source);
-    if (rows.length) await admin.from("ort_trending").insert(rows.map((r) => ({ client_id: t.client_id, tracker_id: t.id, kind: "site", keyword: r.keyword, source, growth_pct: r.growth, impressions: r.impressions, prev_impressions: r.prev_impressions, clicks: r.clicks, position: r.position })));
+    if (rows.length) await admin.from("ort_trending").insert(rows.map((r) => ({ client_id: t.client_id, tracker_id: t.id, kind: "site", keyword: r.keyword, source, growth_pct: r.growth, impressions: r.impressions, prev_impressions: r.prev_impressions, clicks: r.clicks, position: r.avg_pos })));
   }
   return { cost: 0 };
 }
