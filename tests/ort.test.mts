@@ -20,6 +20,7 @@ test("the list columns carry the owner's names, never the short formula names", 
 });
 
 import { cleanUrl, compactItems, competitorPositions, echoMismatch, mergeEcho, isSuspicious, matchesDomain, pageHealth, readPage, top10Overlap, topDomains } from "../src/lib/ort/reader";
+import { adsBatch, plainForAds } from "../src/lib/ort/words";
 import { DEFAULT_RATES, checkPrice, estimateRun, runsPerMonth } from "../src/lib/ort/prices";
 
 const org = (rank: number, url: string, extra: Record<string, unknown> = {}) => ({ type: "organic", rank_group: rank, rank_absolute: rank + 1, domain: new URL(url).hostname, url, title: "t" + rank, ...extra });
@@ -186,4 +187,12 @@ test("the echo takes the device from the task data, because the result object ha
   assert.equal(echoMismatch(asked, merged), null);
   assert.equal(echoMismatch(asked, mergeEcho(result, { device: "mobile" })), "The answer was for another device.");
   assert.equal(mergeEcho(null, null), null);
+});
+
+test("searches with symbols are sent as plain words and answered under the text the user sees", () => {
+  assert.equal(plainForAds("exterior dimensional signs in harris county, tx"), "exterior dimensional signs in harris county tx");
+  assert.equal(plainForAds("Brother's  LED-signs & more!"), "Brother's LED-signs more");
+  const b = adsBatch(["houston, tx signs", "houston tx signs", "!!!", "a ".repeat(11).trim(), "x".repeat(81)]);
+  assert.deepEqual([...b.keys()], ["houston tx signs"]);
+  assert.deepEqual(b.get("houston tx signs"), ["houston, tx signs", "houston tx signs"]);
 });

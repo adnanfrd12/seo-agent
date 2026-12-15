@@ -142,6 +142,11 @@ export async function saveTrackerAction(raw: TrackerInput): Promise<R<{ id: stri
     try { const r = await startRun(ctx.admin, id!, { trigger: "manual", userId: ctx.user.id }); runId = r.runId; if (r.status === "blocked_by_budget") return { ok: true, id: id!, runId, message: `Saved. ${r.message}` }; kick(); }
     catch (e) { const f = fail(e); return { ok: true, id: id!, message: `Saved. The first run did not start: ${f.error}` }; }
   }
+  // an import that was just switched on reads the searches now, so the list does not stay empty until the daily sync at 04:00 UTC
+  if (v.gscEnabled || v.bingEnabled) {
+    await enqueue(ctx.admin, [{ client_id: ctx.client.id, kind: "ort_import_merge", payload: { tracker_id: id!, auto: false }, idempotency_key: `ort-merge-save:${id}:${Math.floor(Date.now() / 3_600_000)}`, max_attempts: 2, timeout_seconds: 120 }]);
+    kick();
+  }
   revalidatePath(PATH);
   return { ok: true, id: id!, runId, message: v.id ? "Tracker saved." : v.runNow ? "Tracker created. The first run has started." : "Tracker created." };
 }

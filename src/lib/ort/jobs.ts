@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { adsBatch } from "./words";
 import { DfsError, dfsPostAll } from "@/lib/dataforseo/client";
 import { budgetBlock, budgetOf, recordUsage } from "@/lib/aiv/pricing";
 import { Blocked, enqueue, type Job, type Outcome } from "@/lib/aiv/queue";
@@ -46,15 +47,25 @@ export async function keywordMetrics(admin: SupabaseClient, job: Job): Promise<O
   const need = 0.09 + todo.length * 0.00012;
   const block = budgetBlock(await budgetOf(admin, t.client_id), need);
   if (block) throw new Blocked("budget reached");
+  const origin = adsBatch(todo);
+  let send = [...origin.keys()];
+  if (!send.length) return { cost: 0 };
   let results: Record<string, unknown>[] = [], cost = 0;
-  try { ({ results, cost } = await dfsPostAll(t.client_id, "/keywords_data/google_ads/search_volume/live", { keywords: todo, location_code: t.location_code, language_code: t.language_code })); }
-  catch (e) { asBlocked(e); }
+  for (let attempt = 0; ; attempt++) {
+    try { const r = await dfsPostAll(t.client_id, "/keywords_data/google_ads/search_volume/live", { keywords: send, location_code: t.location_code, language_code: t.language_code }); results = r.results; cost = r.cost; break; }
+    catch (e) {
+      // a search the provider still refuses is left out and the rest are sent again
+      const bad = e instanceof Error ? /invalid characters or symbols: '([^']+)'/.exec(e.message)?.[1] : undefined;
+      if (bad && attempt < 5 && send.includes(bad)) { send = send.filter((x) => x !== bad); if (send.length) continue; return { cost: 0 }; }
+      asBlocked(e);
+    }
+  }
   await recordUsage(admin, { clientId: t.client_id, brandId: null, provider: "dataforseo", model: "ads_search_volume", engine: null, purpose: "ort_keyword_metrics", jobId: job.id, usage: { input: 0, output: 0, cached: 0 }, cost, mode: "vendor" });
-  const rows = results.map((r) => {
+  const rows = results.flatMap((r) => (origin.get(String(r.keyword ?? "").toLowerCase()) ?? [String(r.keyword ?? "").toLowerCase()]).map((kw) => ({ r, kw }))).map(({ r, kw }) => {
     const monthly = (r.monthly_searches as { search_volume?: number }[] | null) ?? [];
     const last = monthly.slice(-1)[0]?.search_volume, third = monthly.slice(-4)[0]?.search_volume;
     return {
-      client_id: t.client_id, keyword: String(r.keyword ?? "").toLowerCase(), location_code: t.location_code, language_code: t.language_code, search_volume: r.search_volume == null ? null : Number(r.search_volume),
+      client_id: t.client_id, keyword: kw, location_code: t.location_code, language_code: t.language_code, search_volume: r.search_volume == null ? null : Number(r.search_volume),
       monthly_searches: monthly, volume_trend_3m: last != null && third ? Math.round(((last - third) / third) * 100) : null, cpc: r.cpc == null ? null : Number(r.cpc),
       ads_competition: typeof r.competition === "string" ? String(r.competition).toLowerCase() : null, source: "google_ads", fetched_at: new Date().toISOString(),
     };
