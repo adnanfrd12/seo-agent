@@ -109,6 +109,14 @@ export const NAV: NavGroup[] = [
       { href: "/organic-keywords", label: "Organic Keywords", icon: ListOrdered },
       { href: "/keyword-research", label: "Keyword Research", icon: SearchCheck },
       { href: "/rank-tracking", label: "Rank Tracking", icon: TrendingUp },
+      {
+        href: "/organic-rank-tracker", label: "Organic Rank Tracker", icon: TrendingUp,
+        children: [
+          { href: "/organic-rank-tracker", label: "Trackers" },
+          { href: "/organic-rank-tracker/research", label: "Keyword research" },
+          { href: "/organic-rank-tracker/runs", label: "Runs and connections" },
+        ],
+      },
       { href: "/local-seo", label: "Local SEO & Reviews", icon: Star },
       { href: "/rank-tracker", label: "GMB Rank Tracker", icon: MapPinned },
       { href: "/reviews", label: "Reviews (all platforms)", icon: MessagesSquare },

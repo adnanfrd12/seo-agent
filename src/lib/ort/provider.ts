@@ -40,7 +40,6 @@ const body = (t: PostTask, engine: string, pingback: string | null) => ({
   ...(pingback ? { pingback_url: `${pingback}?id=$id&tag=$tag&sig=${pingbackSig(t.tag)}` } : {}),
 });
 
-const echoOf = (task: Record<string, unknown> | undefined) => (task?.data as Record<string, unknown> | undefined) ?? null;
 
 export const dataforseo: SerpProvider = {
   name: "dataforseo",

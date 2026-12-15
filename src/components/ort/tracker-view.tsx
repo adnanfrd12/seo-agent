@@ -1,0 +1,94 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useMemo, useState, useTransition, type ReactNode } from "react";
+import { setCompetitorsAction } from "@/app/(dashboard)/organic-rank-tracker/actions";
+import { StatCards } from "@/components/aiv/stat-cards";
+import { useToast } from "@/components/aiv/dialog";
+import { Section } from "@/components/aiv/ui";
+import { JumpRow } from "@/components/aiv/jump-row";
+import { usd } from "@/lib/aiv/engines";
+import type { KwRow } from "@/lib/ort/data";
+import { changeOf } from "@/lib/ort/format";
+import type { Rates } from "@/lib/ort/prices";
+import { KwTable, type TableTracker } from "./kw-table";
+import { RunBox, type RunTracker } from "./run-box";
+import { ShareButton } from "./share";
+
+type Src = "all" | "self" | "gsc" | "bing";
+type Card = "all" | "up" | "down" | "top3" | "top10" | "none";
+const Lbl = { all: "All sources", self: "Checked by us", gsc: "Search Console", bing: "Bing Webmaster" } as const;
+
+/** The tracker page (brief 8.1): header, compare and source chips, the six stat cards, the keyword list and the sections under it. */
+export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate, extras, share, canEdit, competitorsOn, recCount, rec }: {
+  name: string; domain: string; meta: string; rows: KwRow[]; t: TableTracker; run: RunTracker | null; rates: Rates; estimate: { perKeyword: number; volumeCall: number; runTotal: number };
+  extras: { recommendations?: ReactNode; trending?: ReactNode; competitors?: ReactNode }; share: { active: boolean; url: string | null } | null; canEdit: boolean; competitorsOn: boolean; recCount: number; rec?: Record<string, string>;
+}) {
+  const router = useRouter(), path = usePathname(), sp = useSearchParams(), toast = useToast();
+  const [busy, start] = useTransition();
+  const [src, setSrc] = useState<Src>("all");
+  const [card, setCard] = useState<Card>("all");
+  const [runOpen, setRunOpen] = useState(false);
+
+  const inSrc = (r: KwRow) => src === "all" || (src === "self" && r.selfTracked) || (src === "gsc" && r.gsc) || (src === "bing" && r.bing);
+  const posOf = (r: KwRow) => (src === "gsc" ? r.gscPos : src === "bing" ? r.bingPos : r.series[0]?.pos ?? r.gscPos ?? r.bingPos ?? null);
+  const oldOf = (r: KwRow) => (src === "gsc" ? r.gscOld : src === "bing" ? r.bingOld : r.series[0]?.old ?? (r.series[0]?.pos == null ? r.gscOld ?? r.bingOld : null) ?? null);
+  const imported = (r: KwRow) => src === "gsc" || src === "bing" || (!r.series[0]?.pos && r.gscPos != null);
+  const chg = (r: KwRow) => changeOf(posOf(r), oldOf(r), imported(r));
+  const scoped = useMemo(() => rows.filter(inSrc), [rows, src]); // eslint-disable-line react-hooks/exhaustive-deps
+  const up = scoped.filter((r) => chg(r).kind === "up"), down = scoped.filter((r) => chg(r).kind === "down");
+  const top3 = scoped.filter((r) => { const p = posOf(r); return p != null && p <= 3; });
+  const top10 = scoped.filter((r) => { const p = posOf(r); return p != null && p <= 10; });
+  const none = scoped.filter((r) => posOf(r) == null);
+  const clicks = scoped.reduce((s, r) => s + (r.clicks ?? 0), 0);
+  const prevClicks = scoped.reduce((s, r) => s + (r.prevClicks ?? 0), 0);
+  const filtered = card === "up" ? up : card === "down" ? down : card === "top3" ? top3 : card === "top10" ? top10 : card === "none" ? none : scoped;
+  const sixth = t.gscOn && src !== "self" && src !== "bing"
+    ? { key: "clicks", label: "Clicks from search", info: "clicks28", value: clicks.toLocaleString("en-US"), helper: prevClicks ? `${clicks >= prevClicks ? "Up" : "Down"} ${Math.abs(Math.round(((clicks - prevClicks) / prevClicks) * 100))}% on the 28 days before` : "Last 28 days, Search Console", source: "Google Search Console", color: "var(--a-c6, #ec4899)" }
+    : { key: "none", label: "Not ranking", info: "notrank", value: none.length.toLocaleString("en-US"), helper: "Not found in the results that were read", source: "Organic Rank Tracker", color: "var(--a-c6, #ec4899)" };
+  const toggle = (k: Card) => setCard((c) => (c === k ? "all" : k));
+
+  const setCompare = (d: number) => { const q = new URLSearchParams(sp.toString()); q.set("compare", String(d)); router.replace(`${path}?${q}`, { scroll: false }); };
+  const switchComp = (on: boolean) => start(async () => { const r = await setCompetitorsAction(t.id, on); toast(r.ok ? r.message : r.error); if (r.ok) router.refresh(); });
+  const sections = [{ id: "keywords", label: "Keywords", count: rows.length }, { id: "recommendations", label: "Recommendations", count: recCount }, { id: "trending", label: "Trending searches" }, ...(competitorsOn ? [{ id: "competitors", label: "Competitors" }] : [])];
+
+  return (
+    <>
+      <div className="aiv-rh">
+        <div><h1>{name}</h1><div className="aiv-meta">{domain} · {meta}</div></div>
+        <div className="aiv-flt" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12.5 }}>Compare with
+            <select className="aiv-in" value={t.compare} onChange={(e) => setCompare(Number(e.target.value))} aria-label="Compare with">
+              <option value={1}>Yesterday</option><option value={7}>7 days ago</option><option value={30}>30 days ago</option>
+            </select></label>
+          {canEdit && <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12.5 }}><input type="checkbox" className="aiv-cb" checked={competitorsOn} disabled={busy} onChange={(e) => switchComp(e.target.checked)} />Competitors</label>}
+          {canEdit && t.selfOn && run && <button type="button" className="aiv-btn pri" onClick={() => setRunOpen(true)} disabled={!run.keywords}>Run tracker <small>{usd(estimate.runTotal)}</small></button>}
+          {canEdit && <Link className="aiv-btn" href={`/organic-rank-tracker/${t.id}/edit`}>Edit</Link>}
+          {canEdit && share && <ShareButton trackerId={t.id} active={share.active} url={share.url} />}
+        </div>
+      </div>
+      <div className="ort-chips" style={{ margin: "10px 0" }} role="group" aria-label="Source">
+        {(["all", "self", ...(t.gscOn ? ["gsc"] : []), ...(t.bingOn ? ["bing"] : [])] as Src[]).map((k) => <button key={k} type="button" className="aiv-chip" aria-pressed={src === k} onClick={() => { setSrc(k); setCard("all"); }}>{Lbl[k]}</button>)}
+        {src === "gsc" || src === "bing" ? <span className="aiv-note" style={{ fontSize: 12 }}>Imported rankings are averages with one decimal. A checked ranking is a whole number. They are different kinds of position and are never mixed in one number.</span> : null}
+      </div>
+      <StatCards perRow={6} selected={card === "all" ? undefined : card} onSelect={(k) => toggle(k as Card)} items={[
+        { key: "all", label: "Keywords", info: "kwcount", value: scoped.length.toLocaleString("en-US"), helper: card === "all" ? "Click a card to filter the list" : "Click again to show all", source: "Organic Rank Tracker", color: "var(--a-c1, #4f46e5)" },
+        { key: "up", label: "Going up", info: "mup", value: up.length.toLocaleString("en-US"), helper: `Compared with ${t.compare === 1 ? "yesterday" : `${t.compare} days ago`}`, source: "Organic Rank Tracker", color: "#0a8f4e" },
+        { key: "down", label: "Going down", info: "mdown", value: down.length.toLocaleString("en-US"), helper: `Compared with ${t.compare === 1 ? "yesterday" : `${t.compare} days ago`}`, source: "Organic Rank Tracker", color: "#c62828" },
+        { key: "top3", label: "In top 3", info: "top3", value: top3.length.toLocaleString("en-US"), helper: "Ranking 1, 2 or 3", source: "Organic Rank Tracker", color: "var(--a-c4, #f59e0b)" },
+        { key: "top10", label: "In top 10", info: "top10", value: top10.length.toLocaleString("en-US"), helper: "On the first page", source: "Organic Rank Tracker", color: "var(--a-c5, #0ea5e9)" },
+        sixth,
+      ]} />
+      <JumpRow sections={sections} />
+      <Section id="keywords" title="Keywords" desc="These are your keywords and these are their rankings.">
+        {card !== "all" && <p className="aiv-hp" style={{ margin: "0 0 8px" }}>Showing {filtered.length} keyword{filtered.length === 1 ? "" : "s"}. <button type="button" className="aiv-lk" onClick={() => setCard("all")}>Show all</button></p>}
+        <KwTable rows={filtered} t={t} estimate={estimate} rec={rec} />
+      </Section>
+      <Section id="recommendations" title="Recommendations" desc="What to change to rank higher, ordered by what is worth most.">{extras.recommendations}</Section>
+      <Section id="trending" title="Trending searches" desc="Searches that are starting to rise for your site and your market.">{extras.trending}</Section>
+      {competitorsOn && <Section id="competitors" title="Competitors" desc="Who ranks next to you for the same keywords. Free: read from pages already paid for.">{extras.competitors}</Section>}
+      {run && <RunBox key={String(runOpen)} tracker={run} rates={rates} open={runOpen} onClose={() => setRunOpen(false)} />}
+    </>
+  );
+}

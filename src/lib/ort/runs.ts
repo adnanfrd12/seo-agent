@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DfsError } from "@/lib/dataforseo/client";
 import { budgetBlock, budgetOf, recordUsage } from "@/lib/aiv/pricing";
+import { enqueueWeeklyEmails } from "./jobs-more";
 import { Blocked, enqueue, type Job, type Outcome } from "@/lib/aiv/queue";
 import { DEFAULT_RATES, estimateRun, type Estimate, type Priority, type Rates } from "./prices";
 import { provider, type PostTask } from "./provider";
@@ -276,7 +277,7 @@ export async function collectOne(admin: SupabaseClient, checkId: string, got: Aw
     await saveSerp();
     if (accepted) await admin.from("ort_checks").update({ ...common, status: "ok", accepted_after_carried: true, second_look: c.attempt === 2 }).eq("id", c.id);
     else await admin.from("ort_checks").update({ ...common, status: "carried", position: prev?.position ?? null, url: prev?.url ?? read.url, possibly_poisoned: true, observed_position: read.position, carried_from_check_id: prev?.id ?? null, second_look: c.attempt === 2 }).eq("id", c.id);
-    if (accepted) await afterGood(admin, c.id, c, read.position, t);
+    if (accepted) await afterGood(admin, c.id, c, read.position);
     await closeRunIfDone(admin, c.run_id);
     return cost;
   }
@@ -288,13 +289,13 @@ export async function collectOne(admin: SupabaseClient, checkId: string, got: Aw
     const rows = competitorPositions(read.items, (comps ?? []) as { id: string; domain: string }[]).map((p) => ({ client_id: c.client_id, check_id: c.id, competitor_id: p.id, position: p.position, url: p.url }));
     if (rows.length) await admin.from("ort_competitor_positions").upsert(rows, { onConflict: "check_id,competitor_id" });
   }
-  await afterGood(admin, c.id, c, read.position, t);
+  await afterGood(admin, c.id, c, read.position);
   await closeRunIfDone(admin, c.run_id);
   return cost;
 }
 
 /** First, best and last position per keyword and series (carried checks never touch them). */
-async function afterGood(admin: SupabaseClient, checkId: string, c: { client_id: string; keyword_id: string; engine: string; device: string }, pos: number | null, _t: Tracker) {
+async function afterGood(admin: SupabaseClient, checkId: string, c: { client_id: string; keyword_id: string; engine: string; device: string }, pos: number | null) {
   const series = `${c.engine}:${c.device}`;
   const now = new Date().toISOString();
   const { data: s } = await admin.from("ort_keyword_series").select("*").eq("keyword_id", c.keyword_id).eq("series", series).maybeSingle();
@@ -321,7 +322,8 @@ export async function closeRunIfDone(admin: SupabaseClient, runId: string): Prom
   const allFailed = p.total > 0 && p.failed === p.total;
   await admin.from("ort_runs").update({ status: allFailed ? "failed" : "done", finished_at: new Date().toISOString(), cost, needs_attention: p.total > 0 && p.failed / p.total > 0.2, checks_done: p.final - p.failed, checks_failed: p.failed, checks_suspicious: p.suspicious }).eq("id", runId).in("status", ["queued", "running"]);
   await admin.from("ort_trackers").update({ last_run_at: new Date().toISOString() }).eq("id", run.tracker_id);
-  await enqueue(admin, [{ client_id: run.client_id, kind: "ort_recommendations", payload: { tracker_id: run.tracker_id, run_id: runId }, idempotency_key: `ort-recs:${runId}`, max_attempts: 2, timeout_seconds: 120 }]);
+  await enqueue(admin, [{ client_id: run.client_id, kind: "ort_recommendations", payload: { tracker_id: run.tracker_id, run_id: runId }, idempotency_key: `ort-recs:${runId}`, max_attempts: 2, timeout_seconds: 120 },
+    { client_id: run.client_id, kind: "ort_report_email", payload: { tracker_id: run.tracker_id, kind: "top10", run_id: runId }, idempotency_key: `email:top10:${runId}`, max_attempts: 2, timeout_seconds: 120, run_after: new Date(Date.now() + 20_000).toISOString() }]);
   return true;
 }
 
@@ -344,6 +346,19 @@ export async function tickOrt(admin: SupabaseClient) {
   for (const r of stale ?? []) {
     await admin.from("ort_checks").update({ status: "failed", error: "no result from DataForSEO" }).eq("run_id", r.id).in("status", ["pending", "posting", "posted", "suspicious"]);
     await closeRunIfDone(admin, r.id);
+  }
+  // the daily housekeeping job (places, cleanup) and the daily import merge for trackers with an import source
+  const day = now.toISOString().slice(0, 10);
+  if (now.getUTCHours() === 4 && now.getUTCMinutes() < 5) {
+    const { data: any1 } = await admin.from("ort_trackers").select("client_id").is("deleted_at", null).limit(1);
+    if (any1?.[0]) await enqueue(admin, [{ client_id: any1[0].client_id, kind: "ort_maintenance", payload: { what: "daily" }, idempotency_key: `ort-daily:${day}`, max_attempts: 2, timeout_seconds: 280 }]);
+    const { data: imp } = await admin.from("ort_trackers").select("id, client_id").eq("status", "active").is("deleted_at", null).or("gsc_enabled.eq.true,bing_enabled.eq.true").limit(500);
+    await enqueue(admin, (imp ?? []).map((t) => ({ client_id: t.client_id, kind: "ort_import_merge", payload: { tracker_id: t.id, auto: now.getUTCDay() === 1 }, idempotency_key: `ort-merge:${t.id}:${day}`, max_attempts: 2, timeout_seconds: 120 })));
+  }
+  await enqueueWeeklyEmails(admin, now);
+  if (now.getUTCDay() === 1 && now.getUTCHours() === 5 && now.getUTCMinutes() < 5) {
+    const { data: tr } = await admin.from("ort_trackers").select("id, client_id").eq("status", "active").eq("trending_enabled", true).not("location_code", "is", null).is("deleted_at", null).limit(500);
+    await enqueue(admin, (tr ?? []).map((t) => ({ client_id: t.client_id, kind: "ort_trending_market", payload: { tracker_id: t.id }, idempotency_key: `ort-trend-market:${t.id}:${day}`, max_attempts: 2, timeout_seconds: 280 })));
   }
   // runs that lost their poll job (a cut-off function) get a fresh one
   const { data: open } = await admin.from("ort_runs").select("id, client_id").in("status", ["running"]).limit(50);

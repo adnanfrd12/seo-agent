@@ -191,3 +191,34 @@ export async function dfsBalance(scope: DfsScope): Promise<number | null> {
   balanceCache.set(key, { at: Date.now(), value });
   return value;
 }
+
+/** A free GET whose answer is a long list (locations, languages): returns the whole result array, not only its first object. */
+export async function dfsGetAll(scope: DfsScope, path: string, timeoutMs = 110_000): Promise<Record<string, unknown>[]> {
+  const { header } = await auth(scope);
+  const res = await fetch(`${BASE}${path}`, { headers: { Authorization: header }, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
+  if (res.status === 401) throw new DfsError(REJECTED, "auth");
+  const json = (await res.json().catch(() => null)) as TaskResponse | null;
+  const task = json?.tasks?.[0];
+  if (!task || task.status_code !== 20000) throw new DfsError(`DataForSEO: ${task?.status_message ?? "no answer"}`, "other");
+  return (task.result ?? []) as Record<string, unknown>[];
+}
+
+/** One Live call whose answer is a list of result objects (keyword volumes, labs rows): returns every result and the cost. */
+export async function dfsPostAll(scope: DfsScope, path: string, body: Record<string, unknown>, opts: { timeoutMs?: number } = {}): Promise<{ results: Record<string, unknown>[]; cost: number }> {
+  const { header } = await auth(scope);
+  let res: Response;
+  try { res = await fetch(`${BASE}${path}`, { method: "POST", headers: { Authorization: header, "Content-Type": "application/json" }, body: JSON.stringify([body]), signal: AbortSignal.timeout(opts.timeoutMs ?? 90_000), cache: "no-store" }); }
+  catch { throw new DfsError("Couldn't reach DataForSEO. Try again.", "other"); }
+  if (res.status === 401) throw new DfsError(REJECTED, "auth");
+  if (res.status === 402) throw new DfsError("DataForSEO credit is used up. Top up the balance.", "payment");
+  if (res.status === 429 || res.status >= 500) throw new DfsError(`DataForSEO is busy (${res.status}).`, "rate_limit");
+  const json = (await res.json().catch(() => null)) as TaskResponse | null;
+  const task = json?.tasks?.[0];
+  if (!json || !task) throw new DfsError("DataForSEO returned an unreadable response.", "other");
+  const cost = Number(task.cost ?? json.cost ?? 0) || 0;
+  if (task.status_code === 40200) throw new DfsError("DataForSEO credit is used up. Top up the balance.", "payment");
+  if (task.status_code === 40202 || task.status_code === 50301) throw new DfsError("DataForSEO rate limit reached. Try again shortly.", "rate_limit");
+  if (task.status_code === 40102) return { results: [], cost };
+  if (task.status_code !== 20000) throw new DfsError(`DataForSEO: ${task.status_message} (${task.status_code})`, task.status_code >= 40000 && task.status_code < 50000 ? "bad_request" : "other");
+  return { results: (task.result ?? []) as Record<string, unknown>[], cost };
+}

@@ -135,3 +135,44 @@ test("time zones: the window is the tracker's local time", () => {
   assert.ok(!insideWindow({ window_start: null, window_end: null, timezone: "UTC", weekdays: null }, new Date("2026-12-15T06:00:00Z")));
   assert.equal(SCHEDULE_LABEL({ schedule_every_days: 30, schedule_weekday: null, schedule_month_day: 3 }), "Every month, on the 3rd");
 });
+
+import { changeOf, fmtPos, liveUrl, uule } from "../src/lib/ort/format";
+test("change in ranking: old minus new, imports under half a place count as no change", () => {
+  assert.deepEqual(changeOf(6, 9), { kind: "up", by: 3 });
+  assert.deepEqual(changeOf(9, 6), { kind: "down", by: 3 });
+  assert.equal(changeOf(6.2, 6.5, true).kind, "same");
+  assert.equal(changeOf(5, null).kind, "new");
+  assert.equal(changeOf(null, 5).kind, "lost");
+  assert.equal(changeOf(null, null).kind, "none");
+  assert.equal(fmtPos(6.04, true), "6.0"); assert.equal(fmtPos(6.4), "6"); assert.equal(fmtPos(null), null);
+});
+test("the uule parameter carries the length marker and refuses names over 63 bytes", () => {
+  const u = uule("Cleveland,Ohio,United States")!;
+  assert.ok(u.startsWith("w+CAIQICI"));
+  assert.equal(u[9], "A".repeat(0) + "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[28]);
+  assert.equal(uule("x".repeat(64)), null);
+  const l = liveUrl({ keyword: "dental implants", engine: "google", device: "desktop", placeName: "Cleveland,Ohio,United States", countryCode: "US", language: "en" });
+  assert.ok(l.url.includes("q=dental%20implants") && l.url.includes("gl=us") && l.url.includes("uule=w%2BCAIQICI"));
+  assert.ok(liveUrl({ keyword: "a", engine: "bing", device: "desktop", placeName: null, countryCode: "GB", language: "en" }).url.includes("cc=GB"));
+});
+
+import { pageSwitches, recommend, stepsFor, type RecInput } from "../src/lib/ort/recs";
+const RI = (o: Partial<RecInput>): RecInput => ({ source: "self", pos: 6, old: "pos" in o ? o.pos! : 6, carried: false, nextAgrees: true, targetUrl: null, rankedUrls: [], switches30: 0, impressions28: null, clicks28: null, volume: 1000, ...o });
+test("recommendation rules: first fit wins, the top 3 get none, gain is modest and uses the right base", () => {
+  assert.equal(recommend(RI({ pos: 2 })), null);
+  const push = recommend(RI({ pos: 6, impressions28: 400, clicks28: 40 }))!;
+  assert.equal(push.kind, "push_top3"); assert.equal(push.basis, "impressions"); assert.ok(push.gain! > 0);
+  assert.equal(recommend(RI({ pos: 15 }))!.kind, "near_page_one");
+  assert.equal(recommend(RI({ pos: 40 }))!.kind, "weak_page");
+  assert.equal(recommend(RI({ pos: null, old: null }))!.kind, "not_ranking");
+  const drop = recommend(RI({ pos: 14, old: 6 }))!; assert.equal(drop.kind, "dropped"); assert.equal(drop.pending, false);
+  assert.equal(recommend(RI({ pos: 14, old: 6, nextAgrees: null }))!.pending, true);       // a drop waits for the next check
+  assert.notEqual(recommend(RI({ pos: 14, old: 6, carried: true }))!.kind, "dropped");      // never from a carried check
+  assert.equal(recommend(RI({ source: "gsc", pos: 6, impressions28: 1000, clicks28: 5 }))!.kind, "low_clicks");
+  assert.equal(recommend(RI({ pos: 5, targetUrl: "/a", rankedUrls: ["/b", "/b"] }))!.kind, "wrong_page");
+  assert.equal(recommend(RI({ pos: 5, switches30: 2 }))!.kind, "two_pages");
+  const none = recommend(RI({ pos: 6, volume: null }))!; assert.equal(none.gain, null); assert.equal(none.priority, "low");
+  assert.equal(recommend(RI({ pos: 6, volume: 100000 }))!.priority, "high");
+  assert.equal(stepsFor("dropped", { keyword: "k", page: null, chosen: null }).length, 5);
+  assert.equal(pageSwitches(["/a", "/b", "/a", "/a"]), 2);
+});

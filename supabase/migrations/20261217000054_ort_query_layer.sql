@@ -95,3 +95,66 @@ language sql stable security invoker set search_path = public as $$
          count(*) filter (where possibly_poisoned or second_look)::int
   from (select distinct on (keyword_id, engine, device) * from public.ort_checks where run_id = p_run order by keyword_id, engine, device, attempt desc) x;
 $$;
+
+-- The searches an import brings in (brief 4A): the top N by clicks over the 28 days that end on the latest day with data,
+-- ties broken by impressions. Brand searches can be left out and hidden searches stay out.
+create or replace function public.ort_top_imports(p_tracker uuid, p_source text, p_top int)
+returns table (keyword text, clicks int, impressions int)
+language plpgsql stable security invoker set search_path = public as $$
+declare t public.ort_trackers%rowtype; ld date;
+begin
+  select * into t from public.ort_trackers where id = p_tracker;
+  if p_source = 'gsc' then
+    if t.gsc_resource_id is null then return; end if;
+    select max(metric_date) into ld from public.gsc_query_metrics where resource_id = t.gsc_resource_id;
+    return query
+      select lower(regexp_replace(btrim(g.query), '\s+', ' ', 'g')) as kw, sum(g.clicks)::int, sum(g.impressions)::int
+      from public.gsc_query_metrics g
+      where g.resource_id = t.gsc_resource_id and g.metric_date > ld - 28 and g.metric_date <= ld
+        and not (t.import_exclude_brand and exists (select 1 from unnest(t.brand_terms) b where b <> '' and lower(g.query) like '%' || lower(b) || '%'))
+      group by 1 having sum(g.impressions) > 0 order by 2 desc, 3 desc limit greatest(p_top, 1);
+  else
+    if t.bing_resource_id is null then return; end if;
+    select max(week) into ld from public.bing_query_metrics where resource_id = t.bing_resource_id;
+    return query
+      select lower(regexp_replace(btrim(b.query), '\s+', ' ', 'g')) as kw, sum(b.clicks)::int, sum(b.impressions)::int
+      from public.bing_query_metrics b
+      where b.resource_id = t.bing_resource_id and b.week > ld - 28 and b.week <= ld
+        and not (t.import_exclude_brand and exists (select 1 from unnest(t.brand_terms) x where x <> '' and lower(b.query) like '%' || lower(x) || '%'))
+      group by 1 having sum(b.impressions) > 0 order by 2 desc, 3 desc limit greatest(p_top, 1);
+  end if;
+end $$;
+
+-- Rising for your site (brief 4C): at least 20 impressions in the last 28 days and at least 30% more than the 28 days before.
+create or replace function public.ort_rising_imports(p_tracker uuid, p_source text)
+returns table (keyword text, impressions int, prev_impressions int, clicks int, position numeric, growth numeric)
+language plpgsql stable security invoker set search_path = public as $$
+declare t public.ort_trackers%rowtype; ld date;
+begin
+  select * into t from public.ort_trackers where id = p_tracker;
+  if p_source = 'gsc' then
+    if t.gsc_resource_id is null then return; end if;
+    select max(metric_date) into ld from public.gsc_query_metrics where resource_id = t.gsc_resource_id;
+    return query
+      select kw, i, p, c, case when i > 0 then round((px / i)::numeric, 1) end, case when p = 0 then null else round(((i - p)::numeric / p) * 100, 0) end
+      from (select lower(regexp_replace(btrim(g.query), '\s+', ' ', 'g')) as kw,
+              coalesce(sum(g.impressions) filter (where g.metric_date > ld - 28), 0)::int as i,
+              coalesce(sum(g.impressions) filter (where g.metric_date <= ld - 28), 0)::int as p,
+              coalesce(sum(g.clicks) filter (where g.metric_date > ld - 28), 0)::int as c,
+              coalesce(sum(g.position_x_impressions) filter (where g.metric_date > ld - 28), 0) as px
+            from public.gsc_query_metrics g where g.resource_id = t.gsc_resource_id and g.metric_date > ld - 56 and g.metric_date <= ld group by 1) s
+      where i >= 20 and (p = 0 or i >= p * 1.3) order by (case when p = 0 then 1e9 else (i - p)::numeric / p end) desc limit 20;
+  else
+    if t.bing_resource_id is null then return; end if;
+    select max(week) into ld from public.bing_query_metrics where resource_id = t.bing_resource_id;
+    return query
+      select kw, i, p, c, pos, case when p = 0 then null else round(((i - p)::numeric / p) * 100, 0) end
+      from (select lower(regexp_replace(btrim(b.query), '\s+', ' ', 'g')) as kw,
+              coalesce(sum(b.impressions) filter (where b.week > ld - 28), 0)::int as i,
+              coalesce(sum(b.impressions) filter (where b.week <= ld - 28), 0)::int as p,
+              coalesce(sum(b.clicks) filter (where b.week > ld - 28), 0)::int as c,
+              round(avg(b.avg_impression_position) filter (where b.week > ld - 28)::numeric, 1) as pos
+            from public.bing_query_metrics b where b.resource_id = t.bing_resource_id and b.week > ld - 56 and b.week <= ld group by 1) s
+      where i >= 20 and (p = 0 or i >= p * 1.3) order by (case when p = 0 then 1e9 else (i - p)::numeric / p end) desc limit 20;
+  end if;
+end $$;
