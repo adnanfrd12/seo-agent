@@ -18,7 +18,7 @@ import { ShareButton } from "./share";
 
 type Src = "all" | "self" | "gsc" | "bing";
 type Card = "all" | "up" | "down" | "top3" | "top10" | "none";
-const Lbl = { all: "All sources", self: "Checked by us", gsc: "Search Console", bing: "Bing Webmaster" } as const;
+const Lbl = { all: "All sources", self: "Self-tracked", gsc: "Search Console", bing: "Bing Webmaster" } as const;
 
 /** The tracker page (brief 8.1): header, compare and source chips, the six stat cards, the keyword list and the sections under it. */
 export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate, extras, share, canEdit, competitorsOn, recCount, rec }: {
@@ -27,16 +27,17 @@ export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate,
 }) {
   const router = useRouter(), path = usePathname(), sp = useSearchParams(), toast = useToast();
   const [busy, start] = useTransition();
-  const [src, setSrc] = useState<Src>("all");
+  const [picked, setPicked] = useState<Exclude<Src, "all">[]>([]);
+  const src: Src = picked.length === 1 ? picked[0] : "all"; // one source decides which position a row shows; a mix shows the default
   const [card, setCard] = useState<Card>("all");
   const [runOpen, setRunOpen] = useState(false);
 
-  const inSrc = (r: KwRow) => src === "all" || (src === "self" && r.selfTracked) || (src === "gsc" && r.gsc) || (src === "bing" && r.bing);
+  const inSrc = (r: KwRow) => !picked.length || (picked.includes("self") && r.selfTracked) || (picked.includes("gsc") && r.gsc) || (picked.includes("bing") && r.bing);
   const posOf = (r: KwRow) => (src === "gsc" ? r.gscPos : src === "bing" ? r.bingPos : r.series[0]?.pos ?? r.gscPos ?? r.bingPos ?? null);
   const oldOf = (r: KwRow) => (src === "gsc" ? r.gscOld : src === "bing" ? r.bingOld : r.series[0]?.old ?? (r.series[0]?.pos == null ? r.gscOld ?? r.bingOld : null) ?? null);
   const imported = (r: KwRow) => src === "gsc" || src === "bing" || (!r.series[0]?.pos && r.gscPos != null);
   const chg = (r: KwRow) => changeOf(posOf(r), oldOf(r), imported(r));
-  const scoped = useMemo(() => rows.filter(inSrc), [rows, src]); // eslint-disable-line react-hooks/exhaustive-deps
+  const scoped = useMemo(() => rows.filter(inSrc), [rows, picked]); // eslint-disable-line react-hooks/exhaustive-deps
   const up = scoped.filter((r) => chg(r).kind === "up"), down = scoped.filter((r) => chg(r).kind === "down");
   const top3 = scoped.filter((r) => { const p = posOf(r); return p != null && p <= 3; });
   const top10 = scoped.filter((r) => { const p = posOf(r); return p != null && p <= 10; });
@@ -74,7 +75,16 @@ export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate,
         </div>
       </div>
       <div className="ort-chips" style={{ margin: "10px 0" }} role="group" aria-label="Source">
-        {(["all", "self", ...(t.gscOn ? ["gsc"] : []), ...(t.bingOn ? ["bing"] : [])] as Src[]).map((k) => <button key={k} type="button" className="aiv-chip" aria-pressed={src === k} onClick={() => { setSrc(k); setCard("all"); }}>{Lbl[k]}</button>)}
+        {(() => {
+          const all = ["self", ...(t.gscOn ? ["gsc"] : []), ...(t.bingOn ? ["bing"] : [])] as Exclude<Src, "all">[];
+          const dot = { self: "#4f46e5", gsc: "#0ea5e9", bing: "#0d9488" } as const;
+          const count = (k: Exclude<Src, "all">) => rows.filter((r) => (k === "self" ? r.selfTracked : k === "gsc" ? r.gsc : r.bing)).length;
+          const toggleSrc = (k: Exclude<Src, "all">) => { const next = picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k]; setPicked(next.length === all.length ? [] : next); setCard("all"); };
+          return <>
+            <button type="button" className="aiv-chip" aria-pressed={!picked.length} onClick={() => { setPicked([]); setCard("all"); }}>{Lbl.all} <small>{rows.length.toLocaleString("en-US")}</small></button>
+            {all.map((k) => <button key={k} type="button" className="aiv-chip" aria-pressed={picked.includes(k)} onClick={() => toggleSrc(k)}><i aria-hidden style={{ display: "inline-block", width: 8, height: 8, borderRadius: 8, background: dot[k], marginRight: 6 }} />{Lbl[k]} <small>{count(k).toLocaleString("en-US")}</small></button>)}
+          </>;
+        })()}
       </div>
       <StatCards perRow={6} selected={card === "all" ? undefined : card} onSelect={(k) => toggle(k as Card)} items={[
         { key: "all", label: "Keywords", info: "kwcount", value: scoped.filter((r) => !r.paused).length.toLocaleString("en-US"), helper: card === "all" ? "Click a card to filter the list" : "Click again to show all", source: "Organic Rank Tracker", color: "var(--a-c1, #4f46e5)" },
@@ -86,7 +96,7 @@ export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate,
       ]} />
       <JumpRow sections={sections} />
       <Section id="keywords" title="Keywords" desc="These are your keywords and these are their rankings.">
-        {src !== "self" && (t.gscOn || t.bingOn) && (
+        {(!picked.length || picked.includes("gsc") || picked.includes("bing")) && (t.gscOn || t.bingOn) && (
           <GreenNote headline="Two kinds of position in one list">
             <span>A self-tracked position is one exact search from one place on a known day. A Search Console or Bing position is an average over everyone who searched in 7 days, so it has a decimal. The Source column says which one each row shows, and the two are never blended.{latestGsc ? ` Latest Search Console day: ${latestGsc}.` : ""}</span>
           </GreenNote>
