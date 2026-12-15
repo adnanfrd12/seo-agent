@@ -83,7 +83,7 @@ export async function startRun(admin: SupabaseClient, trackerId: string, o: Star
 }
 
 /** One serp_post job per search engine and batch of 100 pending checks of a run. */
-async function queuePosts(admin: SupabaseClient, runId: string, t: Tracker, priority: Priority, attempt = 1) {
+async function queuePosts(admin: SupabaseClient, runId: string, t: Tracker, priority: Priority, attempt = 1, retrySlot?: number) {
   const { data: pend } = await admin.from("ort_checks").select("id, engine").eq("run_id", runId).eq("status", "pending").eq("attempt", attempt).limit(20000);
   const by = new Map<string, string[]>();
   for (const c of pend ?? []) by.set(c.engine, [...(by.get(c.engine) ?? []), c.id]);
@@ -91,7 +91,7 @@ async function queuePosts(admin: SupabaseClient, runId: string, t: Tracker, prio
     const out = [];
     for (let i = 0; i < ids.length; i += 100) out.push({
       client_id: t.client_id, kind: priority === "live" ? "ort_serp_post" : "ort_serp_post", payload: { run_id: runId, engine, check_ids: ids.slice(i, i + 100), priority, attempt },
-      idempotency_key: `ort-post:${runId}:${engine}:${attempt}:${i}`, max_attempts: 3, timeout_seconds: 240,
+      idempotency_key: `ort-post:${runId}:${engine}:${attempt}:${i}${retrySlot == null ? "" : `:r${retrySlot}`}`, max_attempts: 3, timeout_seconds: 240,
     });
     return out;
   });
@@ -99,7 +99,7 @@ async function queuePosts(admin: SupabaseClient, runId: string, t: Tracker, prio
 }
 
 const taskOf = (c: { id: string; keyword: string; device: "desktop" | "mobile" }, t: Tracker, priority: Priority): PostTask => ({
-  tag: c.id, keyword: c.keyword, location_code: t.location_code, language_code: t.language_code, device: c.device, os: c.device === "mobile" ? "android" : "windows",
+  tag: c.id, target: t!.domain, keyword: c.keyword, location_code: t.location_code, language_code: t.language_code, device: c.device, os: c.device === "mobile" ? "android" : "windows",
   depth: t.depth, priority, resolve_poisoned: !!t.resolve_poisoned,
 });
 
@@ -194,6 +194,15 @@ export async function serpPoll(admin: SupabaseClient, job: Job): Promise<Outcome
     // a check left in "posting" for over 10 minutes with no task id is ordered again
     const stale = posted.filter((c) => c.status === "posting" && !c.provider_task_id && Date.now() - new Date(c.updated_at).getTime() > 10 * 60_000).map((c) => c.id);
     if (stale.length) await admin.from("ort_checks").update({ status: "pending" }).in("id", stale);
+  }
+  // checks still waiting to be ordered with no order job left (it failed or was cut off): order them again, once per few minutes
+  const { data: waiting } = await admin.from("ort_checks").select("id").eq("run_id", runId).eq("status", "pending").limit(1);
+  if (waiting?.length) {
+    const { count: open } = await admin.from("aiv_jobs").select("id", { head: true, count: "exact" }).eq("kind", "ort_serp_post").in("status", ["queued", "running"]).contains("payload", { run_id: runId });
+    if (!open) {
+      const { data: tr } = await admin.from("ort_trackers").select("*").eq("id", run.tracker_id).maybeSingle();
+      if (tr) for (const attempt of [1, 2]) await queuePosts(admin, runId, tr as Tracker, (tr.priority ?? "standard") as Priority, attempt, Math.floor(Date.now() / 120_000));
+    }
   }
   const { data: still } = await admin.from("ort_checks").select("id").eq("run_id", runId).in("status", ["pending", "posting", "posted", "suspicious"]).limit(1);
   if (still?.length) await ensurePoll(admin, runId, run.client_id);
@@ -361,7 +370,7 @@ export async function tickOrt(admin: SupabaseClient) {
     await enqueue(admin, (tr ?? []).map((t) => ({ client_id: t.client_id, kind: "ort_trending_market", payload: { tracker_id: t.id }, idempotency_key: `ort-trend-market:${t.id}:${day}`, max_attempts: 2, timeout_seconds: 280 })));
   }
   // runs that lost their poll job (a cut-off function) get a fresh one
-  const { data: open } = await admin.from("ort_runs").select("id, client_id").in("status", ["running"]).limit(50);
+  const { data: open } = await admin.from("ort_runs").select("id, client_id").in("status", ["queued", "running"]).limit(50);
   for (const r of open ?? []) await ensurePoll(admin, r.id, r.client_id, 30);
   return { due: due?.length ?? 0, started, forced: stale?.length ?? 0 };
 }

@@ -12,6 +12,8 @@ import type { SerpItem } from "./reader";
 export interface PostTask {
   tag: string; keyword: string; location_code: number; language_code: string; device: "desktop" | "mobile"; os: string;
   depth: number; priority: "standard" | "priority" | "live"; resolve_poisoned: boolean;
+  /** Used only by the fake provider (development), so its results page includes the tracker's own site. */
+  target?: string;
 }
 export interface Posted { tag: string; id: string | null; status: number; message: string; cost: number }
 export interface Fetched { status: number; cost: number; result: { items?: SerpItem[]; spell?: { keyword?: string }; check_url?: string; keyword?: string; location_code?: number; language_code?: string; device?: string } | null; echo: Record<string, unknown> | null }
@@ -73,21 +75,23 @@ export const dataforseo: SerpProvider = {
 
 /* ---------------------------------------------------------------- fake provider (development and tests only) */
 type Stored = { task: PostTask; engine: string; cost: number };
-const store = new Map<string, Stored>();
-let seq = 0;
+// kept on globalThis: in development each route bundle gets its own copy of this module, and the poll must see what a server action posted
+const g = globalThis as unknown as { __ortFake?: { store: Map<string, Stored>; seq: number } };
+const fake = (g.__ortFake ??= { store: new Map<string, Stored>(), seq: 0 });
+const store = fake.store;
 const hash = (s: string) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
 const SITES = ["alpha.com", "bravo.org", "charlie.net", "delta.io", "echo.co", "foxtrot.com", "golf.org", "hotel.net", "india.io", "juliet.co", "kilo.com", "lima.org", "mike.net", "november.io", "oscar.co", "papa.com", "quebec.org", "romeo.net", "sierra.io", "tango.co"];
 
 /** A results page for a keyword: stable per keyword and place, a little different per device; the tracker's site (set by `fakeTargetDomain`) lands at a position derived from the keyword. */
-export const fakeTarget = { domain: "" as string };
 export function fakePage(t: PostTask, engine: string): Fetched["result"] {
   const h = hash(`${t.keyword}|${t.location_code}|${t.language_code}`);
   const sites = SITES.map((s, i) => SITES[(i + h) % SITES.length]);
   const items: SerpItem[] = [];
-  const mine = fakeTarget.domain && h % 7 !== 0 ? ((h + (t.device === "mobile" ? 2 : 0)) % Math.min(t.depth, 30)) + 1 : 0; // 1 in 7 keywords is not found
+  const target = t.target ?? "";
+  const mine = target && h % 7 !== 0 ? ((h + (t.device === "mobile" ? 2 : 0)) % Math.min(t.depth, 30)) + 1 : 0; // 1 in 7 keywords is not found
   let r = 1;
   for (let i = 0; i < t.depth; i++) {
-    const domain = i + 1 === mine ? fakeTarget.domain : sites[i % sites.length];
+    const domain = i + 1 === mine ? target : sites[i % sites.length];
     items.push({ type: "organic", rank_group: r, rank_absolute: r + 1, domain, url: `https://${domain}/${encodeURIComponent(t.keyword.replace(/\s+/g, "-"))}`, title: `${t.keyword} · ${domain}`, is_paid: false });
     r++;
   }
@@ -96,7 +100,7 @@ export function fakePage(t: PostTask, engine: string): Fetched["result"] {
 export const fakeProvider: SerpProvider = {
   name: "fake",
   async post(_c, engine, tasks) {
-    return tasks.map((t) => { const id = `fake-${++seq}-${hash(t.tag)}`; store.set(id, { task: t, engine, cost: 0 }); return { tag: t.tag, id, status: 20100, message: "Task Created.", cost: 0 }; });
+    return tasks.map((t) => { const id = `fake-${++fake.seq}-${hash(t.tag)}`; store.set(id, { task: t, engine, cost: 0 }); return { tag: t.tag, id, status: 20100, message: "Task Created.", cost: 0 }; });
   },
   async ready() { return [...store.entries()].map(([id, s]) => ({ id, tag: s.task.tag })); },
   async get(_c, engine, id) {
