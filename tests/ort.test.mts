@@ -18,3 +18,120 @@ test("the list columns carry the owner's names, never the short formula names", 
   for (const bad of ["Old", "New", "Start", "Best", "Change", "Volume", "CPC"]) assert.ok(!Object.values(METRICS).some((m) => m.label === bad), bad);
   assert.throws(() => metricLabel("nope"));
 });
+
+import { cleanUrl, compactItems, competitorPositions, echoMismatch, isSuspicious, matchesDomain, pageHealth, readPage, top10Overlap, topDomains } from "../src/lib/ort/reader";
+import { DEFAULT_RATES, checkPrice, estimateRun, runsPerMonth } from "../src/lib/ort/prices";
+
+const org = (rank: number, url: string, extra: Record<string, unknown> = {}) => ({ type: "organic", rank_group: rank, rank_absolute: rank + 1, domain: new URL(url).hostname, url, title: "t" + rank, ...extra });
+const PAGE = { items: [
+  { type: "paid", rank_group: 1, rank_absolute: 1, domain: "ads.com", url: "https://ads.com/", is_paid: true },
+  { type: "local_pack", rank_group: 1, rank_absolute: 2 },
+  org(1, "https://www.google.com/url?q=https%3A%2F%2Fwww.alpha.com%2Fa%3Futm_source%3Dx%26id%3D2%23top"),
+  org(2, "https://beta.co.uk/b"), org(3, "https://blog.mysite.com/post"), org(4, "https://mysite.com.evil.net/"), org(5, "https://mysite.com/pricing"),
+] };
+
+test("a results page is read by organic rank_group, ads and packs take no place", () => {
+  const r = readPage(PAGE, { domain: "mysite.com", mode: "domain" });
+  assert.equal(r.organicCount, 5);
+  assert.equal(r.items[0].url, "https://www.alpha.com/a?id=2");   // redirect unwrapped, tracking and fragment dropped
+  assert.equal(r.position, 3);                                     // blog.mysite.com shares the registered domain; the lookalike host at 4 does not count
+  assert.equal(r.absolute, 4);
+  assert.equal(readPage(PAGE, { domain: "mysite.com", mode: "subdomains" }).position, 3);
+});
+
+test("domain mode matches the registered domain, never a substring; subdomains mode matches hosts that end in the domain", () => {
+  assert.ok(matchesDomain("www.mysite.com", "mysite.com", "domain"));
+  assert.ok(matchesDomain("blog.mysite.com", "mysite.com", "domain"));
+  assert.ok(!matchesDomain("mysite.com.evil.net", "mysite.com", "domain"));
+  assert.ok(!matchesDomain("notmysite.com", "mysite.com", "subdomains"));
+  assert.ok(matchesDomain("blog.mysite.com", "mysite.com", "subdomains"));
+  assert.ok(matchesDomain("beta.co.uk", "beta.co.uk", "domain"));
+  assert.ok(!matchesDomain("other.co.uk", "beta.co.uk", "domain"));
+});
+
+test("cleanUrl unwraps redirects, drops tracking parameters and fragments", () => {
+  assert.equal(cleanUrl("https://Example.com/p?utm_medium=a&gclid=1&q=2#frag"), "https://example.com/p?q=2");
+});
+
+test("competitor positions come from the same page and are null outside the depth read", () => {
+  const items = compactItems(PAGE.items as never);
+  const out = competitorPositions(items, [{ id: "a", domain: "beta.co.uk" }, { id: "b", domain: "missing.org" }]);
+  assert.deepEqual(out.map((o) => o.position), [2, null]);
+});
+
+test("echo check refuses a page for another keyword, place, language or device", () => {
+  const asked = { keyword: "Dental Implants", location_code: 1023191, language_code: "en", device: "desktop" };
+  assert.equal(echoMismatch(asked, { keyword: "dental implants", location_code: 1023191, language_code: "en", device: "desktop" }), null);
+  assert.match(echoMismatch(asked, { keyword: "x", location_code: 1023191, language_code: "en", device: "desktop" })!, /keyword/);
+  assert.match(echoMismatch(asked, { keyword: "dental implants", location_code: 2840, language_code: "en", device: "desktop" })!, /place/);
+  assert.match(echoMismatch(asked, { keyword: "dental implants", location_code: 1023191, language_code: "de", device: "desktop" })!, /language/);
+  assert.match(echoMismatch(asked, { keyword: "dental implants", location_code: 1023191, language_code: "en", device: "mobile" })!, /device/);
+});
+
+test("the suspicious rule: a first check is never suspicious, under half overlap is", () => {
+  const page = compactItems([1, 2, 3, 4].map((n) => org(n, `https://s${n}.com/`)) as never);
+  assert.equal(isSuspicious(null, page), false);
+  assert.equal(isSuspicious(["s1.com", "s2.com", "s3.com", "s4.com"], page), false);
+  assert.equal(isSuspicious(["x1.com", "x2.com", "x3.com", "s1.com"], page), true);   // 1 of 4 is under half
+  assert.equal(top10Overlap(["s1.com", "s2.com"], page), 1);
+  assert.deepEqual(topDomains(page, 2), ["s1.com", "s2.com"]);
+});
+
+test("an empty or short page is a failed check, never 'not in top N'", () => {
+  const empty = readPage({ items: [] }, { domain: "mysite.com", mode: "domain" });
+  assert.equal(pageHealth(empty, 20, true).ok, false);
+  const short = readPage({ items: [org(1, "https://a.com/"), org(2, "https://b.com/")] }, { domain: "mysite.com", mode: "domain" });
+  assert.equal(pageHealth(short, 20, false).ok, false);
+  assert.equal(pageHealth(short, 20, false, true).ok, true);
+});
+
+test("prices: top 20 standard with the fix is three pages, top 10 without is one, bing never pays for the fix", () => {
+  assert.ok(Math.abs(checkPrice(DEFAULT_RATES, { depth: 20, priority: "standard", engine: "google", resolvePoisoned: true }) - 0.0018) < 1e-9);
+  assert.ok(Math.abs(checkPrice(DEFAULT_RATES, { depth: 10, priority: "standard", engine: "google", resolvePoisoned: false }) - 0.0006) < 1e-9);
+  assert.ok(Math.abs(checkPrice(DEFAULT_RATES, { depth: 20, priority: "standard", engine: "bing", resolvePoisoned: true }) - 0.0012) < 1e-9);
+  assert.ok(Math.abs(checkPrice(DEFAULT_RATES, { depth: 100, priority: "standard", engine: "google", resolvePoisoned: false }) - 0.006) < 1e-9);
+});
+
+test("a run estimate has a line per search engine and device, and a second look share", () => {
+  const e = estimateRun(DEFAULT_RATES, { depth: 20, priority: "standard", resolvePoisoned: true, recheck: true, lines: [{ engine: "google", device: "desktop", keywords: 100 }, { engine: "google", device: "mobile", keywords: 100 }] });
+  assert.equal(e.lines.length, 2);
+  assert.ok(e.secondLook > 0 && e.total > e.lines[0].total * 2);
+  assert.equal(runsPerMonth(7), 4.3);
+  assert.equal(runsPerMonth(0), 0);
+});
+
+import { insideWindow, nextRunAt, SCHEDULE_LABEL, zonedToUtc, type ScheduleFields } from "../src/lib/ort/schedule";
+const SF = (o: Partial<ScheduleFields>): ScheduleFields => ({ id: "t1", schedule_every_days: 30, schedule_weekday: null, schedule_month_day: 3, window_start: null, window_end: null, timezone: "UTC", weekdays: null, last_scheduled_at: null, ...o });
+
+test("a monthly tracker set up on 15 December with 'the 3rd' first runs on 3 January", () => {
+  const n = nextRunAt(SF({}), new Date("2026-12-15T10:00:00Z"))!;
+  assert.equal(n.toISOString().slice(0, 10), "2027-01-03");
+  assert.ok(n.getUTCHours() >= 2 && n.getUTCHours() < 5);            // inside the default window
+  assert.equal(nextRunAt(SF({}), new Date("2027-01-03T23:00:00Z"))!.toISOString().slice(0, 10), "2027-02-03");
+});
+test("the last day of the month and a short month", () => {
+  assert.equal(nextRunAt(SF({ schedule_month_day: 31 }), new Date("2027-02-10T00:00:00Z"))!.toISOString().slice(0, 10), "2027-02-28");
+  assert.equal(nextRunAt(SF({ schedule_month_day: 30 }), new Date("2027-02-10T00:00:00Z"))!.toISOString().slice(0, 10), "2027-02-28");
+});
+test("weekly runs on its weekday, two-weekly keeps its rhythm from the last scheduled run", () => {
+  const w = nextRunAt(SF({ schedule_every_days: 7, schedule_weekday: 1 }), new Date("2026-12-15T10:00:00Z"))!; // Tuesday
+  assert.equal(w.toISOString().slice(0, 10), "2026-12-21");
+  const b = nextRunAt(SF({ schedule_every_days: 14, schedule_weekday: 1, last_scheduled_at: "2026-12-07T03:00:00Z" }), new Date("2026-12-15T10:00:00Z"))!;
+  assert.equal(b.toISOString().slice(0, 10), "2026-12-21");
+});
+test("daily runs tomorrow, never today again, and skips a disallowed weekday", () => {
+  const d = nextRunAt(SF({ schedule_every_days: 1 }), new Date("2026-12-15T10:00:00Z"))!;
+  assert.equal(d.toISOString().slice(0, 10), "2026-12-16");
+  const s = nextRunAt(SF({ schedule_every_days: 1, weekdays: [1, 2, 3, 4, 5] }), new Date("2026-12-18T10:00:00Z"))!; // Friday
+  assert.equal(s.toISOString().slice(0, 10), "2026-12-21");                                                           // Monday
+  assert.equal(nextRunAt(SF({ schedule_every_days: 0 }), new Date()), null);
+});
+test("time zones: the window is the tracker's local time", () => {
+  const n = nextRunAt(SF({ timezone: "America/New_York", schedule_every_days: 1 }), new Date("2026-12-15T10:00:00Z"))!;
+  const local = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hourCycle: "h23", hour: "numeric" }).format(n);
+  assert.ok(Number(local) >= 2 && Number(local) < 5, local);
+  assert.equal(zonedToUtc(2026, 12, 15, 3, 0, "America/New_York").toISOString(), "2026-12-15T08:00:00.000Z");
+  assert.ok(insideWindow({ window_start: null, window_end: null, timezone: "UTC", weekdays: null }, new Date("2026-12-15T03:00:00Z")));
+  assert.ok(!insideWindow({ window_start: null, window_end: null, timezone: "UTC", weekdays: null }, new Date("2026-12-15T06:00:00Z")));
+  assert.equal(SCHEDULE_LABEL({ schedule_every_days: 30, schedule_weekday: null, schedule_month_day: 3 }), "Every month, on the 3rd");
+});

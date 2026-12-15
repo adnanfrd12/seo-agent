@@ -12,6 +12,8 @@ import { pageScan, enqueueCitedPageReads } from "./pages";
 import { marketMentions } from "./market";
 import { botImport, enqueueBotImports } from "./bots";
 import { reputationStep, enqueueWeeklyReputation } from "./reputation";
+import { ORT_HANDLERS } from "@/lib/ort/handlers";
+import { tickOrt } from "@/lib/ort/runs";
 
 /**
  * The job engine (brief section 6A). Everything slow or paid is a row in aiv_jobs; short worker calls claim due
@@ -194,6 +196,7 @@ const HANDLERS: Record<string, Handler> = {
   market_mentions: marketMentions,
   bot_import: botImport,
   reputation_step: reputationStep,
+  ...ORT_HANDLERS,
 };
 
 /* ------------------------------------------------------------------ worker */
@@ -270,10 +273,12 @@ export async function tick(admin: SupabaseClient, budgetMs: number) {
   const requeued = Number((await admin.rpc("aiv_requeue_stuck", { p_margin_seconds: 300 })).data ?? 0);
   const opened = await enqueueDue(admin);
   const scheduled = await scheduled_(admin);
+  const ort = await tickOrt(admin).catch((e) => { log({ outcome: "ort_tick_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
   const { data: open } = await admin.from("aiv_snapshots").select("id").is("finished_at", null).limit(200);
   const w = await runWorker(admin, budgetMs);
   await closeSnapshots(admin, (open ?? []).map((s) => s.id as string));
-  return { requeued, opened, scheduled, ran: w.ran };
+  await admin.from("ort_heartbeat").update({ last_worker_at: new Date().toISOString() }).eq("id", 1);
+  return { requeued, opened, scheduled, ort, ran: w.ran };
 }
 
 /**
