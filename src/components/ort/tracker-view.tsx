@@ -6,7 +6,7 @@ import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { setCompetitorsAction } from "@/app/(dashboard)/organic-rank-tracker/actions";
 import { StatCards } from "@/components/aiv/stat-cards";
 import { useToast } from "@/components/aiv/dialog";
-import { Section } from "@/components/aiv/ui";
+import { GreenNote, Section } from "@/components/aiv/ui";
 import { JumpRow } from "@/components/aiv/jump-row";
 import { usd } from "@/lib/aiv/engines";
 import type { KwRow } from "@/lib/ort/data";
@@ -43,6 +43,11 @@ export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate,
   const none = scoped.filter((r) => posOf(r) == null);
   const clicks = scoped.reduce((s, r) => s + (r.clicks ?? 0), 0);
   const prevClicks = scoped.reduce((s, r) => s + (r.prevClicks ?? 0), 0);
+  const latestGsc = useMemo(() => {
+    const d = rows.reduce<string | null>((m, r) => (r.gscLatest && (!m || r.gscLatest > m) ? r.gscLatest : m), null);
+    const m = d ? /^(\d{4})-(\d{2})-(\d{2})/.exec(d) : null;
+    return m ? `${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}` : null;
+  }, [rows]);
   const filtered = card === "up" ? up : card === "down" ? down : card === "top3" ? top3 : card === "top10" ? top10 : card === "none" ? none : scoped;
   const sixth = t.gscOn && src !== "self" && src !== "bing"
     ? { key: "clicks", label: "Clicks from search", info: "clicks28", value: clicks.toLocaleString("en-US"), helper: prevClicks ? `${clicks >= prevClicks ? "Up" : "Down"} ${Math.abs(Math.round(((clicks - prevClicks) / prevClicks) * 100))}% on the 28 days before` : "Last 28 days, Search Console", source: "Google Search Console", color: "var(--a-c6, #ec4899)" }
@@ -70,7 +75,6 @@ export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate,
       </div>
       <div className="ort-chips" style={{ margin: "10px 0" }} role="group" aria-label="Source">
         {(["all", "self", ...(t.gscOn ? ["gsc"] : []), ...(t.bingOn ? ["bing"] : [])] as Src[]).map((k) => <button key={k} type="button" className="aiv-chip" aria-pressed={src === k} onClick={() => { setSrc(k); setCard("all"); }}>{Lbl[k]}</button>)}
-        {src === "gsc" || src === "bing" ? <span className="aiv-note" style={{ fontSize: 12 }}>Imported rankings are averages with one decimal. A checked ranking is a whole number. They are different kinds of position and are never mixed in one number.</span> : null}
       </div>
       <StatCards perRow={6} selected={card === "all" ? undefined : card} onSelect={(k) => toggle(k as Card)} items={[
         { key: "all", label: "Keywords", info: "kwcount", value: scoped.filter((r) => !r.paused).length.toLocaleString("en-US"), helper: card === "all" ? "Click a card to filter the list" : "Click again to show all", source: "Organic Rank Tracker", color: "var(--a-c1, #4f46e5)" },
@@ -82,6 +86,11 @@ export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate,
       ]} />
       <JumpRow sections={sections} />
       <Section id="keywords" title="Keywords" desc="These are your keywords and these are their rankings.">
+        {src !== "self" && (t.gscOn || t.bingOn) && (
+          <GreenNote headline="Two kinds of position in one list">
+            <span>A self-tracked position is one exact search from one place on a known day. A Search Console or Bing position is an average over everyone who searched in 7 days, so it has a decimal. The Source column says which one each row shows, and the two are never blended.{latestGsc ? ` Latest Search Console day: ${latestGsc}.` : ""}</span>
+          </GreenNote>
+        )}
         {card !== "all" && <p className="aiv-hp" style={{ margin: "0 0 8px" }}>Showing {filtered.length} keyword{filtered.length === 1 ? "" : "s"}. <button type="button" className="aiv-lk" onClick={() => setCard("all")}>Show all</button></p>}
         <KwTable rows={filtered} t={t} estimate={estimate} rec={rec} />
       </Section>
