@@ -20,7 +20,7 @@ export function OrtShell({ ctx, screen, tracker, children }: { ctx: OrtContext; 
             {tracker && <span className="mute">› {tracker.name}</span>}
           </nav>
           <span className="sp" style={{ marginLeft: "auto", display: "flex", gap: 14, alignItems: "center", fontSize: 12.5 }}>
-            {tracker && <RunProgress trackerId={tracker.id} />}
+            {tracker && <RunProgress trackerId={tracker.id} canEdit={ctx.canEdit} />}
             <span title="Dollars spent this month across AI Visibility and Organic Rank Tracker">Spent this month <b className="tnum">{usd(ctx.budget.spent)}</b>{ctx.budget.budget != null && <> of <b className="tnum">{usd(ctx.budget.budget)}</b></>}</span>
           </span>
         </div>

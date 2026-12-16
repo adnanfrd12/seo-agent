@@ -7,7 +7,7 @@ import { runWorker } from "@/lib/aiv/jobs";
 import { revalidatePath } from "@/lib/revalidate";
 import { ortContext, OrtSetupError, type OrtContext } from "@/lib/ort/data";
 import { kindKey } from "@/lib/ort/places";
-import { startRun } from "@/lib/ort/runs";
+import { cancelRun, startRun } from "@/lib/ort/runs";
 import { nextRunAt, type ScheduleFields } from "@/lib/ort/schedule";
 import { Blocked } from "@/lib/aiv/queue";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -282,6 +282,20 @@ export async function removeCompetitorAction(trackerId: string, competitorId: st
   await ctx.admin.from("ort_competitors").update({ status: "ignored" }).eq("id", competitorId).eq("tracker_id", trackerId);
   revalidatePath(PATH);
   return { ok: true, message: "Competitor removed." };
+}
+
+/** Cancels the open run of a tracker after the owner confirmed the warning. */
+export async function cancelRunAction(trackerId: string): Promise<R<{ message: string }>> {
+  const ctx = await editor(); if (isFail(ctx)) return ctx;
+  try {
+    const t = await ownTracker(ctx, trackerId); if (!t) return { ok: false, error: "That tracker no longer exists." };
+    const { data: run } = await ctx.admin.from("ort_runs").select("id").eq("tracker_id", trackerId).eq("client_id", ctx.client.id).in("status", ["queued", "running"]).neq("trigger", "recheck").order("started_at", { ascending: false }).limit(1).maybeSingle();
+    if (!run) return { ok: false, error: "This tracker has no run in progress." };
+    const r = await cancelRun(ctx.admin, run.id);
+    revalidatePath(PATH); revalidatePath(`${PATH}/${trackerId}`);
+    if (!r) return { ok: false, error: "That run has already finished." };
+    return { ok: true, message: `Run cancelled. ${r.kept} result${r.kept === 1 ? " was" : "s were"} kept, ${r.dropped} check${r.dropped === 1 ? " was" : "s were"} stopped. Cost so far: $${r.cost.toFixed(4)}.` };
+  } catch (e) { return fail(e); }
 }
 
 /* ---------------------------------------------------------------- run progress (polled by the operations bar) */

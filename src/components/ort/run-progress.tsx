@@ -2,8 +2,36 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { progressAction } from "@/app/(dashboard)/organic-rank-tracker/actions";
+import { cancelRunAction, progressAction } from "@/app/(dashboard)/organic-rank-tracker/actions";
+import { Dialog, useToast } from "@/components/aiv/dialog";
 import { usd } from "@/lib/aiv/engines";
+
+/** "Cancel run" with a warning first: what is kept, what is lost and what cannot be refunded. */
+function CancelRun({ trackerId, done, total }: { trackerId: string; done: number; total: number }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    const r = await cancelRunAction(trackerId).catch(() => null);
+    setBusy(false); setOpen(false);
+    toast(r ? (r.ok ? r.message : r.error) : "Could not cancel the run. Try again.");
+    router.refresh();
+  };
+  return (
+    <>
+      <button type="button" className="aiv-btn sm" onClick={() => setOpen(true)}>Cancel run</button>
+      <Dialog open={open} onClose={() => (busy ? undefined : setOpen(false))} title="Cancel this run?" actions={<>
+        <button type="button" className="aiv-btn" disabled={busy} onClick={() => setOpen(false)}>Keep running</button>
+        <button type="button" className="aiv-btn pri" disabled={busy} onClick={go}>{busy ? "Cancelling" : "Cancel run"}</button>
+      </>}>
+        <p>{done} of {total} checks have an answer. Those results are kept. The other {Math.max(0, total - done)} are stopped and their rankings are not saved.</p>
+        <p><b>Searches already sent to DataForSEO are paid for and cannot be refunded.</b> Cancelling now only stops anything more from being ordered or read. You can start a new run at any time.</p>
+      </Dialog>
+    </>
+  );
+}
 
 function useElapsed(startedAt: string | null | undefined, on: boolean) {
   const [now, setNow] = useState<number | null>(null);
@@ -14,7 +42,7 @@ function useElapsed(startedAt: string | null | undefined, on: boolean) {
 }
 
 /** Progress of one running tracker inside the list: checks done of total, a bar, how long it has run, and a note on how long it usually takes. */
-export function ListProgress({ trackerId }: { trackerId: string }) {
+export function ListProgress({ trackerId, canEdit }: { trackerId: string; canEdit?: boolean }) {
   const router = useRouter();
   const [p, setP] = useState<P>(null);
   const [err, setErr] = useState(false);
@@ -39,6 +67,7 @@ export function ListProgress({ trackerId }: { trackerId: string }) {
       <span><b>Running</b>{p ? <> · <b className="tnum">{p.done}</b> of <b className="tnum">{p.total}</b> checks{p.failed ? `, ${p.failed} failed` : ""}</> : " · starting"}{elapsed ? <> · {elapsed}</> : null}</span>
       <span style={{ height: 6, background: "var(--a-soft)", borderRadius: 3, overflow: "hidden" }}><i style={{ display: "block", width: `${pct}%`, height: "100%", background: "var(--a-accent, #4f46e5)", transition: "width .4s" }} /></span>
       <small className="mute">{err ? "Cannot read progress right now. Trying again." : "Rankings come back from the search engine in a few minutes. This page updates by itself."}</small>
+      {canEdit && p ? <span><CancelRun trackerId={trackerId} done={p.done} total={p.total} /></span> : null}
     </span>
   );
 }
@@ -46,7 +75,7 @@ export function ListProgress({ trackerId }: { trackerId: string }) {
 type P = { id: string; status: string; done: number; total: number; failed: number; cost: number; estimated: number; startedAt: string | null } | null;
 
 /** Live progress of the latest run of one tracker: checks done of total, a bar, and the money spent when it closes. Polls only while a run is open. */
-export function RunProgress({ trackerId }: { trackerId: string }) {
+export function RunProgress({ trackerId, canEdit }: { trackerId: string; canEdit?: boolean }) {
   const router = useRouter();
   const [p, setP] = useState<P>(null);
   const was = useRef<string | null>(null);
@@ -70,7 +99,8 @@ export function RunProgress({ trackerId }: { trackerId: string }) {
   if (open) {
     const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
     return <span role="status" style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>Running: <b className="tnum">{p.done.toLocaleString("en-US")}</b> of <b className="tnum">{p.total.toLocaleString("en-US")}</b> checks{elapsed ? <> · {elapsed}</> : null}
-      <span style={{ width: 90, height: 6, background: "var(--a-soft)", borderRadius: 3, overflow: "hidden" }}><i style={{ display: "block", width: `${pct}%`, height: "100%", background: "var(--a-accent, #4f46e5)" }} /></span></span>;
+      <span style={{ width: 90, height: 6, background: "var(--a-soft)", borderRadius: 3, overflow: "hidden" }}><i style={{ display: "block", width: `${pct}%`, height: "100%", background: "var(--a-accent, #4f46e5)" }} /></span>
+      {canEdit && <CancelRun trackerId={trackerId} done={p.done} total={p.total} />}</span>;
   }
   const label: Record<string, string> = { done: "Last run finished", failed: "Last run failed", blocked_by_budget: "Last run blocked: budget", stopped_by_budget: "Last run stopped: budget reached", cancelled: "Last run cancelled" };
   return <span>{label[p.status] ?? "Last run"}: <b className="tnum">{usd(p.cost)}</b> spent{p.failed ? <>, {p.failed} failed</> : null}</span>;

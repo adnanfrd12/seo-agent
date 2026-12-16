@@ -325,6 +325,19 @@ export async function collectOne(admin: SupabaseClient, checkId: string, got: Aw
   return cost;
 }
 
+/** Stops an open run at the owner's request. Checks with an answer are kept; the rest are closed as cancelled so nothing is read or billed later. */
+export async function cancelRun(admin: SupabaseClient, runId: string): Promise<{ kept: number; dropped: number; cost: number } | null> {
+  const { data: run } = await admin.from("ort_runs").select("id, status").eq("id", runId).maybeSingle();
+  if (!run || !["queued", "running"].includes(run.status)) return null;
+  const { data: open } = await admin.from("ort_checks").update({ status: "failed", error: "Cancelled by you." }).eq("run_id", runId).in("status", ["pending", "posting", "posted", "suspicious"]).select("id");
+  const { data: rows } = await admin.from("ort_checks").select("status, cost").eq("run_id", runId);
+  const cost = (rows ?? []).reduce((s, r) => s + Number(r.cost ?? 0), 0);
+  const kept = (rows ?? []).filter((r) => r.status === "ok" || r.status === "carried").length;
+  const failed = (rows ?? []).filter((r) => r.status === "failed").length - (open?.length ?? 0);
+  await admin.from("ort_runs").update({ status: "cancelled", finished_at: new Date().toISOString(), cost, checks_done: kept, checks_failed: Math.max(0, failed), error: "Cancelled by you." }).eq("id", runId).in("status", ["queued", "running"]);
+  return { kept, dropped: open?.length ?? 0, cost };
+}
+
 /** First, best and last position per keyword and series (carried checks never touch them). */
 async function afterGood(admin: SupabaseClient, checkId: string, c: { client_id: string; keyword_id: string; engine: string; device: string }, pos: number | null) {
   const series = `${c.engine}:${c.device}`;
