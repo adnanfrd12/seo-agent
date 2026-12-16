@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, startTransition, useEffect, useRef, useState } from "react";
 import { loadSectionsAction } from "@/app/(dashboard)/long-page-actions";
 import type { SearchParams } from "@/lib/analytics/url";
 import { PageSection, PageSectionSkeleton } from "./page-section";
@@ -59,7 +59,8 @@ export function LazySection({ base, id, title, sp, version }: { base: string; id
   useEffect(() => {
     if (!near || got?.version === version) return;
     let alive = true;
-    load(base, JSON.parse(spKey) as SearchParams, id).then((node) => { if (alive) { setGot({ version, node }); setFailed(null); } })
+    // a transition, and a boundary of its own below: a section whose code is still loading must never push the whole page back to its loading screen
+    load(base, JSON.parse(spKey) as SearchParams, id).then((node) => { if (alive) startTransition(() => { setGot({ version, node }); setFailed(null); }); })
       .catch(() => { if (alive) setFailed(version); });
     return () => { alive = false; };
   }, [near, version, got?.version, base, id, spKey, attempt]);
@@ -68,7 +69,7 @@ export function LazySection({ base, id, title, sp, version }: { base: string; id
   const busy = near && !error && got?.version !== version;
   return (
     <div ref={ref} className="flow-root" aria-busy={busy || undefined}>
-      {got ? got.node ?? <PageSection id={id} title={title}><p className="text-sm text-muted">No data is available for this report.</p></PageSection>
+      {got ? <Suspense fallback={<PageSectionSkeleton id={id} title={title} />}>{got.node ?? <PageSection id={id} title={title}><p className="text-sm text-muted">No data is available for this report.</p></PageSection>}</Suspense>
         : error ? null : <PageSectionSkeleton id={id} title={title} />}
       {error && (
         <PageSection id={got ? undefined : id} title={got ? "Report update failed" : title}>
