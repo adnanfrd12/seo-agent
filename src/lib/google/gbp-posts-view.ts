@@ -48,17 +48,6 @@ export async function loadGbpPosts(supabase: SupabaseClient, clientId: string, r
   return { posts: (d?.posts ?? []).map(fromDfs), source: "public listing (DataForSEO)" };
 }
 
-/** One post by id (a gbp_posts id, or "dfs-<n>" for DataForSEO's copy). */
-export async function loadGbpPost(supabase: SupabaseClient, clientId: string, id: string): Promise<GbpPostFull | null> {
-  if (id.startsWith("dfs-")) {
-    const { posts } = await loadGbpPosts(supabase, clientId, null);
-    return posts.find((p) => p.id === id) ?? null;
-  }
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  const { data } = await supabase.from("gbp_posts").select(COLS).eq("client_id", clientId).eq("id", id).maybeSingle();
-  return data ? fromDb(data as DbPost) : null;
-}
-
 /* ------------------------------------------------------------------ display helpers */
 export const safeUrl = (u: string | null | undefined) => (u && /^https:\/\//.test(u) ? u : null);
 export const nice = (s: string | null | undefined) => (s ? s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ") : null);
@@ -89,14 +78,14 @@ export interface AreaIndex {
   /** name -> kind, from the neighbourhoods, cities, ZIPs, landmarks and road crossings of the blog posts */
   names: { name: string; kind: "neighbourhood" | "city" | "zip" | "landmark" | "crossing" }[];
   /** blog post path -> id, title and area */
-  blog: Map<string, { id: string; title: string; neighborhood: string | null; city: string | null; zip: string | null; landmarks: string[]; crossings: string[] }>;
+  blog: Map<string, { id: string; title: string; keyword: string | null; neighborhood: string | null; city: string | null; zip: string | null; landmarks: string[]; crossings: string[] }>;
   host: string | null;
 }
 const pathOf = (u: string) => { try { return new URL(u).pathname.replace(/\/+$/, "") || "/"; } catch { return null; } };
 
 export async function loadAreaIndex(supabase: SupabaseClient, clientId: string, hostIn: string | null | PromiseLike<string | null>): Promise<AreaIndex> {
   // the site's domain may still be being looked up: the blog posts are read meanwhile
-  const [{ data }, host] = await Promise.all([supabase.from("blog_posts").select("id, url, title, geo").eq("client_id", clientId).limit(2000), hostIn]);
+  const [{ data }, host] = await Promise.all([supabase.from("blog_posts").select("id, url, title, geo, keywords").eq("client_id", clientId).limit(2000), hostIn]);
   const seen = new Map<string, AreaIndex["names"][number]>();
   const blog: AreaIndex["blog"] = new Map();
   const add = (name: unknown, kind: AreaIndex["names"][number]["kind"]) => {
@@ -104,7 +93,7 @@ export async function loadAreaIndex(supabase: SupabaseClient, clientId: string, 
     const k = name.trim().toLowerCase();
     if (!seen.has(k)) seen.set(k, { name: name.trim(), kind });
   };
-  for (const p of (data ?? []) as { id: string; url: string; title: string; geo: Record<string, unknown> | null }[]) {
+  for (const p of (data ?? []) as { id: string; url: string; title: string; geo: Record<string, unknown> | null; keywords: { target?: unknown } | null }[]) {
     const g = p.geo ?? {};
     const arr = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
     add(g.neighborhood, "neighbourhood"); arr(g.neighborhoods).forEach((x) => add(x, "neighbourhood"));
@@ -112,7 +101,7 @@ export async function loadAreaIndex(supabase: SupabaseClient, clientId: string, 
     arr(g.landmarks).forEach((x) => add(x, "landmark")); arr(g.road_crossings).forEach((x) => add(x, "crossing"));
     const path = pathOf(p.url);
     if (path) blog.set(path, {
-      id: p.id, title: p.title, neighborhood: (g.neighborhood as string) ?? null, city: (g.city as string) ?? null, zip: (g.zip as string) ?? null,
+      id: p.id, title: p.title, keyword: typeof p.keywords?.target === "string" && p.keywords.target.trim() ? p.keywords.target.trim() : null, neighborhood: (g.neighborhood as string) ?? null, city: (g.city as string) ?? null, zip: (g.zip as string) ?? null,
       landmarks: arr(g.landmarks), crossings: arr(g.road_crossings),
     });
   }

@@ -2,7 +2,6 @@ import { ShareDonut, StackedTimeBars } from "@/components/charts/analytics-chart
 import { AiScreenTools } from "@/components/aiqw/screen-tools";
 import { TrendChart, type TrendPoint } from "@/components/charts/trend-chart";
 import { FilterSelect } from "@/components/dashboard/filter-select";
-import { KpiCard } from "@/components/dashboard/kpi-card";
 import { EmptyState } from "@/components/dashboard/page-header";
 import { Highlights } from "@/components/dashboard/highlights";
 import { TabHeader } from "@/components/dashboard/tab-header";
@@ -15,15 +14,17 @@ import { resolveRange } from "@/lib/analytics/range";
 import { resourceOptions, resourceScope } from "@/lib/analytics/resource-scope";
 import { dailySeries, type TrendData } from "@/lib/analytics/trend";
 import { first, type SearchParams } from "@/lib/analytics/url";
-import { ExternalLink, List, MapPin } from "lucide-react";
+import { ExternalLink, Globe, List, MapPin, MessageSquare, MousePointerClick, Phone, Eye, Search, Zap } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { SectionSkeleton } from "@/components/dashboard/section-skeleton";
 import { shiftDays } from "@/lib/analytics/range";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { effectiveResources, loadDaily, perfDays } from "@/lib/google/gbp-view";
+import { derived, effectiveResources, loadDaily, perfDays, type DayTotals } from "@/lib/google/gbp-view";
+import { ContactCharts } from "@/components/gbp/contact-charts";
 import { GbpPerformancePanel } from "@/components/gbp/performance-panel";
+import { LocStatCard } from "@/components/gbp/stat-card";
 import { replyStatus } from "@/lib/google/gbp-reply";
 import { GbpSections, loadGbpSectionsData } from "./gbp-sections";
 import { GeoGridSummary } from "@/components/geogrid/summary-card";
@@ -150,7 +151,7 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
         <SourceScope src={gbpLabel}><GbpSections supabase={supabase} clientId={client.id} resources={sectionResources} range={range} compare={compare}
           canEdit={["owner", "admin"].includes(client.role)} replyBlocked={replyBlocked} pending={gbpData} /></SourceScope>
       </Suspense>
-      <Suspense fallback={<SectionSkeleton label="Loading local rankings" height="h-40" />}><GeoGridSummary supabase={supabase} clientId={client.id} pending={geoData} /></Suspense>
+      <Suspense fallback={<SectionSkeleton label="Loading local rankings" height="h-40" />}><div id="geogrids" className="scroll-mt-20"><GeoGridSummary supabase={supabase} clientId={client.id} pending={geoData} /></div></Suspense>
       <Suspense fallback={null}><SourceScope src="lbm"><LbmSections supabase={supabase} resourceIds={lbmIds} pending={lbmData} /></SourceScope></Suspense>
     </>
   );
@@ -201,18 +202,19 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
     Boolean(impressions) && mobileShare >= 0.6 && { tone: "info" as const, title: `${Math.round(mobileShare * 100)}% of profile views are on phones`, detail: "Most of your local customers are on the move.", action: "Make sure the call button, hours and address are correct, and the website loads fast on mobile." },
   ]);
   // actions first (as the "Actions" card leads the row), then where the profile was seen
-  const kpis: { label: string; k: string; hint?: string }[] = [
-    { label: "Call button clicks", k: "call_clicks", hint: "Clicks on the call button. Not the same as completed calls." },
-    { label: "Website clicks", k: "website_clicks" },
-    { label: "Direction requests", k: "direction_requests" },
-    { label: "Profile views", k: "impressions", hint: "Times the profile was shown on Google Search and Maps (unique viewers per day)." },
-    { label: "Search views", k: "impressions_search" },
-    { label: "Maps views", k: "impressions_maps" },
+  type Kpi = { label: string; k: string; hint?: string; icon: typeof Phone };
+  const kpis: Kpi[] = [
+    { label: "Call button clicks", k: "call_clicks", icon: Phone, hint: "Clicks on the call button. Not the same as completed calls." },
+    { label: "Website clicks", k: "website_clicks", icon: Globe, hint: "Clicks on the website link of the profile." },
+    { label: "Direction requests", k: "direction_requests", icon: MapPin, hint: "Taps on Directions." },
+    { label: "Profile views", k: "impressions", icon: Eye, hint: "Times the profile was shown on Google Search and Maps (unique viewers per day)." },
+    { label: "Search views", k: "impressions_search", icon: Search, hint: "Times the profile was shown on Google Search." },
+    { label: "Maps views", k: "impressions_maps", icon: MapPin, hint: "Times the profile was shown on Google Maps." },
   ];
-  const extras: { label: string; k: string; hint?: string }[] = [
-    { label: "Bookings", k: "bookings" }, { label: "Messaging clicks", k: "messaging_clicks" }, { label: "Message conversations", k: "conversations" },
-    { label: "Menu clicks", k: "food_menu_clicks" },
-  ].filter((m) => pick(cur, m.k));
+  const extras: Kpi[] = ([
+    { label: "Bookings", k: "bookings", icon: MousePointerClick }, { label: "Messaging clicks", k: "messaging_clicks", icon: MessageSquare },
+    { label: "Message conversations", k: "conversations", icon: MessageSquare }, { label: "Menu clicks", k: "food_menu_clicks", icon: MousePointerClick },
+  ] as Kpi[]).filter((m) => pick(cur, m.k));
   const b = s.breakdown;
   const [web, calls, dirs] = ["website_clicks", "call_clicks", "direction_requests"].map((k) => dailySeries(t, k, shown));
   const actionDays = web.map((p, i) => ({ date: p.date, website_clicks: p.value ?? 0, call_clicks: calls[i]?.value ?? 0, direction_requests: dirs[i]?.value ?? 0 }));
@@ -256,10 +258,10 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
       <Highlights items={hl} />
 
       <section aria-label="Key metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard label="Actions" source={gbpLabel} format={fmtInt} hint="Website clicks, call button clicks and direction requests from the profile, added up."
+        <LocStatCard label="Actions" icon={Zap} source={gbpLabel} kind="calc" hint="Website clicks, call button clicks and direction requests from the profile, added up."
           value={actions} previous={prev?.has_data ? (pick(prev, "call_clicks") ?? 0) + (pick(prev, "website_clicks") ?? 0) + (pick(prev, "direction_requests") ?? 0) : null} />
         {[...kpis, ...extras].map((m) => (
-          <KpiCard key={m.k} label={m.label} hint={m.hint} source={gbpLabel} format={fmtInt}
+          <LocStatCard key={m.k} label={m.label} icon={m.icon} hint={m.hint} source={gbpLabel}
             value={pick(cur, m.k)} previous={pick(prev, m.k)} mom={pick(mom, m.k)} yoy={pick(yoy, m.k)} />
         ))}
       </section>
@@ -268,12 +270,23 @@ export default async function BusinessProfilePage({ searchParams }: { searchPara
         {impressions ? ` · ${fmtPercent(actions / impressions, 2)} of profile views` : ""}
       </p>
 
-      {await perfP.then(([cur, prv]) => (
-        <div className="mt-6">
-          <GbpPerformancePanel daily={perfDays(cur)} prevDaily={perfDays(prv)} start={range.start} end={range.end} compare={compare}
-            prevLabel={`${asOf(perfPrev.start)} – ${asOf(perfPrev.end)}`} />
-        </div>
-      ), () => null)}
+      {await perfP.then(([curD, prvD]) => {
+        const val = (t: DayTotals | undefined, k: string) => { const dv = derived(t) as Record<string, number>; return k in dv ? dv[k] : Number(t?.[k as keyof DayTotals] ?? 0); };
+        const sum = (m: Map<string, DayTotals>, k: string) => [...m.values()].reduce((a, t) => a + val(t, k), 0);
+        const surface = (m: Map<string, DayTotals>) => ({ desktopMaps: sum(m, "impressions_desktop_maps"), mobileMaps: sum(m, "impressions_mobile_maps"), desktopSearch: sum(m, "impressions_desktop_search"), mobileSearch: sum(m, "impressions_mobile_search") });
+        const pair = (k: string) => ({ cur: sum(curD, k), prev: sum(prvD, k) });
+        return (
+          <>
+            <div className="mt-6">
+              <GbpPerformancePanel daily={perfDays(curD)} prevDaily={perfDays(prvD)} start={range.start} end={range.end} compare={compare}
+                prevLabel={`${asOf(perfPrev.start)} – ${asOf(perfPrev.end)}`} />
+            </div>
+            <ContactCharts compare={compare} current={surface(curD)} previous={surface(prvD)}
+              contacts={{ direction: pair("direction_requests"), calls: pair("call_clicks"), website: pair("website_clicks") }}
+              caption={compare ? `${asOf(range.start)} - ${asOf(range.end)} vs ${asOf(perfPrev.start)} - ${asOf(perfPrev.end)}` : `${asOf(range.start)} - ${asOf(range.end)}`} />
+          </>
+        );
+      }, () => null)}
 
       <ChartGroupSwitch className="mt-6 justify-end" />
       <div className="mt-2">

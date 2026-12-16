@@ -41,7 +41,23 @@ function Thumb({ src, alt, className }: { src: unknown; alt: string; className: 
     : <span className={cn("grid shrink-0 place-items-center border border-hairline bg-surface-muted text-faint", className)} aria-hidden><ImageOff className="size-4" /></span>;
 }
 
-/** "View full description": the text plus a compact table of the row's values (neighbourhood, landmarks, links...) */
+/** A compact label / value table (a row's facts); a value with an address is a link. */
+function FactsTable({ list, className }: { list: Fact[]; className?: string }) {
+  return (
+    <table className={cn("w-full", className)}>
+      <tbody>
+        {list.map((f, i) => (
+          <tr key={`${f.label}-${i}`} className="border-t border-hairline align-top first:border-t-0">
+            <th scope="row" className="w-[8.5rem] py-1 pr-2 text-left font-medium text-muted">{f.label}</th>
+            <td className="py-1 [overflow-wrap:anywhere]">{f.href ? <a href={f.href} target={/^https?:/.test(f.href) ? "_blank" : undefined} rel="noopener noreferrer" className="font-medium underline-offset-2 hover:underline">{f.value}</a> : f.value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** "View full description": the text, plus (when the row has facts) a compact table of its values */
 function Details({ desc, facts }: { desc: unknown; facts: unknown }) {
   const list = Array.isArray(facts) ? (facts as Fact[]).filter((f) => f && f.value) : [];
   const text = typeof desc === "string" ? desc.trim() : "";
@@ -53,18 +69,7 @@ function Details({ desc, facts }: { desc: unknown; facts: unknown }) {
       </summary>
       <div className="mt-2 max-w-[28rem] space-y-2 rounded-lg border border-hairline bg-surface-sunken p-2.5 text-xs">
         {text && <p className="whitespace-pre-line text-secondary">{text}</p>}
-        {list.length > 0 && (
-          <table className="w-full">
-            <tbody>
-              {list.map((f, i) => (
-                <tr key={`${f.label}-${i}`} className="border-t border-hairline align-top first:border-t-0">
-                  <th scope="row" className="w-[7.5rem] py-1 pr-2 text-left font-medium text-muted">{f.label}</th>
-                  <td className="py-1 [overflow-wrap:anywhere]">{f.href ? <a href={f.href} target={/^https?:/.test(f.href) ? "_blank" : undefined} rel="noopener noreferrer" className="font-medium underline-offset-2 hover:underline">{f.value}</a> : f.value}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        {list.length > 0 && <FactsTable list={list} />}
       </div>
     </details>
   );
@@ -102,7 +107,8 @@ function Cell({ col, row }: { col: Col; row: Row }) {
     case "link": {
       const href = row[`${col.key}_href`];
       const text = v == null || v === "" ? "—" : String(v);
-      const link = typeof href === "string" && href ? <a href={href} className="inline-block min-w-[16rem] max-w-[24rem] break-words font-medium underline-offset-2 hover:underline">{text}</a> : <span className="inline-block min-w-[16rem] break-words">{text}</span>;
+      const ext = row[`${col.key}_ext`] === true;
+      const link = typeof href === "string" && href ? <a href={href} {...(ext ? { target: "_blank", rel: "noopener noreferrer" } : {})} className="inline-block min-w-[16rem] max-w-[24rem] break-words font-medium underline-offset-2 hover:underline">{text}</a> : <span className="inline-block min-w-[16rem] break-words">{text}</span>;
       const hasImg = `${col.key}_img` in row, desc = row[`${col.key}_desc`], facts = row[`${col.key}_facts`];
       if (!hasImg && desc == null && facts == null) return link;
       return (
@@ -147,7 +153,7 @@ export function ResearchTable({ title, rows, columns, searchKeys = [], presets =
   /** text columns (intent, type...) that get a dropdown of the values present in the data */
   facets?: { key: string; label: string }[];
   initialSort?: { key: string; dir: "asc" | "desc" }; pageSize?: number; empty?: string; csvName?: string; note?: string;
-  /** adds a Table / Grid toggle */
+  /** adds a Table / Grid toggle; a row's "<title>_table" (Fact[]) shows as a table on its card, "<title>_ext" opens its link in a new tab */
   grid?: GridConfig; defaultLayout?: "table" | "grid";
 }) {
   const [layout, setLayout] = useState<"table" | "grid">(defaultLayout);
@@ -273,16 +279,19 @@ export function ResearchTable({ title, rows, columns, searchKeys = [], presets =
             <div className="grid gap-3 p-3 sm:grid-cols-2 sm:p-4 lg:grid-cols-3 2xl:grid-cols-4">
               {view.slice(0, shown).map((r, i) => {
                 const k = grid.title, href = r[`${k}_href`], text = String(r[k] ?? "—");
+                const tab = r[`${k}_table`], newTab = r[`${k}_ext`] === true ? { target: "_blank", rel: "noopener noreferrer" } as const : {};
+                const inline = Array.isArray(tab) ? (tab as Fact[]).filter((f) => f && f.value) : [];
                 const meta = (grid.meta ?? []).map((m) => ({ col: columns.find((c) => c.key === m), v: r[m] })).filter((x) => x.col && x.v != null && x.v !== "" && x.v !== 0);
                 return (
                   <article key={i} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-surface transition-shadow hover:shadow-md">
                     {typeof href === "string" && href
-                      ? <a href={href} tabIndex={-1} aria-hidden><Thumb src={r[`${k}_img`]} alt="" className="aspect-[16/9] w-full border-0 border-b" /></a>
+                      ? <a href={href} {...newTab} tabIndex={-1} aria-hidden><Thumb src={r[`${k}_img`]} alt="" className="aspect-[16/9] w-full border-0 border-b" /></a>
                       : <Thumb src={r[`${k}_img`]} alt="" className="aspect-[16/9] w-full border-0 border-b" />}
                     <div className="flex min-w-0 flex-1 flex-col p-3">
                       {typeof href === "string" && href
-                        ? <a href={href} className="line-clamp-2 text-sm font-semibold leading-snug underline-offset-2 hover:underline" title={text}>{text}</a>
+                        ? <a href={href} {...newTab} className="line-clamp-2 text-sm font-semibold leading-snug underline-offset-2 hover:underline" title={text}>{text}</a>
                         : <p className="line-clamp-2 text-sm font-semibold leading-snug">{text}</p>}
+                      {inline.length > 0 && <FactsTable list={inline} className="mt-2 text-xs" />}
                       {grid.table && (
                         <table className="mt-2 w-full text-xs">
                           <tbody>

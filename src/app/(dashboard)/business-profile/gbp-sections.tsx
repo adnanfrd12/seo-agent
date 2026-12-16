@@ -5,8 +5,9 @@ import { MetricTrend } from "@/components/charts/metric-trend";
 import { TrendChart, type TrendPoint } from "@/components/charts/trend-chart";
 import { BusinessInfo } from "@/components/gbp/business-info";
 import { KeywordTrends, type KeywordTrendRow } from "@/components/gbp/keyword-trends";
+import { MediaGrid } from "@/components/gbp/media-grid";
 import { GbpPostsTable } from "@/components/gbp/posts-table";
-import { loadAreaIndex, loadGbpPosts } from "@/lib/google/gbp-posts-view";
+import { loadAreaIndex, loadGbpPosts, postTitle, safeUrl } from "@/lib/google/gbp-posts-view";
 import { siteDomain } from "@/lib/technical/security";
 import { ReviewsPanel, type ReviewItem } from "@/components/gbp/reviews-panel";
 import { fmtInt, fmtPercent } from "@/lib/analytics/format";
@@ -103,6 +104,8 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
 
   /* ------------------------------------------------------------ posts (Google API, else DataForSEO's public copy) */
   const posts = gp.posts, postSource = gp.source;
+  const media = posts.flatMap((p) => p.media.map((m, i) => ({ key: `${p.id}-${i}`, url: safeUrl(m.url) ?? safeUrl(m.thumbnail), thumb: safeUrl(m.thumbnail) ?? safeUrl(m.url), format: m.format, at: p.postedAt, title: postTitle(p), link: safeUrl(p.searchUrl) })))
+    .filter((m) => m.thumb);
 
   /* ------------------------------------------------------------ keywords */
   const kt = keywordTrends(kwRows);
@@ -141,7 +144,7 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
       )}
 
       {kt.list.length > 0 && (
-        <section className={card} aria-labelledby="kw-trend-h" id="search-impressions">
+        <section className={`${card} scroll-mt-20`} aria-labelledby="kw-trend-h" id="search-impressions">
           <h2 id="kw-trend-h" className="mb-1 text-base font-semibold">Search impressions</h2>
           <p className="mb-3 text-xs text-muted">
             The search keywords people used on Google Search and Maps when this profile showed up, with how many people saw it for each keyword per month ·{" "}
@@ -157,15 +160,26 @@ export async function GbpSections({ supabase, clientId, resources, range, compar
         <div className="grid gap-4 lg:grid-cols-2">{resources.map((r) => <BusinessInfo key={r.id} info={bizInfo(r)} />)}</div>
       )}
 
-      {posts.length ? <GbpPostsTable posts={posts} idx={areaIdx} source={postSource} /> : (
-        <section className={card} aria-labelledby="posts-h">
+      {posts.length ? <div id="posts" className="scroll-mt-20"><GbpPostsTable posts={posts} idx={areaIdx} source={postSource} /></div> : (
+        <section className={card} aria-labelledby="posts-h" id="posts">
           <h2 id="posts-h" className="mb-2 text-base font-semibold">Posts</h2>
           <p className="text-sm text-muted">No posts stored yet. They are imported with the direct Google connection.</p>
           <SourceNote />
         </section>
       )}
 
-      <section className={card} aria-labelledby="reviews-h">
+
+      <section className={`${card} scroll-mt-20`} aria-labelledby="media-h" id="media">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="media-h" className="text-base font-semibold">Media</h2>
+          <span className="text-xs text-muted">{fmtInt(media.length)} photo{media.length === 1 ? "" : "s"} and video{media.length === 1 ? "" : "s"} from your posts</span>
+        </div>
+        {media.length ? <MediaGrid items={media.map((m) => ({ ...m, thumb: m.thumb!, at: m.at ?? null }))} /> : <p className="text-sm text-muted">No photos stored yet.</p>}
+        <p className="mt-3 text-xs text-muted">The full photo library (owner and customer photos with their views) needs Google&apos;s Business Profile media API, which Google has to approve for the project. Until then this shows the photos attached to posts.</p>
+        <SourceNote />
+      </section>
+
+      <section className={`${card} scroll-mt-20`} aria-labelledby="reviews-h" id="reviews">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="reviews-h" className="text-base font-semibold">Google reviews</h2>
           <span className="text-xs text-muted">All reviews on record · source: {reviewSource}</span>
