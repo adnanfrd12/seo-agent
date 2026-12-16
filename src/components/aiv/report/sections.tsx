@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ENGINE, SERIES, engineColor, engineName, usd } from "@/lib/aiv/engines";
+import { ENGINE, ENGINES, SERIES, engineColor, engineName, usd } from "@/lib/aiv/engines";
 import type { ReportData } from "@/lib/aiv/report";
 import { BubbleFig, LineFig } from "../charts";
 import type { ReputationData } from "@/lib/aiv/reputation";
@@ -23,7 +23,12 @@ const num = (n: number) => Math.round(n).toLocaleString("en-US");
 type PromptRow = ReportData["prompts"][number];
 export function PromptsSection({ d, engines }: { d: ReportData; engines: { key: string; connected: boolean }[] }) {
   const [range, setRange] = useState({ pos: "", vis: "", sent: "", cit: "" });
-  const keys = useMemo(() => [...new Set(d.prompts.flatMap((p) => Object.keys(p.perEngine)))], [d.prompts]);
+  // one column for every engine that is connected or has answers, in the fixed engine order, so an engine with no answers yet still shows
+  const keys = useMemo(() => {
+    const have = new Set(d.prompts.flatMap((p) => Object.keys(p.perEngine)));
+    const on = new Set(engines.filter((e) => e.connected).map((e) => e.key));
+    return ENGINES.map((e) => e.key).filter((k) => have.has(k) || on.has(k));
+  }, [d.prompts, engines]);
   const rows = useMemo(() => d.prompts.filter((p) => {
     const ok = (v: number | null, f: string) => { if (!f) return true; const [a, b] = f.split("-").map(Number); return v != null && v >= a && (b ? v <= b : true); };
     return ok(p.position, range.pos) && ok(p.visibility, range.vis) && ok(p.sentiment, range.sent) && ok(p.citations, range.cit);

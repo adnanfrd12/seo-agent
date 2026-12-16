@@ -224,14 +224,14 @@ const ASK: Record<string, Asker> = {
     const loc = dfsLocation(i.country, cfg);
     const { result, cost } = await dfs(cfg, "/serp/google/organic/live/advanced", { keyword: i.prompt.slice(0, 700), location_code: loc.code, language_code: i.language || loc.language, load_async_ai_overview: true, depth: 10 });
     const r = readGoogleAi(result);
-    return { text: r.text, sources: sourcesOf(r.sources), searchQueries: [i.prompt], usage: { input: 0, output: 0, cached: 0 }, vendorCost: cost, model: e.model, searchCalls: 1 };
+    return { text: r.text, sources: sourcesOf(r.sources), searchQueries: [], usage: { input: 0, output: 0, cached: 0 }, vendorCost: cost, model: e.model, searchCalls: 1 };
   },
   /** Google AI Mode through DataForSEO's AI Mode SERP. */
   async aim(e, i, cfg) {
     const loc = dfsLocation(i.country, cfg);
     const { result, cost } = await dfs(cfg, "/serp/google/ai_mode/live/advanced", { keyword: i.prompt.slice(0, 700), location_code: loc.code, language_code: i.language || loc.language });
     const r = readGoogleAi(result);
-    return { text: r.text, sources: sourcesOf(r.sources), searchQueries: [i.prompt], usage: { input: 0, output: 0, cached: 0 }, vendorCost: cost, model: e.model, searchCalls: 1 };
+    return { text: r.text, sources: sourcesOf(r.sources), searchQueries: [], usage: { input: 0, output: 0, cached: 0 }, vendorCost: cost, model: e.model, searchCalls: 1 };
   },
   /** Consumer Copilot has no public API: it needs an app capture source, which is not connected. */
   async copilot() { throw new NotAvailable("Microsoft Copilot needs app capture, which is not connected."); },

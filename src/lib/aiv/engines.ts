@@ -37,8 +37,8 @@ export const ENGINES: Engine[] = [
   { key: "copilot", name: "Microsoft Copilot", blurb: "Bing-based assistant, no public API", badge: "Needs app capture", capture: "app", color: "#8b5cf6", keys: ["AIV_APP_CAPTURE"], model: "copilot", pricePerAnswer: 0.0125, weight: 0, searches: true },
   { key: "deepseek", name: "DeepSeek", blurb: "Answers from its own knowledge", badge: "Model knowledge only", capture: "api", color: "#4d6bfe", keys: ["DEEPSEEK_API_KEY"], model: "deepseek-chat", modelKey: "DEEPSEEK_MODEL", pricePerAnswer: 0.003, weight: 0, searches: false },
   { key: "mistral", name: "Mistral", blurb: "Le Chat model with web search", badge: "Answers every time", capture: "api_search", color: "#fa520f", keys: ["MISTRAL_API_KEY"], model: "mistral-medium-latest", modelKey: "MISTRAL_MODEL", pricePerAnswer: 0.0075, weight: 0, searches: true },
-  { key: "aio", name: "Google AI Overview", blurb: "AI summary above Google results", badge: "Google decides", capture: "serp", color: "#ea4335", keys: ["DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"], model: "dataforseo/google-organic", pricePerAnswer: 0.0026, weight: 0.1, searches: true },
-  { key: "aim", name: "Google AI Mode", blurb: "Google's AI search tab", badge: "Google decides", capture: "serp", color: "#e0a100", keys: ["DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"], model: "dataforseo/google-ai-mode", pricePerAnswer: 0.002, weight: 0.05, searches: true },
+  { key: "aio", name: "Google AI Overview", blurb: "AI summary above Google results", badge: "Google decides", capture: "serp", color: "#ea4335", keys: ["DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"], model: "dataforseo/google-organic", pricePerAnswer: 0.0026, weight: 0.1, searches: false },
+  { key: "aim", name: "Google AI Mode", blurb: "Google's AI search tab", badge: "Google decides", capture: "serp", color: "#e0a100", keys: ["DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"], model: "dataforseo/google-ai-mode", pricePerAnswer: 0.002, weight: 0.05, searches: false },
 ];
 
 export const ENGINE: Record<string, Engine> = Object.fromEntries(ENGINES.map((e) => [e.key, e]));
