@@ -19,3 +19,8 @@
 .aiv .ort-det { padding: 14px 16px; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @media (max-width: 860px) { .aiv .ort-det { grid-template-columns: 1fr; } }
 .aiv .ort-lbl { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+
+/* live run indicator */
+.ort-pulse { width: 8px; height: 8px; border-radius: 50%; background: #0a8f4e; display: inline-block; animation: ort-pulse 1.4s ease-in-out infinite; }
+@keyframes ort-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
+@media (prefers-reduced-motion: reduce) { .ort-pulse { animation: none; } }

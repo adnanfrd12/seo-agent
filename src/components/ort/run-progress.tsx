@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { cancelRunAction, progressAction } from "@/app/(dashboard)/organic-rank-tracker/actions";
 import { Dialog, useToast } from "@/components/aiv/dialog";
 import { usd } from "@/lib/aiv/engines";
+import "./ort.css";
 
 /** "Cancel run" with a warning first: what is kept, what is lost and what cannot be refunded. */
 function CancelRun({ trackerId, done, total }: { trackerId: string; done: number; total: number }) {
@@ -38,7 +39,7 @@ function useElapsed(startedAt: string | null | undefined, on: boolean) {
   useEffect(() => { if (!on) return; const t0 = setTimeout(() => setNow(Date.now()), 0); const t = setInterval(() => setNow(Date.now()), 1000); return () => { clearTimeout(t0); clearInterval(t); }; }, [on]);
   if (!startedAt || now == null) return null;
   const sec = Math.max(0, Math.floor((now - new Date(startedAt).getTime()) / 1000));
-  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)} min ${String(sec % 60).padStart(2, "0")}s`;
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 }
 
 /** Progress of one running tracker inside the list: checks done of total, a bar, how long it has run, and a note on how long it usually takes. */
@@ -55,7 +56,7 @@ export function ListProgress({ trackerId, canEdit }: { trackerId: string; canEdi
       setErr(false); setP(r.run);
       const open = r.run && (r.run.status === "running" || r.run.status === "queued");
       if (!open) { router.refresh(); return; }
-      t = setTimeout(tick, 3000);
+      t = setTimeout(tick, 2000);
     };
     tick();
     return () => { stop = true; clearTimeout(t); };
@@ -63,11 +64,13 @@ export function ListProgress({ trackerId, canEdit }: { trackerId: string; canEdi
   const elapsed = useElapsed(p?.startedAt, !!p);
   const pct = p && p.total ? Math.round((p.done / p.total) * 100) : 0;
   return (
-    <span role="status" style={{ display: "grid", gap: 3, minWidth: 190, fontSize: 12.5 }}>
-      <span><b>Running</b>{p ? <> · <b className="tnum">{p.done}</b> of <b className="tnum">{p.total}</b> checks{p.failed ? `, ${p.failed} failed` : ""}</> : " · starting"}{elapsed ? <> · {elapsed}</> : null}</span>
-      <span style={{ height: 6, background: "var(--a-soft)", borderRadius: 3, overflow: "hidden" }}><i style={{ display: "block", width: `${pct}%`, height: "100%", background: "var(--a-accent, #4f46e5)", transition: "width .4s" }} /></span>
-      <small className="mute">{err ? "Cannot read progress right now. Trying again." : "Rankings come back from the search engine in a few minutes. This page updates by itself."}</small>
-      {canEdit && p ? <span><CancelRun trackerId={trackerId} done={p.done} total={p.total} /></span> : null}
+    <span role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 10, fontSize: 12.5, whiteSpace: "nowrap" }}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600 }}><i className="ort-pulse" aria-hidden />Running</span>
+      <span className="tnum" title={p ? `${p.done} of ${p.total} checks have an answer` : "Starting"}>{p ? <><b>{p.done}</b> / {p.total}</> : "Starting"}{p?.failed ? <span className="mute"> · {p.failed} failed</span> : null}</span>
+      <span style={{ width: 96, height: 6, background: "var(--a-soft)", borderRadius: 3, overflow: "hidden", flex: "none" }} aria-hidden><i style={{ display: "block", width: `${pct}%`, height: "100%", background: "var(--a-accent, #4f46e5)", transition: "width .5s ease" }} /></span>
+      <span className="tnum mute" style={{ minWidth: 34 }}>{elapsed ?? "0:00"}</span>
+      {canEdit && p ? <CancelRun trackerId={trackerId} done={p.done} total={p.total} /> : null}
+      {err ? <small className="mute">Reconnecting</small> : null}
     </span>
   );
 }
