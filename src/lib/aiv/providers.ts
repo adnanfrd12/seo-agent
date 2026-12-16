@@ -45,6 +45,7 @@ async function post(url: string, headers: Record<string, string>, body: J, name:
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT), cache: "no-store" });
   if (res.ok) return (await res.json()) as J;
   const t = (await res.text().catch(() => "")).replace(/(sk|xai|pplx|AIza)[-_A-Za-z0-9]{8,}/g, "[key]").slice(0, 200);
+  if (res.status === 429 && /insufficient_quota|exceeded your current quota|billing/i.test(t)) throw new NotAvailable(`${name} answered 429: ${t}`);
   if (res.status === 429) throw new RateLimited(`${name} is rate limiting (429).`, Number(res.headers.get("retry-after")) || 30);
   if (res.status === 401 || res.status === 403) throw new NotAvailable(`${name} rejected the API key (${res.status}). Check it in Integrations.`);
   throw new Error(`${name} answered ${res.status}: ${t}`);

@@ -201,6 +201,20 @@ const HANDLERS: Record<string, Handler> = {
 
 /* ------------------------------------------------------------------ worker */
 
+const RATE_WAITS = 10;
+const RATE_MINUTES = 60;
+/** How long a run may stay open before the tick ends it with what it has (RUN_MAX_MINUTES, default 6 hours). */
+const RUN_MAX_MINUTES = Math.max(5, Number(process.env.RUN_MAX_MINUTES) || 360);
+
+/** Provider errors that mean "the account has no credit or quota": never retried, and shown in plain words. */
+function noCredit(msg: string): string | null {
+  if (/credit balance is too low|prepayment credits are depleted|insufficient_quota|exceeded your current quota|billing/i.test(msg)) {
+    const who = /anthropic|claude|invalid_request_error/i.test(msg) ? "Anthropic" : /gemini|generativelanguage|prepayment/i.test(msg) ? "Google (Gemini)" : /openai|chatgpt/i.test(msg) ? "OpenAI" : "The provider";
+    return `${who} has no credit or quota left. Add credit with the provider, then use Retry failed.`;
+  }
+  return null;
+}
+
 async function finish(admin: SupabaseClient, job: Job, patch: Record<string, unknown>) {
   await admin.from("aiv_jobs").update({ ...patch, locked_at: null, locked_by: null }).eq("id", job.id).eq("status", "running");
 }
@@ -215,10 +229,23 @@ async function runOne(admin: SupabaseClient, job: Job) {
     log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "done", cost: out.cost });
   } catch (e) {
     const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
-    if (e instanceof RateLimited) {
-      // the provider asked us to slow down: back in the queue, and it does not count as an attempt
-      await finish(admin, job, { status: "queued", attempts: Math.max(0, job.attempts - 1), run_after: new Date(Date.now() + e.retryAfterSeconds * 1000).toISOString(), last_error: msg });
-      log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "rate_limited" });
+    const plain = noCredit(msg);
+    if (plain) {
+      // no credit or quota: trying again cannot help, so it fails now with a reason a person can act on
+      await finish(admin, job, { status: "failed", finished_at: new Date().toISOString(), last_error: plain });
+      log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "failed", reason: plain });
+    } else if (e instanceof RateLimited) {
+      // the provider asked us to slow down: back in the queue without using an attempt, but never for ever (10 waits or 60 minutes)
+      const rl = (job.payload as { rl?: { n: number; first: string } })?.rl;
+      const n = (rl?.n ?? 0) + 1, first = rl?.first ?? new Date().toISOString();
+      if (n > RATE_WAITS || Date.now() - Date.parse(first) > RATE_MINUTES * 60_000) {
+        const why = `The engine's rate limit was reached. ${ENGINE[job.engine ?? ""]?.name ?? "The engine"} kept asking us to slow down for ${RATE_MINUTES} minutes.`;
+        await finish(admin, job, { status: "failed", finished_at: new Date().toISOString(), last_error: why });
+        log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "failed", reason: why });
+      } else {
+        await finish(admin, job, { status: "queued", payload: { ...(job.payload as object), rl: { n, first } }, attempts: Math.max(0, job.attempts - 1), run_after: new Date(Date.now() + e.retryAfterSeconds * 1000).toISOString(), last_error: msg });
+        log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "rate_limited", waits: n });
+      }
     } else if (e instanceof Blocked || e instanceof NotAvailable) {
       await finish(admin, job, { status: "failed", finished_at: new Date().toISOString(), last_error: msg });
       log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "failed", reason: msg });
@@ -248,6 +275,23 @@ export async function closeSnapshots(admin: SupabaseClient, ids: string[]) {
   }
 }
 
+/**
+ * The time limit: a run still open after RUN_MAX_MINUTES is ended with what it has. Answers still waiting in the queue are
+ * ended as failed ("The run ran out of time"); answers being asked right now are kept when they come back; the run then closes.
+ */
+export async function endOverdueRuns(admin: SupabaseClient) {
+  const cut = new Date(Date.now() - RUN_MAX_MINUTES * 60_000).toISOString();
+  const { data: old } = await admin.from("aiv_snapshots").select("id").is("finished_at", null).lt("started_at", cut).limit(50);
+  const ids = (old ?? []).map((s) => s.id as string);
+  let ended = 0;
+  for (const id of ids) {
+    const { data } = await admin.from("aiv_jobs").update({ status: "dead", last_error: "The run ran out of time", finished_at: new Date().toISOString() }).eq("snapshot_id", id).eq("status", "queued").select("id");
+    ended += data?.length ?? 0;
+  }
+  if (ids.length) await closeSnapshots(admin, ids);
+  return { runs: ids.length, ended };
+}
+
 /** One worker call: claim, run a few at a time, loop until ~70% of the time budget is used. */
 export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: { concurrency?: number; snapshotId?: string } = {}) {
   const worker = `w-${randomUUID().slice(0, 8)}`;
@@ -271,6 +315,7 @@ export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: {
 /** The tick (every minute from Supabase Cron): enqueue due trackers, requeue stuck jobs, drain the queue. */
 export async function tick(admin: SupabaseClient, budgetMs: number) {
   const requeued = Number((await admin.rpc("aiv_requeue_stuck", { p_margin_seconds: 300 })).data ?? 0);
+  const overdue = await endOverdueRuns(admin).catch(() => ({ runs: 0, ended: 0 }));
   const opened = await enqueueDue(admin);
   const scheduled = await scheduled_(admin);
   const ort = await tickOrt(admin).catch((e) => { log({ outcome: "ort_tick_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
@@ -278,7 +323,7 @@ export async function tick(admin: SupabaseClient, budgetMs: number) {
   const w = await runWorker(admin, budgetMs);
   await closeSnapshots(admin, (open ?? []).map((s) => s.id as string));
   await admin.from("ort_heartbeat").update({ last_worker_at: new Date().toISOString() }).eq("id", 1);
-  return { requeued, opened, scheduled, ort, ran: w.ran };
+  return { requeued, overdue, opened, scheduled, ort, ran: w.ran };
 }
 
 /**
