@@ -64,6 +64,7 @@
 .aiv-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--a-line); background: var(--a-card); font-size: 12.5px; white-space: nowrap; cursor: pointer; color: var(--a-ink); }
 .aiv-chip[aria-pressed=true] { background: var(--a-ink); color: var(--a-card); border-color: var(--a-ink); }
 .aiv-chip.off { border-style: dashed; color: var(--a-faint); }
+.aiv-chip.fail { border-color: #dc2626; }
 .aiv-chip i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
 .aiv-eng .rm { margin-left: auto; padding-left: 10px; font-size: 11.5px; color: var(--a-mute); white-space: nowrap; flex: none; }
 

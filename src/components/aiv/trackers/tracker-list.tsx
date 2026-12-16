@@ -8,12 +8,13 @@ import { usd } from "@/lib/aiv/engines";
 import { DataTable, type Column } from "../data-table";
 import { Dialog, useToast } from "../dialog";
 import { Info } from "../info";
-import { EmptyState } from "../ui";
+import { EmptyState, Tag } from "../ui";
 import { RunLine } from "./run-progress";
 
 export interface ListTracker {
   id: string; name: string; prompts: number; engines: number; enginesTotal: number; days: number | null; status: "active" | "paused";
   last: string | null; next: string | null; costPerRun: number; costPerMonth: number | null; running: { snapshotId: string; done: number; total: number } | null;
+  latest: { label: "Complete" | "Partial" | "Failed"; share: number; visibility: number | null } | null;
 }
 
 const rerun = (d: number | null) => (d ? `Every ${d === 1 ? "day" : `${d} days`}` : "Once, manual");
@@ -37,6 +38,8 @@ export function TrackerList({ rows, canEdit }: { rows: ListTracker[]; canEdit: b
     { key: "engines", label: "Engines", num: true, value: (r) => r.engines, cell: (r) => `${r.engines} of ${r.enginesTotal}` },
     { key: "rerun", label: "Reruns", value: (r) => r.days ?? 0, cell: (r) => rerun(r.days) },
     { key: "last", label: "Last run", value: (r) => r.last, cell: (r) => r.last ?? <span className="mute">-</span> },
+    { key: "ls", label: "Latest result", value: (r) => r.latest?.label ?? "", cell: (r) => (r.latest ? <Tag tone={r.latest.label === "Complete" ? "ok" : "warn"}>{r.latest.label === "Complete" ? "Complete" : `${r.latest.label}, ${r.latest.share}%`}</Tag> : <span className="mute">-</span>) },
+    { key: "vs", label: "Visibility", num: true, value: (r) => r.latest?.visibility ?? null, cell: (r) => (r.latest?.visibility != null ? `${r.latest.visibility.toFixed(1)}%` : <span className="mute">-</span>) },
     { key: "next", label: "Next run", value: (r) => r.next, cell: (r) => (r.status === "paused" ? <span className="mute">-</span> : r.days ? (r.next ?? "next tick") : "Manual") },
     { key: "cost", label: "Cost / run", info: "credit", num: true, value: (r) => r.costPerRun, cell: (r) => usd(r.costPerRun) },
     { key: "month", label: "Per month", info: "credit", num: true, value: (r) => (r.status === "active" ? r.costPerMonth : null), cell: (r) => (r.status === "active" && r.costPerMonth != null ? usd(r.costPerMonth) : <span className="mute">-</span>) },

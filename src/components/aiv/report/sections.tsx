@@ -42,7 +42,7 @@ export function PromptsSection({ d, engines }: { d: ReportData; engines: { key: 
     { key: "pos", label: "Avg position", info: "pos", num: true, asc: true, value: (r) => r.position, cell: (r) => pos(r.position) },
     { key: "sent", label: "Sentiment", info: "sent", num: true, value: (r) => r.sentiment, cell: (r) => pc(r.sentiment) },
     { key: "cit", label: "Citations", info: "cit", num: true, value: (r) => r.citations },
-    ...keys.map((e): Column<PromptRow> => ({ key: `e_${e}`, label: engineName(e), num: true, asc: true, value: (r) => r.perEngine[e] ?? null, cell: (r) => (r.perEngine[e] != null ? pos(r.perEngine[e]) : connected.has(e) ? "-" : <span className="mute">off</span>) })),
+    ...keys.map((e): Column<PromptRow> => ({ key: `e_${e}`, label: engineName(e), num: true, asc: true, value: (r) => r.perEngine[e] ?? null, cell: (r) => (r.perEngine[e] != null ? pos(r.perEngine[e]) : r.outcome?.[e]?.status === "failed" ? <span title={r.outcome[e].reason ?? undefined}><Tag tone="warn">Failed</Tag></span> : r.outcome?.[e]?.status === "waiting" ? <span className="mute">Waiting</span> : connected.has(e) ? "-" : <span className="mute">off</span>) })),
     { key: "rr", label: "Reruns", value: (r) => r.every ?? 0, cell: (r) => (r.every ? `Every ${r.every} d` : "Manual") },
     { key: "cost", label: "Cost / run", info: "credit", num: true, value: (r) => r.costPerRun, cell: (r) => usd(r.costPerRun) },
   ];

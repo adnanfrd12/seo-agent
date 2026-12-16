@@ -18,14 +18,15 @@ export const SECTIONS = [
 ];
 
 /** The ten sections of the report, in the brief's order, under the sticky jump row and engine chips. */
-export function ReportBody({ d, engines, canEdit, matching, bots, inApp, rep }: { d: ReportData; engines: { key: string; connected: boolean }[]; canEdit: boolean; matching?: string; bots: BotsData; inApp: InAppData; rep: ReputationData }) {
+export function ReportBody({ d, engines, canEdit, matching, bots, inApp, rep }: { d: ReportData; engines: { key: string; connected: boolean; failing?: string }[]; canEdit: boolean; matching?: string; bots: BotsData; inApp: InAppData; rep: ReputationData }) {
   const connected = Object.fromEntries(engines.map((e) => [e.key, e.connected]));
+  const failing = Object.fromEntries(engines.filter((e) => e.failing).map((e) => [e.key, e.failing as string]));
   const present = [...new Set(Object.keys(d.byEngine.visibility ? Object.fromEntries((d.byEngine.visibility ?? []).map((b) => [b.engine, 1])) : {}))];
   const open = d.recs.filter((r) => r.priority === "High").length;
   return (
     <>
       <Suspense fallback={null}>
-        <JumpRow sections={SECTIONS.map((s) => (s.id === "recommendations" ? { ...s, count: open } : s))} engines={{ connected, matching }} />
+        <JumpRow sections={SECTIONS.map((s) => (s.id === "recommendations" ? { ...s, count: open } : s))} engines={{ connected, failing, matching }} />
       </Suspense>
       <Section id="overview" title="Overview" desc="How often AI answers name you, how early, and in what tone. Click a card to chart that metric."><Overview d={d} /></Section>
       <Section id="prompts" title="Prompts" desc={`Every tracked prompt with its demand, results and position in each engine. ${d.prompts.length} shown.`}><PromptsSection d={d} engines={engines} /></Section>

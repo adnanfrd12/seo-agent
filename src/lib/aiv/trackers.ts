@@ -65,3 +65,23 @@ export async function loadLists(ctx: AivContext): Promise<PromptList[]> {
   const { data: items } = await admin.from("aiv_prompt_list_items").select("id, list_id, text, ai_volume, search_volume").in("list_id", ls.map((l) => l.id)).order("created_at").limit(10000);
   return ls.map((l) => ({ id: l.id, name: l.name, items: (items ?? []).filter((x) => x.list_id === l.id).map((x) => ({ id: x.id, text: x.text, ai: x.ai_volume, google: x.search_volume })) }));
 }
+
+export interface LatestRun { label: "Complete" | "Partial" | "Failed"; share: number; visibility: number | null }
+
+/** The newest finished run of each tracker: how it went (Complete, Partial or Failed with the share collected) and its visibility score (answers that named the brand). Only the Reports list reads this. */
+export async function loadLatestRuns(ctx: AivContext, trackerIds: string[]): Promise<Map<string, LatestRun>> {
+  const out = new Map<string, LatestRun>();
+  if (!trackerIds.length) return out;
+  const { data: snaps } = await ctx.admin.from("aiv_snapshots").select("id, tracker_id, total, answers, failed").eq("brand_id", ctx.brand.id).not("finished_at", "is", null).order("started_at", { ascending: false }).limit(60);
+  const newest = new Map<string, { id: string; total: number; answers: number; failed: number }>();
+  for (const x of snaps ?? []) if (trackerIds.includes(x.tracker_id) && !newest.has(x.tracker_id)) newest.set(x.tracker_id, x);
+  await Promise.all([...newest].map(async ([t, sn]) => {
+    const [{ count: all }, { count: named }] = await Promise.all([
+      ctx.admin.from("aiv_runs").select("id", { count: "exact", head: true }).eq("snapshot_id", sn.id),
+      ctx.admin.from("aiv_runs").select("id", { count: "exact", head: true }).eq("snapshot_id", sn.id).eq("detected", true),
+    ]);
+    const share = sn.total ? Math.round((sn.answers / sn.total) * 100) : 0;
+    out.set(t, { label: !sn.failed ? "Complete" : sn.answers >= sn.total / 2 ? "Partial" : "Failed", share, visibility: all ? Math.round(((named ?? 0) / all) * 1000) / 10 : null });
+  }));
+  return out;
+}

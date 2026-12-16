@@ -29,7 +29,20 @@ export default async function ReportPage({ searchParams }: { searchParams: SP })
   const days = ([7, 30, 90, 180] as const).find((d) => String(d) === q.days) ?? 90;
   const tracker = trackers.find((t) => t.id === q.tracker)?.id ?? null;
   const engine = q.engine && ENGINE[q.engine] ? q.engine : null;
-  const engines = ctx.engines.map((e) => ({ key: e.key, connected: e.connected && !e.off }));
+  const engines: { key: string; connected: boolean; failing?: string }[] = ctx.engines.map((e) => ({ key: e.key, connected: e.connected && !e.off }));
+  {
+    // Failing: an engine whose last 5 answers failed for the same reason, or whose newest call was refused for its key, its model or its credit (nothing succeeds until a person acts)
+    const { data: recent } = await ctx.admin.from("aiv_jobs").select("engine, status, last_error, finished_at").eq("client_id", ctx.client.id).eq("kind", "tracker_answer").in("status", ["done", "dead", "failed"]).not("finished_at", "is", null).order("finished_at", { ascending: false }).limit(400);
+    const by = new Map<string, { status: string; error: string | null }[]>();
+    for (const j of recent ?? []) { const l = by.get(j.engine ?? "") ?? []; if (l.length < 5) l.push({ status: j.status, error: j.last_error }); by.set(j.engine ?? "", l); }
+    for (const e of engines) {
+      const l = by.get(e.key);
+      if (!e.connected || !l?.length) continue;
+      const bad = (x: { status: string }) => x.status !== "done";
+      const hard = /rejected the API key|no credit or quota|no longer exists|web search not allowed/i.test(l[0].error ?? "");
+      if (bad(l[0]) && (hard || (l.length >= 5 && l.every(bad) && new Set(l.map((x) => (x.error ?? "").slice(0, 40))).size === 1))) e.failing = (l[0].error ?? "Its last answers failed.").slice(0, 160);
+    }
+  }
   const f: ReportFilters = { tracker, engine, days, topic: q.topic || null, tag: q.tag || null, list: q.list || null, region: q.region || null };
   const rangeLabel = rangeLabelFor(90, ctx.client.timezone || "UTC");
 

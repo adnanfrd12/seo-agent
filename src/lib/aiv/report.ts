@@ -18,6 +18,8 @@ export interface PromptRow {
   id: string; text: string; trackerId: string; aiVolume: number | null; googleVolume: number | null; runs: number; visibility: number; position: number | null;
   sentiment: number | null; citations: number; perEngine: Record<string, number | null>; costPerRun: number; every: number | null;
   history: { engine: string; at: string; position: number | null; detected: boolean; cost: number }[];
+  /** engines whose newest run of this prompt did not give an answer: failed (with the reason) or still waiting */
+  outcome?: Record<string, { status: "failed" | "waiting"; reason: string | null }>;
 }
 export interface UrlRow { url: string; title: string | null; domain: string; prompts: number; brands: string[]; engines: string[]; names: boolean; links: boolean; citations: number }
 export interface TrafficRow { source: string; engine: string | null; sessions: number; users: number; engaged: number; keyEvents: number }
@@ -202,6 +204,24 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
   // citations
   const domains = domainStats(cites, cur, brands, ownDomain, compDomains);
   const byUrl = new Map<string, { row: UrlRow; prompts: Set<string> }>();
+  // what happened to the prompts that have no answer: the unfinished and failed jobs of each tracker's newest run
+  {
+    const { data: snaps } = await admin.from("aiv_snapshots").select("id, tracker_id").eq("brand_id", brand.id).order("started_at", { ascending: false }).limit(40);
+    const newest = new Map<string, string>();
+    for (const x of snaps ?? []) if (!newest.has(x.tracker_id)) newest.set(x.tracker_id, x.id);
+    const sids = [...newest.entries()].filter(([t]) => !tracker || t === tracker.id).map(([, id]) => id);
+    const byId = new Map(prompts.map((p) => [p.id, p]));
+    for (let from0 = 0; sids.length && from0 < 10000; from0 += 1000) {
+      const { data: js } = await admin.from("aiv_jobs").select("engine, status, last_error, payload").in("snapshot_id", sids).eq("kind", "tracker_answer").in("status", ["queued", "running", "dead", "failed"]).range(from0, from0 + 999);
+      for (const j of js ?? []) {
+        const row = byId.get(String((j.payload as { prompt_id?: string })?.prompt_id));
+        if (!row || !j.engine || row.perEngine[j.engine] != null) continue;
+        const waiting = j.status === "queued" || j.status === "running";
+        row.outcome = { ...(row.outcome ?? {}), [j.engine]: { status: waiting ? "waiting" : "failed", reason: waiting ? null : (j.last_error ?? "No reason was stored.").slice(0, 200) } };
+      }
+      if ((js?.length ?? 0) < 1000) break;
+    }
+  }
   const runById = new Map(cur.map((r) => [r.id, r]));
   for (const c of cites) {
     const r = runById.get(c.run_id); if (!r) continue;
