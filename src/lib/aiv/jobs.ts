@@ -336,17 +336,29 @@ export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: {
 
 /** The tick (every minute from Supabase Cron): enqueue due trackers, requeue stuck jobs, drain the queue. */
 export async function tick(admin: SupabaseClient, budgetMs: number) {
-  const requeued = Number((await admin.rpc("aiv_requeue_stuck", { p_margin_seconds: 300 })).data ?? 0);
-  const overdue = await endOverdueRuns(admin).catch(() => ({ runs: 0, ended: 0 }));
-  await closeNeverStarted(admin).catch(() => 0);
-  const opened = await enqueueDue(admin);
-  const scheduled = await scheduled_(admin);
-  const ort = await tickOrt(admin).catch((e) => { log({ outcome: "ort_tick_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
-  const { data: open } = await admin.from("aiv_snapshots").select("id").is("finished_at", null).limit(200);
-  const w = await runWorker(admin, budgetMs);
-  await closeSnapshots(admin, (open ?? []).map((s) => s.id as string));
-  await admin.from("ort_heartbeat").update({ last_worker_at: new Date().toISOString() }).eq("id", 1);
-  return { requeued, overdue, opened, scheduled, ort, ran: w.ran };
+  // one tick at a time: the lease is taken with one conditional update and expires on its own, so a tick that dies never locks the engine
+  const lease = await admin.rpc("runs_take_lease", { p_seconds: 120 });
+  if (!lease.error && lease.data === false) return { skipped: "another tick is running" };
+  try {
+    const { data: hb } = await admin.from("ort_heartbeat").select("background_paused").eq("id", 1).maybeSingle();
+    const paused = !!hb?.background_paused;
+    const requeued = Number((await admin.rpc("aiv_requeue_stuck", { p_margin_seconds: 300 })).data ?? 0);
+    const overdue = await endOverdueRuns(admin).catch(() => ({ runs: 0, ended: 0 }));
+    await closeNeverStarted(admin).catch(() => 0);
+    const opened = await enqueueDue(admin);
+    const scheduled = await scheduled_(admin);
+    const ort = await tickOrt(admin).catch((e) => { log({ outcome: "ort_tick_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
+    const { data: open } = await admin.from("aiv_snapshots").select("id").is("finished_at", null).limit(200);
+    // paused: workers claim no jobs, but the sweep below still runs so time limits and Stop run keep working
+    const w = paused ? { ran: 0 } : await runWorker(admin, budgetMs);
+    await closeSnapshots(admin, (open ?? []).map((s) => s.id as string));
+    await admin.from("ort_heartbeat").update({ last_worker_at: new Date().toISOString() }).eq("id", 1);
+    const { sweepRuns } = await import("@/lib/runs/sweep"); // lazy: the sweep imports this file's closing step
+    const sweep = await sweepRuns(admin, 20_000).catch((e) => { log({ outcome: "sweep_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
+    return { requeued, overdue, opened, scheduled, ort, ran: w.ran, sweep, paused };
+  } finally {
+    if (!lease.error && lease.data === true) await admin.rpc("runs_release_lease").then(() => undefined, () => undefined);
+  }
 }
 
 /**

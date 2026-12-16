@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { z } from "zod";
 import { revalidatePath } from "@/lib/revalidate";
 import { aivContext, SetupError, type AivContext } from "@/lib/aiv/context";
+import { stopRun } from "@/lib/runs/sweep";
 import { closeSnapshots, openSnapshot, runWorker } from "@/lib/aiv/jobs";
 import { budgetBlock } from "@/lib/aiv/pricing";
 import { costOf } from "@/lib/aiv/trackers";
@@ -211,6 +212,15 @@ export async function cancelRunAction(snapshotId: string): Promise<R<{ message: 
     if (!snap) return { ok: false, error: "That run no longer exists." };
     if (snap.finished_at) return { ok: false, error: "This run has just finished." };
     const who = ctx.user?.email ? String(ctx.user.email).split("@")[0] : "a person";
+    const st = await stopRun(admin, "aiv", snapshotId, { id: ctx.user?.id ?? null, name: who });
+    if (st.message !== "legacy") {
+      revalidatePath(PATH);
+      if (!st.ok) return { ok: false, error: st.message };
+      const { data: prog } = await admin.rpc("aiv_snapshot_progress", { p_snapshot: snapshotId });
+      const q = (Array.isArray(prog) ? prog[0] : prog) as { done: number } | null;
+      const kept = q?.done ?? 0;
+      return { ok: true, message: `Run stopped. ${kept.toLocaleString("en-US")} answer${kept === 1 ? " was" : "s were"} kept, ${st.ended.toLocaleString("en-US")} stopped.${st.waiting ? ` ${st.waiting} already being paid for will be kept when they come back.` : ""}` };
+    }
     const now = new Date().toISOString();
     const { data: ended } = await admin.from("aiv_jobs").update({ status: "dead", last_error: `Stopped by ${who}`, finished_at: now })
       .eq("snapshot_id", snapshotId).eq("status", "queued").select("id");

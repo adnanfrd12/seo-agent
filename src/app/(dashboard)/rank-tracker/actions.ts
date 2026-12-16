@@ -8,6 +8,7 @@ import { localIdentity } from "@/lib/dataforseo/local";
 import { autocomplete, placeDetails, PlacesError, resolveMapsUrl, textSearch, type Place, type Suggestion } from "@/lib/google/places";
 import { LbmSyncError, syncLbmScans } from "@/lib/rank-tracker/lbm";
 import { loadRunData, type RunData } from "@/lib/rank-tracker/load";
+import { stopRun } from "@/lib/runs/sweep";
 import { cancelRun, pump, retryFailed, RunError, startRun, type Business, type RunConfig, type TopEntry } from "@/lib/rank-tracker/engine";
 import {
   distanceM, GRID_SIZES, MAX_KEYWORDS, MAX_POINTS, NOT_FOUND, nextRun, normName,
@@ -196,7 +197,14 @@ export async function cancelRunAction(runId: string): Promise<R<{ message: strin
   const admin = createAdminClient();
   const { data } = await admin.from("rt_runs").select("id").eq("id", runId).eq("client_id", g.client.id).maybeSingle();
   if (!data) return { ok: false, error: "Run not found." };
-  try { await cancelRun(admin, runId); revalidatePath(PATH); return { ok: true, message: "Cancelled. Finished searches are kept." }; } catch (e) { return fail(e); }
+  try {
+    const st = await stopRun(admin, "gmb", runId, { id: g.user?.id ?? null, name: g.user?.email ? String(g.user.email).split("@")[0] : "a person" });
+    if (st.message !== "legacy") {
+      revalidatePath(PATH);
+      return st.ok ? { ok: true, message: `Stopped. Finished searches are kept, ${st.ended} waiting search${st.ended === 1 ? " was" : "es were"} stopped.${st.waiting ? ` ${st.waiting} already sent will be kept if they come back.` : ""}` } : { ok: false, error: st.message };
+    }
+    await cancelRun(admin, runId); revalidatePath(PATH); return { ok: true, message: "Cancelled. Finished searches are kept." };
+  } catch (e) { return fail(e); }
 }
 
 /** "Retry errors" / "Retry this point": searches a finished run's failed points again and merges the answers in. */

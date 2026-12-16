@@ -8,6 +8,7 @@ import { revalidatePath } from "@/lib/revalidate";
 import { ortContext, OrtSetupError, type OrtContext } from "@/lib/ort/data";
 import { kindKey } from "@/lib/ort/places";
 import { cancelRun, startRun } from "@/lib/ort/runs";
+import { stopRun } from "@/lib/runs/sweep";
 import { nextRunAt, type ScheduleFields } from "@/lib/ort/schedule";
 import { Blocked } from "@/lib/aiv/queue";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -291,6 +292,16 @@ export async function cancelRunAction(trackerId: string): Promise<R<{ message: s
     const t = await ownTracker(ctx, trackerId); if (!t) return { ok: false, error: "That tracker no longer exists." };
     const { data: run } = await ctx.admin.from("ort_runs").select("id").eq("tracker_id", trackerId).eq("client_id", ctx.client.id).in("status", ["queued", "running"]).neq("trigger", "recheck").order("started_at", { ascending: false }).limit(1).maybeSingle();
     if (!run) return { ok: false, error: "This tracker has no run in progress." };
+    const who = ctx.user?.email ? String(ctx.user.email).split("@")[0] : "a person";
+    const st = await stopRun(ctx.admin, "ort", run.id, { id: ctx.user?.id ?? null, name: who });
+    if (st.message !== "legacy") {
+      revalidatePath(PATH); revalidatePath(`${PATH}/${trackerId}`);
+      if (!st.ok) return { ok: false, error: st.message };
+      const { data: rows } = await ctx.admin.from("ort_checks").select("status, cost").eq("run_id", run.id);
+      const kept = (rows ?? []).filter((x) => x.status === "ok" || x.status === "carried").length;
+      const cost = (rows ?? []).reduce((a, x) => a + Number(x.cost ?? 0), 0);
+      return { ok: true, message: `Run stopped. ${kept} result${kept === 1 ? " was" : "s were"} kept, ${st.ended} check${st.ended === 1 ? " was" : "s were"} stopped.${st.waiting ? ` ${st.waiting} already sent to DataForSEO will be kept if they come back.` : ""} Cost so far: $${cost.toFixed(4)}.` };
+    }
     const r = await cancelRun(ctx.admin, run.id);
     revalidatePath(PATH); revalidatePath(`${PATH}/${trackerId}`);
     if (!r) return { ok: false, error: "That run has already finished." };
