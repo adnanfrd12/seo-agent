@@ -135,7 +135,7 @@ export function linkTarget(url: string | null, idx: AreaIndex) {
   try { const u = new URL(url); host = u.hostname.replace(/^www\./, ""); path = u.pathname.replace(/\/+$/, "") || "/"; } catch { return { kind: "other" as const, label: url, href: null, blog: null, path: null }; }
   const own = Boolean(idx.host && (host === idx.host || host.endsWith(`.${idx.host}`)));
   const blog = own ? idx.blog.get(path) ?? null : null;
-  if (blog) return { kind: "blog" as const, label: `Blog post: ${blog.title}`, href: `/blog/${blog.id}`, blog, path };
+  if (blog) return { kind: "blog" as const, label: `Blog post: ${blog.title}`, href: url, blog, path };
   if (own) return { kind: "site" as const, label: path === "/" ? "Home page" : path, href: url, blog: null, path };
   return { kind: "other" as const, label: host, href: url, blog: null, path: null };
 }

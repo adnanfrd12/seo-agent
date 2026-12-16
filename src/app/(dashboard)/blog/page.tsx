@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Columns, Panel } from "@/components/charts/ai-charts";
 import { BarList } from "@/components/charts/bar-list";
 import { keywordHref } from "@/lib/keyword-href";
@@ -8,12 +7,12 @@ import { Highlights } from "@/components/dashboard/highlights";
 import { StatCard } from "@/components/dashboard/kpi-card";
 import { EmptyState } from "@/components/dashboard/page-header";
 import { TabHeader } from "@/components/dashboard/tab-header";
-import { ResearchTable } from "@/components/research/research-table";
+import { ResearchTable, type Fact } from "@/components/research/research-table";
 import { getSession } from "@/lib/analytics/client-context";
 import { fmtInt } from "@/lib/analytics/format";
 import { resolveRange, shiftDays, todayIn } from "@/lib/analytics/range";
 import { first, type SearchParams } from "@/lib/analytics/url";
-import { analyseBlog, ISSUE_ORDER, ISSUES, lastMonths, loadBlog, loadBlogPerformance, type BlogPost } from "@/lib/blog/load";
+import { analyseBlog, ISSUE_ORDER, ISSUES, lastMonths, loadBlog, loadBlogPerformance, type BlogPerf, type BlogPost } from "@/lib/blog/load";
 import { POST_KW_EST } from "@/lib/blog/keywords";
 import { pathOf } from "@/lib/blog/parse";
 import { dfsConfigured } from "@/lib/dataforseo/client";
@@ -153,19 +152,20 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
     }
   }
   const keywordRows: KeywordRow[] = [...kwRank.entries()].sort((x, y) => y[1].volume - x[1].volume || (x[1].position ?? 999) - (y[1].position ?? 999))
-    .map(([k, x]) => ({ keyword: k, href: keywordHref(k), volume: x.volume, position: x.position, posts: x.posts, postTitle: x.post.title, postHref: `/blog/${x.post.id}`, postUrl: x.post.url }));
+    .map(([k, x]) => ({ keyword: k, href: keywordHref(k), volume: x.volume, position: x.position, posts: x.posts, postTitle: x.post.title, postUrl: x.post.url }));
   const shown = posts.map((p) => ({ p, f: perf.get(pathOf(p.url)) })).filter((x) => x.f && x.f.clicks + x.f.impressions + x.f.views > 0);
   const postRows: PostRow[] = shown.sort((x, y) => y.f!.clicks - x.f!.clicks || y.f!.impressions - x.f!.impressions || y.f!.views - x.f!.views)
-    .map(({ p, f }) => ({ title: p.title, href: `/blog/${p.id}`, url: p.url, clicks: f!.clicks, impressions: f!.impressions, ctr: f!.ctr, position: f!.position, queries: f!.queries, topQuery: f!.top[0]?.query ?? null, views: f!.views }));
-  const queryRows: QueryRow[] = shown.flatMap(({ p, f }) => f!.top.map((t) => ({ query: t.query, href: keywordHref(t.query), clicks: t.clicks, impressions: t.impressions, position: t.position, postTitle: p.title, postHref: `/blog/${p.id}`, postUrl: p.url })))
+    .map(({ p, f }) => ({ title: p.title, url: p.url, clicks: f!.clicks, impressions: f!.impressions, ctr: f!.ctr, position: f!.position, queries: f!.queries, topQuery: f!.top[0]?.query ?? null, views: f!.views }));
+  const queryRows: QueryRow[] = shown.flatMap(({ p, f }) => f!.top.map((t) => ({ query: t.query, href: keywordHref(t.query), clicks: t.clicks, impressions: t.impressions, position: t.position, postTitle: p.title, postUrl: p.url })))
     .sort((x, y) => y.clicks - x.clicks || y.impressions - x.impressions);
 
+  const byId = new Map(posts.map((p) => [p.id, p]));
   const rows = posts.map((p) => {
     const f = perf.get(pathOf(p.url));
     const issues = a.issues.get(p.id) ?? [];
     return {
-      published: p.published_date ?? "", title: p.title, title_href: `/blog/${p.id}`, title_img: p.featured_image?.url ?? null,
-      title_desc: p.excerpt ?? "", title_facts: postFacts(p), words: p.word_count, keyword: p.keywords?.target ?? "",
+      published: p.published_date ?? "", title: p.title, title_href: p.url, title_ext: true, title_img: p.featured_image?.url ?? null,
+      title_desc: p.excerpt ?? "", title_table: keyFacts(p, f), title_facts: moreFacts(p, f, issues, (a.inbound.get(pathOf(p.url)) ?? []).map((x) => ({ ...x, url: byId.get(x.id)?.url ?? null }))), words: p.word_count, keyword: p.keywords?.target ?? "",
       area: p.geo?.neighborhood ?? "", zip: p.geo?.zip ?? "", crossings: p.geo?.road_crossings.length ?? 0, landmarks: p.geo?.landmarks.length ?? 0,
       places: [...(p.geo?.road_crossings ?? []), ...(p.geo?.landmarks ?? [])].join("; "),
       map: !p.map ? "none" : p.map.matches_profile ? "your profile" : p.map.matches_profile === false ? "other place" : "map",
@@ -208,7 +208,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
             <ul className="space-y-2.5 text-[13px]">
               {(thisMonth.length ? thisMonth : posts.filter((p) => p.published_date)).slice(0, 5).map((p) => (
                 <li key={p.id} className="min-w-0">
-                  <Link href={`/blog/${p.id}`} className="line-clamp-1 font-medium hover:underline" title={p.title}>{p.title}</Link>
+                  <a href={p.url} target="_blank" rel="noopener noreferrer" className="line-clamp-1 font-medium hover:underline" title={p.title}>{p.title}</a>
                   <p className="text-xs text-muted">{day(p.published_date)} · {fmtInt(p.word_count)} words{p.geo?.neighborhood ? ` · ${p.geo.neighborhood}` : ""}</p>
                 </li>
               ))}
@@ -258,7 +258,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
       </div>
 
       <div className="mt-6">
-        <ResearchTable title="All posts" source={gscOn ? [blogSrc, "gsc", "ga4"] : [blogSrc, "ga4"]} rows={rows} grid={{ title: "title", table: ["published", "keyword", "area", "places", "service", "words", "links_out", "links_in", "sessions", "views", "clicks", "impressions", "ctr", "position"] }} pageSize={25} csvName={`blog-posts-${client.name.replace(/[^\w-]+/g, "-")}`}
+        <ResearchTable title="All posts" source={gscOn ? [blogSrc, "gsc", "ga4"] : [blogSrc, "ga4"]} rows={rows} grid={{ title: "title" }} pageSize={25} csvName={`blog-posts-${client.name.replace(/[^\w-]+/g, "-")}`}
           searchKeys={["title", "keyword", "area", "places", "top_query", "dfs_kw", "service", "suggested"]} initialSort={{ key: "published", dir: "desc" }}
           facets={[{ key: "month", label: "Month" }, { key: "map", label: "Map" }, { key: "area", label: "Neighbourhood" }]}
           presets={[
@@ -285,22 +285,52 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
   );
 }
 
-/** "View full description" table under each post: where it targets and what it links to */
-function postFacts(p: BlogPost) {
-  const g = p.geo, list = (xs: string[] | undefined) => (xs ?? []).join(", ");
-  const out = p.links.filter((l) => l.internal && l.url !== p.target_service?.url).slice(0, 6);
+const list = (xs: string[] | undefined) => (xs ?? []).join(", ");
+const KIND: Record<string, string> = { home: "Home page", post: "Blog post", service: "Service page", contact: "Contact page", page: "Page", internal: "Your site", map: "Google Maps", external: "Other site" };
+/** several lines under one label: the label on the first line only */
+const lines = (label: string, items: { value: string; href?: string }[]): Fact[] => items.filter((x) => x.value).map((x, i) => ({ label: i === 0 ? label : "", ...x }));
+
+/**
+ * The table on each post card: what the post targets and how it performs, the points that matter most. The
+ * rest is in moreFacts ("View full description"); nothing is in both.
+ */
+function keyFacts(p: BlogPost, f: BlogPerf | undefined): Fact[] {
+  const g = p.geo, svc = p.target_service;
   return [
-    { label: "Neighbourhood", value: g?.neighborhood ?? "" },
-    { label: "City", value: g?.city ?? "" },
-    { label: "ZIP", value: [g?.zip, ...(g?.zip_codes ?? [])].filter((z, i, a) => z && a.indexOf(z) === i).join(", ") },
-    { label: "Nearby areas", value: list(g?.neighborhoods) },
-    { label: "Landmarks", value: list(g?.landmarks) },
-    { label: "Road crossings", value: list(g?.road_crossings) },
-    { label: "Map", value: !p.map ? "" : `${p.map.place_name ?? (p.map.embed ? "Embedded map" : "Map link")}${p.map.matches_profile ? " (your profile)" : p.map.matches_profile === false ? " (another place)" : ""}` },
-    { label: "Linking to", value: p.target_service ? `${p.target_service.title}${p.target_service.anchor ? ` ("${p.target_service.anchor}")` : ""}` : "", href: p.target_service?.url },
-    { label: "Suggested link", value: !p.target_service && p.suggested_service ? p.suggested_service.title : "", href: p.suggested_service?.url },
-    ...out.map((l, i) => ({ label: i === 0 ? "Other links" : "", value: l.anchor || l.path || l.url, href: l.url })),
+    { label: "Published", value: p.published_date ?? "" },
     { label: "Target keyword", value: p.keywords?.target ?? "" },
+    { label: "Target neighbourhood", value: g?.neighborhood ?? "" },
+    { label: "Target street crossings", value: list(g?.road_crossings) },
+    { label: "Target landmarks", value: list(g?.landmarks) },
+    { label: "Target service page", value: svc ? `${svc.title}${svc.anchor ? ` ("${svc.anchor}")` : ""}` : "", href: svc?.url },
+    { label: "Words", value: fmtInt(p.word_count) },
+    { label: "Clicks", value: f ? fmtInt(f.clicks) : "" },
+    { label: "Impressions", value: f ? fmtInt(f.impressions) : "" },
+    { label: "Average position", value: f?.position != null ? f.position.toFixed(1) : "" },
+  ];
+}
+
+/** "View full description": the post's text and the less important details, taken from what its own page used to show */
+function moreFacts(p: BlogPost, f: BlogPerf | undefined, issues: string[], inbound: { title: string; anchor: string; url: string | null }[]): Fact[] {
+  const g = p.geo, svc = p.target_service, dfs = p.keywords?.dfs ?? [];
+  const otherAreas = (g?.neighborhoods ?? []).filter((x) => x !== g?.neighborhood);
+  const out = p.links.filter((l) => l.url !== svc?.url).slice(0, 8);
+  return [
+    { label: "Target city", value: g?.city ?? "" },
+    { label: "Target ZIP", value: [g?.zip, ...(g?.zip_codes ?? [])].filter((z, i, a) => z && a.indexOf(z) === i).join(", ") },
+    { label: "Other target areas", value: list(otherAreas) },
+    { label: "Map", value: !p.map ? "" : `${p.map.place_name ?? (p.map.embed ? "Embedded map" : "Map link")}${p.map.matches_profile ? " (your profile)" : p.map.matches_profile === false ? " (another place)" : ""}` },
+    { label: "Suggested service page", value: !svc && p.suggested_service ? p.suggested_service.title : "", href: p.suggested_service?.url },
+    { label: "Secondary keywords", value: list(p.keywords?.secondary) },
+    ...lines("Google queries", (f?.top ?? []).slice(0, 5).map((t) => ({ value: `${t.query} · ${fmtInt(t.clicks)} clicks · position ${t.position?.toFixed(1) ?? "—"}` }))),
+    ...lines("Ranking keywords", dfs.slice(0, 5).map((k) => ({ value: `${k.keyword} · rank ${k.position ?? "—"} · ${fmtInt(k.volume)} searches a month` }))),
+    { label: "Page views", value: f ? fmtInt(f.views) : "" },
+    { label: "Sessions", value: f ? fmtInt(f.sessions) : "" },
+    { label: "Click-through rate", value: f && f.impressions > 0 ? `${((f.clicks / f.impressions) * 100).toFixed(1)}%` : "" },
+    { label: "Internal links", value: `${fmtInt(p.internal_links)} (${fmtInt(p.external_links)} to other sites)` },
+    ...lines("Links in this post", out.map((l) => ({ value: `${l.anchor || "(no anchor text)"} · ${KIND[l.kind] ?? l.kind}`, href: l.url }))),
+    ...lines("Posts linking here", inbound.slice(0, 5).map((x) => ({ value: `${x.title} ("${x.anchor || "no anchor"}")`, href: x.url ?? undefined }))),
+    { label: "Issues", value: issues.map((k) => ISSUES[k as keyof typeof ISSUES]?.label).filter(Boolean).join(", ") },
     { label: "Categories", value: list(p.categories) },
   ];
 }

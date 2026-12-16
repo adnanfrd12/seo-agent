@@ -6,21 +6,21 @@ import { ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SourceNote } from "@/components/dashboard/source";
 
-export interface KeywordRow { keyword: string; href: string; volume: number; position: number | null; posts: number; postTitle: string; postHref: string; postUrl: string }
-export interface PostRow { title: string; href: string; url: string; clicks: number; impressions: number; ctr: number | null; position: number | null; queries: number; topQuery: string | null; views: number }
-export interface QueryRow { query: string; href: string; clicks: number; impressions: number; position: number | null; postTitle: string; postHref: string; postUrl: string }
+export interface KeywordRow { keyword: string; href: string; volume: number; position: number | null; posts: number; postTitle: string; postUrl: string }
+export interface PostRow { title: string; url: string; clicks: number; impressions: number; ctr: number | null; position: number | null; queries: number; topQuery: string | null; views: number }
+export interface QueryRow { query: string; href: string; clicks: number; impressions: number; position: number | null; postTitle: string; postUrl: string }
 
 const PAGE = 10;
 const int = (n: number) => n.toLocaleString("en-US");
 const pos = (n: number | null) => (n == null ? "—" : n.toFixed(1).replace(/\.0$/, ""));
 const pathOf = (u: string) => { try { return new URL(u).pathname; } catch { return u; } };
 
-/** The page a row points at: the post's title (opens its details here) and its address (opens the live page). */
-function PageCell({ title, href, url }: { title: string; href: string; url: string }) {
+/** The page a row points at: the post's title opens the live post on the website, in a new tab. */
+function PageCell({ title, url }: { title: string; url: string }) {
   return (
     <div className="min-w-0">
-      <Link href={href} className="line-clamp-1 font-medium hover:underline" title={title}>{title}</Link>
-      <a href={url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-xs text-muted hover:text-accent" title={url}>
+      <a href={url} target="_blank" rel="noopener noreferrer" className="line-clamp-1 font-medium hover:underline" title={title}>{title}</a>
+      <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 text-xs text-muted hover:text-accent" title={url}>
         <span className="truncate">{pathOf(url)}</span><ExternalLink className="size-3 shrink-0" aria-hidden />
       </a>
     </div>
@@ -109,7 +109,7 @@ export function BlogInsightTabs({ keywords, posts, queries, gscOn, keywordsEmpty
                   <td className={td}><Link href={k.href} className="font-medium text-accent hover:underline">{k.keyword}</Link>{k.posts > 1 && <p className="text-xs text-muted">{k.posts} posts rank for it</p>}</td>
                   <td className={cn(tdR, "font-semibold", rankTone(k.position))}>{k.position == null ? "—" : `#${k.position}`}</td>
                   <td className={tdR}><Bar value={k.volume} max={maxVolume} /></td>
-                  <td className={cn(td, "max-w-[22rem]")}><PageCell title={k.postTitle} href={k.postHref} url={k.postUrl} /></td>
+                  <td className={cn(td, "max-w-[22rem]")}><PageCell title={k.postTitle} url={k.postUrl} /></td>
                 </tr>
               ))}
             </tbody>
@@ -121,8 +121,8 @@ export function BlogInsightTabs({ keywords, posts, queries, gscOn, keywordsEmpty
             <thead className="border-b border-hairline"><tr><th className={th}>Post</th><th className={thR}>Clicks</th><th className={thR}>Impressions</th><th className={thR}>CTR</th><th className={thR}>Avg. position</th><th className={th}>Top query</th><th className={thR}>Page views</th></tr></thead>
             <tbody className="divide-y divide-hairline">
               {slice(posts).map((p) => (
-                <tr key={p.href}>
-                  <td className={cn(td, "max-w-[22rem]")}><PageCell title={p.title} href={p.href} url={p.url} /></td>
+                <tr key={p.url}>
+                  <td className={cn(td, "max-w-[22rem]")}><PageCell title={p.title} url={p.url} /></td>
                   <td className={cn(tdR, "font-semibold")}>{int(p.clicks)}</td>
                   <td className={tdR}><Bar value={p.impressions} max={maxImpr} /></td>
                   <td className={tdR}>{p.ctr == null ? "—" : `${(p.ctr * (p.ctr <= 1 ? 100 : 1)).toFixed(1)}%`}</td>
@@ -140,12 +140,12 @@ export function BlogInsightTabs({ keywords, posts, queries, gscOn, keywordsEmpty
             <thead className="border-b border-hairline"><tr><th className={th}>Query</th><th className={thR}>Clicks</th><th className={thR}>Impressions</th><th className={thR}>Position</th><th className={th}>Page shown</th></tr></thead>
             <tbody className="divide-y divide-hairline">
               {slice(queries).map((q, i) => (
-                <tr key={`${q.query}-${q.postHref}-${i}`}>
+                <tr key={`${q.query}-${q.postUrl}-${i}`}>
                   <td className={td}><Link href={q.href} className="font-medium text-accent hover:underline">{q.query}</Link></td>
                   <td className={cn(tdR, "font-semibold")}>{int(q.clicks)}</td>
                   <td className={tdR}>{int(q.impressions)}</td>
                   <td className={cn(tdR, rankTone(q.position))}>{pos(q.position)}</td>
-                  <td className={cn(td, "max-w-[22rem]")}><PageCell title={q.postTitle} href={q.postHref} url={q.postUrl} /></td>
+                  <td className={cn(td, "max-w-[22rem]")}><PageCell title={q.postTitle} url={q.postUrl} /></td>
                 </tr>
               ))}
             </tbody>

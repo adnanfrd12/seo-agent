@@ -52,7 +52,7 @@ function postDetail(p: BlogPost, a: BlogAnalysis, f: BlogPerf | undefined) {
   for (const l of p.links) kinds[l.kind] = (kinds[l.kind] ?? 0) + 1;
   const dfs = p.keywords?.dfs ?? [];
   return compactObj({
-    id: p.id, title: p.title, url: p.url, dashboard_page: `/blog/${p.id}`,
+    id: p.id, title: p.title, url: p.url,
     published: p.published_date, modified: p.modified_at?.slice(0, 10), categories: p.categories, tags: p.tags, words: p.word_count,
     featured_image: p.featured_image ? (p.featured_image.unreadable ? "set (details not readable)" : p.featured_image.alt ? `alt text: ${clip(p.featured_image.alt, 120)}` : "no alt text") : "none",
     keywords: compactObj({

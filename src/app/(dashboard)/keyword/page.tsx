@@ -95,7 +95,7 @@ export default async function KeywordPage({ searchParams }: { searchParams: Prom
     const dfsHit = (k.dfs ?? []).find((d) => norm(d.keyword) === key);
     const how = norm(k.target) === key ? "Target keyword" : (k.secondary ?? []).some((s) => norm(s) === key) ? "Secondary keyword" : dfsHit ? "Ranks for it (DataForSEO)" : null;
     if (!how) continue;
-    blog.push({ title: p.title || p.url, title_href: `/blog/${p.id}`, how, position: dfsHit?.position ?? null, url: p.url });
+    blog.push({ title: p.title || p.url, title_href: p.url, title_ext: true, how, position: dfsHit?.position ?? null, url: p.url });
   }
 
   const nothing = gsc.length === 0 && ranked.length === 0 && kws.length === 0 && blog.length === 0;
