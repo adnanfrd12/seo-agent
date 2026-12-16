@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
-import { progressAction, runTrackerAction } from "@/app/(dashboard)/ai-visibility/trackers/actions";
+import { useCallback, useState, useTransition } from "react";
+import { runTrackerAction } from "@/app/(dashboard)/ai-visibility/trackers/actions";
 import { usd } from "@/lib/aiv/engines";
 import { useToast } from "./dialog";
+import { RunLine } from "./trackers/run-progress";
 
 export interface OpsTracker { id: string; name: string; prompts: number; costPerRun: number; last: string | null; next: string | null; days: number | null; status: "active" | "paused"; running: { snapshotId: string; done: number; total: number } | null }
 
@@ -26,37 +27,17 @@ export function OpsBar({ screen, trackers, current, picker, connected, total, sp
   // runs started here, and live numbers polled for any run (including ones already going when the page loaded)
   const [started, setStarted] = useState<Record<string, string>>({});
   const [live, setLive] = useState<Record<string, { done: number; total: number } | "done">>({});
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const runs: Record<string, { done: number; total: number; tracker: string }> = {};
   for (const x of trackers) if (x.running && live[x.running.snapshotId] !== "done") runs[x.running.snapshotId] = { done: x.running.done, total: x.running.total, tracker: x.id };
   for (const [sid, tid] of Object.entries(started)) if (live[sid] !== "done") runs[sid] = { done: 0, total: 0, tracker: tid };
   for (const sid of Object.keys(runs)) { const l = live[sid]; if (l && l !== "done") runs[sid] = { ...runs[sid], ...l }; }
 
-  const ids = Object.keys(runs).join(",");
-  useEffect(() => {
-    if (!ids) return;
-    let stop = false;
-    const tick = async () => {
-      const r = await progressAction(ids.split(",")).catch(() => null);
-      if (stop) return;
-      if (r?.ok) {
-        const ended = r.runs.filter((x) => x.finished);
-        setLive((m) => {
-          const n = { ...m };
-          for (const x of r.runs) n[x.snapshotId] = x.finished ? "done" : { done: x.done, total: x.total };
-          return n;
-        });
-        for (const x of ended) toast(`Run finished: ${(x.done - x.failed).toLocaleString("en-US")} answers${x.failed ? `, ${x.failed} failed` : ""}, ${usd(x.cost)} spent.`);
-        if (ended.length) router.refresh();
-      }
-      timer.current = setTimeout(tick, 3000);
-    };
-    timer.current = setTimeout(tick, 1500);
-    return () => { stop = true; clearTimeout(timer.current); };
-  }, [ids, router, toast]);
+  const finish = useCallback((sid: string, x: { done: number; failed: number; cost: number }) => {
+    setLive((m) => ({ ...m, [sid]: "done" }));
+    toast(`Run finished: ${(x.done - x.failed).toLocaleString("en-US")} answers${x.failed ? `, ${x.failed} failed` : ""}, ${usd(x.cost)} spent.`);
+  }, [toast]);
 
   const active = Object.entries(runs)[0];
-  const runName = active ? trackers.find((x) => x.id === active[1].tracker)?.name ?? "tracker" : null;
   const left = budget == null ? null : Math.max(0, budget - spent);
 
   const run = () => {
@@ -85,10 +66,7 @@ export function OpsBar({ screen, trackers, current, picker, connected, total, sp
       )}
       <span className="r">
         {active ? (
-          <>
-            <span className="m">Running <b>{runName}</b> · {active[1].done.toLocaleString("en-US")} of {active[1].total ? active[1].total.toLocaleString("en-US") : "…"} answers</span>
-            <progress max={active[1].total || 1} value={active[1].done} aria-label="Run progress" />
-          </>
+          <RunLine key={active[0]} snapshotId={active[0]} canEdit={canRun} start={active[1]} onFinish={(x) => finish(active[0], x)} />
         ) : (
           <>
             <span className="m">Last run <b>{t?.last ?? "not yet"}</b></span>

@@ -172,13 +172,13 @@ export async function runTrackerAction(trackerId: string): Promise<R<{ message: 
 }
 
 /** Live progress of open runs; restarts the worker when a run has queued answers and nothing is working on them. */
-export async function progressAction(snapshotIds: string[]): Promise<R<{ runs: { snapshotId: string; done: number; total: number; failed: number; finished: boolean; cost: number }[] }>> {
+export async function progressAction(snapshotIds: string[]): Promise<R<{ runs: { snapshotId: string; done: number; total: number; failed: number; finished: boolean; cost: number; startedAt: string | null; stopped: number }[] }>> {
   const ids = snapshotIds.filter((s) => uuid.safeParse(s).success).slice(0, 20);
   const ctx = await aivContext().catch(() => null);
   if (!ctx) return { ok: false, error: "No client selected." };
   if (!ids.length) return { ok: true, runs: [] };
   const { admin, client } = ctx;
-  const { data: snaps } = await admin.from("aiv_snapshots").select("id, total, finished_at, cost").eq("client_id", client.id).in("id", ids);
+  const { data: snaps } = await admin.from("aiv_snapshots").select("id, total, finished_at, cost, started_at").eq("client_id", client.id).in("id", ids);
   const runs = [];
   for (const s of snaps ?? []) {
     const { data } = await admin.rpc("aiv_snapshot_progress", { p_snapshot: s.id });
@@ -186,10 +186,38 @@ export async function progressAction(snapshotIds: string[]): Promise<R<{ runs: {
     if (p && !s.finished_at && p.queued + p.running === 0) await closeSnapshots(admin, [s.id]);
     if (p && !s.finished_at && p.queued > 0 && p.running === 0 && ctx.canEdit) kick(s.id);
     const finished = !!s.finished_at || (!!p && p.queued + p.running === 0);
-    runs.push({ snapshotId: s.id, done: (p?.done ?? 0) + (p?.failed ?? 0) + (p?.dead ?? 0), total: s.total ?? 0, failed: (p?.failed ?? 0) + (p?.dead ?? 0), finished, cost: Number(s.cost ?? 0) });
+    runs.push({ snapshotId: s.id, done: (p?.done ?? 0) + (p?.failed ?? 0) + (p?.dead ?? 0), total: s.total ?? 0, failed: (p?.failed ?? 0) + (p?.dead ?? 0), finished, cost: Number(s.cost ?? 0), startedAt: s.started_at ?? null, stopped: 0 });
   }
   if (runs.some((r) => r.finished)) revalidatePath(PATH);
   return { ok: true, runs };
+}
+
+/**
+ * Stops an open run. Answers still waiting in the queue are ended as failed with "Stopped by [name]" so nothing more is ordered;
+ * answers already being paid for are kept when they come back, and the run closes by itself once they are in.
+ */
+export async function cancelRunAction(snapshotId: string): Promise<R<{ message: string }>> {
+  if (!uuid.safeParse(snapshotId).success) return { ok: false, error: "Unknown run." };
+  const ctx = await editor(); if (isFail(ctx)) return ctx;
+  const { admin, client } = ctx;
+  try {
+    const { data: snap } = await admin.from("aiv_snapshots").select("id, total, finished_at").eq("id", snapshotId).eq("client_id", client.id).maybeSingle();
+    if (!snap) return { ok: false, error: "That run no longer exists." };
+    if (snap.finished_at) return { ok: false, error: "This run has just finished." };
+    const who = ctx.user?.email ? String(ctx.user.email).split("@")[0] : "a person";
+    const now = new Date().toISOString();
+    const { data: ended } = await admin.from("aiv_jobs").update({ status: "dead", last_error: `Stopped by ${who}`, finished_at: now })
+      .eq("snapshot_id", snapshotId).eq("status", "queued").select("id");
+    const stopped = ended?.length ?? 0;
+    await closeSnapshots(admin, [snapshotId]);
+    const { data: after } = await admin.from("aiv_snapshots").select("answers, failed, cost, finished_at").eq("id", snapshotId).maybeSingle();
+    const { data: prog } = await admin.rpc("aiv_snapshot_progress", { p_snapshot: snapshotId });
+    const p = (Array.isArray(prog) ? prog[0] : prog) as { running: number; done: number; failed: number; dead: number } | null;
+    const kept = p?.done ?? after?.answers ?? 0;
+    revalidatePath(PATH);
+    const waiting = p?.running ?? 0;
+    return { ok: true, message: `Run stopped. ${kept.toLocaleString("en-US")} answer${kept === 1 ? " was" : "s were"} kept, ${stopped.toLocaleString("en-US")} stopped.${waiting ? ` ${waiting} already being paid for will be kept when they come back.` : ` Cost so far: ${usd(Number(after?.cost ?? 0))}.`}` };
+  } catch (e) { return fail(e); }
 }
 
 /* ------------------------------------------------------------------ list actions */

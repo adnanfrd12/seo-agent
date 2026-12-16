@@ -263,3 +263,8 @@ button.aiv-tg { border: 0; cursor: pointer; font-family: inherit; }
 .aiv-bar { display: grid; grid-template-columns: 120px 1fr 56px; gap: 10px; align-items: center; font-size: 12.5px; }
 .aiv-bar i { display: block; height: 8px; border-radius: 4px; background: var(--a-soft); overflow: hidden; }
 .aiv-bar i b { display: block; height: 100%; border-radius: 4px; }
+
+/* live run indicator */
+.aiv-pulse { width: 8px; height: 8px; border-radius: 50%; background: #0a8f4e; display: inline-block; animation: aiv-pulse 1.4s ease-in-out infinite; }
+@keyframes aiv-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
+@media (prefers-reduced-motion: reduce) { .aiv-pulse { animation: none; } }

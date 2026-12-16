@@ -15,7 +15,7 @@ export default async function TrackersPage() {
   const trackers = await loadTrackers(ctx);
   const rows = trackers.map((t) => ({
     id: t.id, name: t.name, prompts: t.prompts, engines: t.runnable.length, enginesTotal: ctx.engines.length, days: t.days, status: t.status,
-    last: t.last, next: t.next, costPerRun: t.costPerRun, costPerMonth: t.costPerMonth, running: !!t.running,
+    last: t.last, next: t.next, costPerRun: t.costPerRun, costPerMonth: t.costPerMonth, running: t.running,
   }));
   return (
     <AivShell ctx={ctx} screen="Trackers" trackers={trackers}>

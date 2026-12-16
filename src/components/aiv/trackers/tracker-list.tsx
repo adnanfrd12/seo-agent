@@ -9,10 +9,11 @@ import { DataTable, type Column } from "../data-table";
 import { Dialog, useToast } from "../dialog";
 import { Info } from "../info";
 import { EmptyState } from "../ui";
+import { RunLine } from "./run-progress";
 
 export interface ListTracker {
   id: string; name: string; prompts: number; engines: number; enginesTotal: number; days: number | null; status: "active" | "paused";
-  last: string | null; next: string | null; costPerRun: number; costPerMonth: number | null; running: boolean;
+  last: string | null; next: string | null; costPerRun: number; costPerMonth: number | null; running: { snapshotId: string; done: number; total: number } | null;
 }
 
 const rerun = (d: number | null) => (d ? `Every ${d === 1 ? "day" : `${d} days`}` : "Once, manual");
@@ -41,10 +42,10 @@ export function TrackerList({ rows, canEdit }: { rows: ListTracker[]; canEdit: b
     { key: "month", label: "Per month", info: "credit", num: true, value: (r) => (r.status === "active" ? r.costPerMonth : null), cell: (r) => (r.status === "active" && r.costPerMonth != null ? usd(r.costPerMonth) : <span className="mute">-</span>) },
     {
       key: "status", label: "Status", value: (r) => r.status,
-      cell: (r) => (
+      cell: (r) => r.running ? <RunLine snapshotId={r.running.snapshotId} canEdit={canEdit} start={r.running} /> : (
         <button type="button" className={`aiv-tg${r.status === "active" ? " ok" : ""}`} disabled={!canEdit || busy} title={`${r.status === "active" ? "Pause" : "Resume"} this tracker`}
           onClick={() => act(() => toggleTrackerAction(r.id))}>
-          {r.running ? "Running" : r.status === "active" ? "Active" : "Paused"}
+          {r.status === "active" ? "Active" : "Paused"}
         </button>
       ),
     },
@@ -54,10 +55,10 @@ export function TrackerList({ rows, canEdit }: { rows: ListTracker[]; canEdit: b
         <span style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
           <Link className="aiv-btn sm" href={`/ai-visibility?tracker=${r.id}`}>Open report</Link>
           {canEdit && <>
-            <button type="button" className="aiv-btn sm" disabled={busy || r.running || !r.prompts} onClick={() => act(() => runTrackerAction(r.id))}>Run now <small>{usd(r.costPerRun)}</small></button>
+            <button type="button" className="aiv-btn sm" disabled={busy || !!r.running || !r.prompts} onClick={() => act(() => runTrackerAction(r.id))}>Run now <small>{usd(r.costPerRun)}</small></button>
             <Link className="aiv-btn sm" href={`/ai-visibility/trackers/${r.id}`}>Edit</Link>
             <button type="button" className="aiv-btn sm" disabled={busy} onClick={() => act(() => duplicateTrackerAction(r.id))}>Duplicate</button>
-            <button type="button" className="aiv-btn sm" disabled={busy || r.running} onClick={() => setDel(r)}>Delete</button>
+            <button type="button" className="aiv-btn sm" disabled={busy || !!r.running} onClick={() => setDel(r)}>Delete</button>
           </>}
         </span>
       ),
