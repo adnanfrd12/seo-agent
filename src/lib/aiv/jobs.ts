@@ -297,6 +297,23 @@ export async function endOverdueRuns(admin: SupabaseClient) {
   return { runs: ids.length, ended };
 }
 
+/**
+ * A run that never started: still open 10 minutes after it was created and it has no job at all (the code that queues its answers failed).
+ * It is closed as failed with a reason a person can read, so it cannot read "Running" for ever.
+ */
+export async function closeNeverStarted(admin: SupabaseClient) {
+  const cut = new Date(Date.now() - 10 * 60_000).toISOString();
+  const { data: old } = await admin.from("aiv_snapshots").select("id, total").is("finished_at", null).lt("started_at", cut).limit(50);
+  let closed = 0;
+  for (const s of old ?? []) {
+    const { count } = await admin.from("aiv_jobs").select("id", { count: "exact", head: true }).eq("snapshot_id", s.id);
+    if ((count ?? 0) > 0) continue;
+    const { error } = await admin.from("aiv_snapshots").update({ answers: 0, failed: s.total ?? 0, finished_at: new Date().toISOString() }).eq("id", s.id).is("finished_at", null);
+    if (!error) closed++;
+  }
+  return closed;
+}
+
 /** One worker call: claim, run a few at a time, loop until ~70% of the time budget is used. */
 export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: { concurrency?: number; snapshotId?: string } = {}) {
   const worker = `w-${randomUUID().slice(0, 8)}`;
@@ -321,6 +338,7 @@ export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: {
 export async function tick(admin: SupabaseClient, budgetMs: number) {
   const requeued = Number((await admin.rpc("aiv_requeue_stuck", { p_margin_seconds: 300 })).data ?? 0);
   const overdue = await endOverdueRuns(admin).catch(() => ({ runs: 0, ended: 0 }));
+  await closeNeverStarted(admin).catch(() => 0);
   const opened = await enqueueDue(admin);
   const scheduled = await scheduled_(admin);
   const ort = await tickOrt(admin).catch((e) => { log({ outcome: "ort_tick_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });

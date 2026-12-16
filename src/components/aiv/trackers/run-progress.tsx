@@ -2,10 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { cancelRunAction, progressAction } from "@/app/(dashboard)/ai-visibility/trackers/actions";
+import { cancelRunAction, continueRunAction, progressAction } from "@/app/(dashboard)/ai-visibility/trackers/actions";
+import { ageText, runState } from "@/lib/runs/state";
 import { Dialog, useToast } from "../dialog";
 
-type P = { done: number; total: number; failed: number; startedAt: string | null; finished: boolean } | null;
+type P = { done: number; total: number; failed: number; startedAt: string | null; finished: boolean; lastProgressAt: string | null; explained: boolean; backgroundStopped: boolean } | null;
 
 /** "Cancel run" with a warning first: what is kept, what is stopped and what cannot be refunded. */
 export function CancelRun({ snapshotId, done, total }: { snapshotId: string; done: number; total: number }) {
@@ -57,7 +58,7 @@ export function RunLine({ snapshotId, canEdit, start, onFinish }: { snapshotId: 
       if (stop) return;
       const x = r && r.ok ? r.runs[0] : null;
       if (!x) { setErr(true); t = setTimeout(tick, 5000); return; }
-      setErr(false); setP({ done: x.done, total: x.total, failed: x.failed, startedAt: x.startedAt, finished: x.finished });
+      setErr(false); setP({ done: x.done, total: x.total, failed: x.failed, startedAt: x.startedAt, finished: x.finished, lastProgressAt: x.lastProgressAt, explained: x.explained, backgroundStopped: x.backgroundStopped });
       if (x.finished) { onFinish?.({ done: x.done, failed: x.failed, cost: x.cost }); router.refresh(); return; }
       t = setTimeout(tick, 2000);
     };
@@ -67,12 +68,24 @@ export function RunLine({ snapshotId, canEdit, start, onFinish }: { snapshotId: 
   const elapsed = useElapsed(p?.startedAt, !!p && !p.finished);
   const done = p?.done ?? start?.done ?? 0, total = p?.total ?? start?.total ?? 0;
   const pct = total ? Math.min(100, Math.floor((done / total) * 100)) : 0;
+  const toast = useToast();
+  const [continuing, setContinuing] = useState(false);
+  const [tickNow, setTickNow] = useState<number | null>(null);
+  useEffect(() => { const t0 = setTimeout(() => setTickNow(Date.now()), 0); const t = setInterval(() => setTickNow(Date.now()), 5000); return () => { clearTimeout(t0); clearInterval(t); }; }, []);
+  const st = p && p.startedAt && tickNow != null
+    ? runState({ total, done, now: tickNow, startedAt: new Date(p.startedAt).getTime(), lastProgressAt: p.lastProgressAt ? new Date(p.lastProgressAt).getTime() : null, backgroundStopped: p.backgroundStopped, explainedWaiting: p.explained })
+    : null;
+  const warn = st?.tone === "warn";
+  const word = st ? st.label.split(" · ")[0] : "Running";
+  const goOn = async () => { setContinuing(true); const r = await continueRunAction(snapshotId).catch(() => null); setContinuing(false); toast(r ? (r.ok ? r.message : r.error) : "Could not continue the run. Try again."); };
   return (
     <span role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 10, fontSize: 12.5 }}>
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600, whiteSpace: "nowrap" }}><i className="aiv-pulse" aria-hidden />Running</span>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600, whiteSpace: "nowrap" }}>{warn ? <i aria-hidden style={{ width: 8, height: 8, borderRadius: "50%", background: "#d97706", display: "inline-block" }} /> : <i className="aiv-pulse" aria-hidden />}<span style={warn ? { color: "#b45309" } : undefined} title={st?.label}>{word}</span></span>
       <span className="tnum" style={{ whiteSpace: "nowrap" }} title={`${done} of ${total} answers are done`}><b>{done.toLocaleString("en-US")}</b> / {total ? total.toLocaleString("en-US") : "…"}{p?.failed ? <span className="mute"> · {p.failed} failed</span> : null}</span>
       <span style={{ width: 96, height: 6, background: "var(--a-soft)", borderRadius: 3, overflow: "hidden", flex: "none" }} aria-hidden><i style={{ display: "block", width: `${pct}%`, height: "100%", background: "var(--a-accent, #4f46e5)", transition: "width .5s ease" }} /></span>
       <span className="tnum mute" style={{ minWidth: 34, whiteSpace: "nowrap" }}>{elapsed ?? "0:00"}</span>
+      {st && p?.lastProgressAt && st.key === "running" ? <span className="mute" style={{ whiteSpace: "nowrap" }}>last result {ageText((tickNow ?? 0) - new Date(p.lastProgressAt).getTime())} ago</span> : null}
+      {st && warn && canEdit && st.key === "stuck" ? <button type="button" className="aiv-btn sm" disabled={continuing} onClick={goOn}>{continuing ? "Continuing" : "Continue run"}</button> : null}
       {canEdit ? <CancelRun snapshotId={snapshotId} done={done} total={total} /> : null}
       {err ? <small className="mute">Reconnecting</small> : null}
     </span>

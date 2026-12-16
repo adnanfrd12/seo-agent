@@ -172,7 +172,7 @@ export async function runTrackerAction(trackerId: string): Promise<R<{ message: 
 }
 
 /** Live progress of open runs; restarts the worker when a run has queued answers and nothing is working on them. */
-export async function progressAction(snapshotIds: string[]): Promise<R<{ runs: { snapshotId: string; done: number; total: number; failed: number; finished: boolean; cost: number; startedAt: string | null; stopped: number }[] }>> {
+export async function progressAction(snapshotIds: string[]): Promise<R<{ runs: { snapshotId: string; done: number; total: number; failed: number; finished: boolean; cost: number; startedAt: string | null; stopped: number; lastProgressAt: string | null; explained: boolean; backgroundStopped: boolean }[] }>> {
   const ids = snapshotIds.filter((s) => uuid.safeParse(s).success).slice(0, 20);
   const ctx = await aivContext().catch(() => null);
   if (!ctx) return { ok: false, error: "No client selected." };
@@ -180,13 +180,19 @@ export async function progressAction(snapshotIds: string[]): Promise<R<{ runs: {
   const { admin, client } = ctx;
   const { data: snaps } = await admin.from("aiv_snapshots").select("id, total, finished_at, cost, started_at").eq("client_id", client.id).in("id", ids);
   const runs = [];
+  const { data: hb } = await admin.from("ort_heartbeat").select("last_tick_at, tick_interval_seconds").eq("id", 1).maybeSingle();
+  const backgroundStopped = !!hb?.last_tick_at && Date.now() - new Date(hb.last_tick_at).getTime() > 5 * (hb.tick_interval_seconds ?? 60) * 1000;
   for (const s of snaps ?? []) {
     const { data } = await admin.rpc("aiv_snapshot_progress", { p_snapshot: s.id });
+    const [{ data: lastJob }, { count: later }] = await Promise.all([
+      admin.from("aiv_jobs").select("finished_at").eq("snapshot_id", s.id).in("status", ["done", "dead", "failed"]).not("finished_at", "is", null).order("finished_at", { ascending: false }).limit(1),
+      admin.from("aiv_jobs").select("id", { count: "exact", head: true }).eq("snapshot_id", s.id).eq("status", "queued").gt("run_after", new Date().toISOString()),
+    ]);
     const p = (Array.isArray(data) ? data[0] : data) as { queued: number; running: number; done: number; failed: number; dead: number } | null;
     if (p && !s.finished_at && p.queued + p.running === 0) await closeSnapshots(admin, [s.id]);
     if (p && !s.finished_at && p.queued > 0 && p.running === 0 && ctx.canEdit) kick(s.id);
     const finished = !!s.finished_at || (!!p && p.queued + p.running === 0);
-    runs.push({ snapshotId: s.id, done: (p?.done ?? 0) + (p?.failed ?? 0) + (p?.dead ?? 0), total: s.total ?? 0, failed: (p?.failed ?? 0) + (p?.dead ?? 0), finished, cost: Number(s.cost ?? 0), startedAt: s.started_at ?? null, stopped: 0 });
+    runs.push({ snapshotId: s.id, done: (p?.done ?? 0) + (p?.failed ?? 0) + (p?.dead ?? 0), total: s.total ?? 0, failed: (p?.failed ?? 0) + (p?.dead ?? 0), finished, cost: Number(s.cost ?? 0), startedAt: s.started_at ?? null, stopped: 0, lastProgressAt: lastJob?.[0]?.finished_at ?? null, explained: (later ?? 0) > 0, backgroundStopped });
   }
   if (runs.some((r) => r.finished)) revalidatePath(PATH);
   return { ok: true, runs };
@@ -292,5 +298,39 @@ export async function retryFailedAction(snapshotId: string): Promise<R<{ message
     kick(snapshotId);
     revalidatePath(PATH);
     return { ok: true, message: `${ids.length.toLocaleString("en-US")} failed answer${ids.length === 1 ? "" : "s"} queued again, about ${usd(price)}.` };
+  } catch (e) { return fail(e); }
+}
+
+const lastContinue = new Map<string, number>();
+
+/**
+ * Continue run: does now what the sweep would do at the next tick for this one run. Answers whose worker was cut off go back to the queue,
+ * a worker is started, and the answer says what was done. At most once a minute for each run. It asks for no new approval, because it stays inside the tries each answer is allowed.
+ */
+export async function continueRunAction(snapshotId: string): Promise<R<{ message: string }>> {
+  if (!uuid.safeParse(snapshotId).success) return { ok: false, error: "Unknown run." };
+  const ctx = await editor(); if (isFail(ctx)) return ctx;
+  const { admin, client } = ctx;
+  try {
+    const { data: snap } = await admin.from("aiv_snapshots").select("id, finished_at").eq("id", snapshotId).eq("client_id", client.id).maybeSingle();
+    if (!snap) return { ok: false, error: "That run no longer exists." };
+    if (snap.finished_at) return { ok: false, error: "This run has just finished." };
+    const last = lastContinue.get(snapshotId) ?? 0;
+    if (Date.now() - last < 60_000) return { ok: false, error: "Continue run was used a moment ago. Try again in a minute." };
+    lastContinue.set(snapshotId, Date.now());
+    const back = Number((await admin.rpc("aiv_requeue_stuck", { p_margin_seconds: 0 })).data ?? 0);
+    const { count: due } = await admin.from("aiv_jobs").select("id", { count: "exact", head: true }).eq("snapshot_id", snapshotId).eq("status", "queued").lte("run_after", new Date().toISOString());
+    const { data: dfs } = await admin.from("aiv_jobs").select("created_at").eq("snapshot_id", snapshotId).in("kind", ["serp_post", "serp_collect"]).in("status", ["queued", "running"]).order("created_at").limit(1);
+    const { count: out } = await admin.from("aiv_jobs").select("id", { count: "exact", head: true }).eq("snapshot_id", snapshotId).in("kind", ["serp_post", "serp_collect"]).in("status", ["queued", "running"]);
+    await closeSnapshots(admin, [snapshotId]);
+    kick(snapshotId);
+    revalidatePath(PATH);
+    const n = back + (due ?? 0);
+    if (n > 0) return { ok: true, message: `${n.toLocaleString("en-US")} answer${n === 1 ? " was" : "s were"} put back to work.` };
+    if ((out ?? 0) > 0 && dfs?.[0]) {
+      const mins = Math.max(1, Math.round((Date.now() - new Date(dfs[0].created_at).getTime()) / 60_000));
+      return { ok: true, message: `Nothing to restart. ${out} search${out === 1 ? " is" : "es are"} with DataForSEO, the oldest sent ${mins} minute${mins === 1 ? "" : "s"} ago.` };
+    }
+    return { ok: true, message: "Nothing to restart. Answers still waiting are in a provider's rate limit wait and will go on by themselves." };
   } catch (e) { return fail(e); }
 }
