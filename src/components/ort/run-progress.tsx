@@ -22,13 +22,15 @@ function CancelRun({ trackerId, done, total }: { trackerId: string; done: number
   };
   return (
     <>
-      <button type="button" className="aiv-btn sm" onClick={() => setOpen(true)}>Cancel run</button>
+      <button type="button" className="aiv-btn sm" style={{ whiteSpace: "nowrap" }} onClick={() => setOpen(true)}>Cancel run</button>
       <Dialog open={open} onClose={() => (busy ? undefined : setOpen(false))} title="Cancel this run?" actions={<>
         <button type="button" className="aiv-btn" disabled={busy} onClick={() => setOpen(false)}>Keep running</button>
         <button type="button" className="aiv-btn pri" disabled={busy} onClick={go}>{busy ? "Cancelling" : "Cancel run"}</button>
       </>}>
-        <p>{done} of {total} checks have an answer. Those results are kept. The other {Math.max(0, total - done)} are stopped and their rankings are not saved.</p>
-        <p><b>Searches already sent to DataForSEO are paid for and cannot be refunded.</b> Cancelling now only stops anything more from being ordered or read. You can start a new run at any time.</p>
+        <div style={{ whiteSpace: "normal", overflowWrap: "anywhere", maxWidth: 440, display: "grid", gap: 10, lineHeight: 1.5 }}>
+          <p style={{ margin: 0 }}>{done} of {total} checks have an answer. Those results are kept. The other {Math.max(0, total - done)} are stopped and their rankings are not saved.</p>
+          <p style={{ margin: 0 }}><b>Searches already sent to DataForSEO are paid for and cannot be refunded.</b> Cancelling now only stops anything more from being ordered or read. You can start a new run at any time.</p>
+        </div>
       </Dialog>
     </>
   );
@@ -64,11 +66,11 @@ export function ListProgress({ trackerId, canEdit }: { trackerId: string; canEdi
   const elapsed = useElapsed(p?.startedAt, !!p);
   const pct = p && p.total ? Math.round((p.done / p.total) * 100) : 0;
   return (
-    <span role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 10, fontSize: 12.5, whiteSpace: "nowrap" }}>
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600 }}><i className="ort-pulse" aria-hidden />Running</span>
-      <span className="tnum" title={p ? `${p.done} of ${p.total} checks have an answer` : "Starting"}>{p ? <><b>{p.done}</b> / {p.total}</> : "Starting"}{p?.failed ? <span className="mute"> · {p.failed} failed</span> : null}</span>
+    <span role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 10, fontSize: 12.5 }}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600, whiteSpace: "nowrap" }}><i className="ort-pulse" aria-hidden />Running</span>
+      <span className="tnum" style={{ whiteSpace: "nowrap" }} title={p ? `${p.done} of ${p.total} checks have an answer` : "Starting"}>{p ? <><b>{p.done}</b> / {p.total}</> : "Starting"}{p?.failed ? <span className="mute"> · {p.failed} failed</span> : null}</span>
       <span style={{ width: 96, height: 6, background: "var(--a-soft)", borderRadius: 3, overflow: "hidden", flex: "none" }} aria-hidden><i style={{ display: "block", width: `${pct}%`, height: "100%", background: "var(--a-accent, #4f46e5)", transition: "width .5s ease" }} /></span>
-      <span className="tnum mute" style={{ minWidth: 34 }}>{elapsed ?? "0:00"}</span>
+      <span className="tnum mute" style={{ minWidth: 34, whiteSpace: "nowrap" }}>{elapsed ?? "0:00"}</span>
       {canEdit && p ? <CancelRun trackerId={trackerId} done={p.done} total={p.total} /> : null}
       {err ? <small className="mute">Reconnecting</small> : null}
     </span>
