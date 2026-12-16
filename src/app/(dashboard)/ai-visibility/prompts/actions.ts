@@ -4,7 +4,7 @@ import { z } from "zod";
 import { aivContext } from "@/lib/aiv/context";
 import { ENGINE, usd } from "@/lib/aiv/engines";
 import { gscCandidates, type Candidate } from "@/lib/aiv/prompt-research";
-import { answer, RateLimited } from "@/lib/aiv/providers";
+import { answer, plainReason } from "@/lib/aiv/providers";
 import { budgetBlock, priceCall, ratesFor, recordUsage } from "@/lib/aiv/pricing";
 import { revalidatePath } from "@/lib/revalidate";
 
@@ -123,13 +123,13 @@ export async function askAiAction(input: { seed: string; models: string[]; confi
   const out: Candidate[] = []; let spent = 0; const notes: string[] = [];
   for (const m of models) {
     try {
-      const r = await answer(m, { prompt, country: ctx.brand.country, language: ctx.brand.language }, ctx.cfg);
+      const r = await answer(m, { prompt, country: ctx.brand.country, language: ctx.brand.language, search: false }, ctx.cfg);
       const priced = priceCall({ engine: m, usage: r.usage, vendorCost: r.vendorCost, searchCalls: r.searchCalls, rate: (await ratesFor(ctx.admin, [r.model])).get(r.model) ?? null });
       spent += priced.cost;
       await recordUsage(ctx.admin, { clientId: ctx.client.id, brandId: ctx.brand.id, provider: ENGINE[m]?.capture === "serp" ? "dataforseo" : m, model: r.model, engine: m, purpose: "research", usage: r.usage, cost: priced.cost, mode: priced.mode });
       for (const line of r.text.split("\n")) { const t = clean(line.replace(/^[-*\d.)\s]+/, "")); if (t.length >= 8 && t.length <= 300 && /\?$|^(best|top|how|what|which|where|who|is|are|can|should)/i.test(t)) out.push({ text: t, source: `Ask AI · ${ENGINE[m]?.name ?? m}` }); }
     } catch (err) {
-      notes.push(`${ENGINE[m]?.name ?? m}: ${err instanceof RateLimited ? "slowed down by the provider, try again in a minute" : "did not answer"}`);
+      notes.push(plainReason(err, ENGINE[m]?.name ?? m).replace(/\.$/, ""));
     }
   }
   const seen = new Set<string>();

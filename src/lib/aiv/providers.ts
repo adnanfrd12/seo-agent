@@ -19,7 +19,7 @@ export interface AnswerResult {
   /** search tool calls billed per use (priced on top of tokens) */
   searchCalls: number;
 }
-export interface AskInput { prompt: string; country: string; language: string; location?: string | null }
+export interface AskInput { prompt: string; country: string; language: string; location?: string | null; /** false: ask without the engine's web search (used by prompt research; only Gemini honours it today) */ search?: boolean }
 
 /** A provider asked us to slow down: the job goes back to the queue without counting as an attempt. */
 export class RateLimited extends Error { constructor(message: string, public retryAfterSeconds: number) { super(message); } }
@@ -49,6 +49,21 @@ async function post(url: string, headers: Record<string, string>, body: J, name:
   if (res.status === 429) throw new RateLimited(`${name} is rate limiting (429).`, Number(res.headers.get("retry-after")) || 30);
   if (res.status === 401 || res.status === 403) throw new NotAvailable(`${name} rejected the API key (${res.status}). Check it in Integrations.`);
   throw new Error(`${name} answered ${res.status}: ${t}`);
+}
+
+/** A provider failure in plain words for the screen: what failed, why, and what to do (the stored error keeps the provider's own text). */
+export function plainReason(err: unknown, name: string): string {
+  if (err instanceof RateLimited) return `${name} asked us to slow down. Try again in a minute.`;
+  if (err instanceof NotAvailable) return err.message;
+  const m = err instanceof Error ? err.message : String(err);
+  if ((err instanceof Error && /Timeout|Abort/i.test(err.name)) || /timed? ?out|aborted/i.test(m)) return `${name} did not answer within ${TIMEOUT / 1000} seconds.`;
+  const code = Number(/answered (\d{3})/.exec(m)?.[1]);
+  const detail = m.replace(/^.*?answered \d{3}:\s*/, "").slice(0, 160);
+  if (code === 404) return `The model set for ${name} no longer exists. Choose another on Runs and connections.`;
+  if (code === 400) return `${name} refused the request: ${detail}`;
+  if (code >= 500) return `${name} is having a problem on its side (${code}). Try again shortly.`;
+  if (code) return `${name} answered ${code}: ${detail}`;
+  return `${name} failed: ${m.slice(0, 160)}`;
 }
 
 /** OpenAI-style Responses output (OpenAI, xAI, Perplexity Agent API): text, url annotations, web search calls. */
@@ -164,7 +179,7 @@ const ASK: Record<string, Asker> = {
   async gemini(e, i, cfg) {
     const model = modelOf(e, cfg);
     const j = await post(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { "x-goog-api-key": cfg.require("GEMINI_API_KEY") },
-      { contents: [{ role: "user", parts: [{ text: userText(i) }] }], tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: MAX_TOKENS, temperature: 0.7 } }, "Gemini");
+      { contents: [{ role: "user", parts: [{ text: userText(i) }] }], ...(i.search === false ? {} : { tools: [{ google_search: {} }] }), generationConfig: { maxOutputTokens: MAX_TOKENS, temperature: 0.7 } }, "Gemini");
     const c = obj(arr(j.candidates)[0]);
     const g = obj(c.groundingMetadata);
     const queries = uniq(arr(g.webSearchQueries).map(str));

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
-import { saveBudgetAction, pauseClientAction, setSwitchAction, snapshotLogAction, type EngineLog } from "@/app/(dashboard)/ai-visibility/runs/actions";
+import { saveBudgetAction, pauseClientAction, setSwitchAction, snapshotLogAction, testEnginesAction, testEstimateAction, type EngineLog, type EngineTest } from "@/app/(dashboard)/ai-visibility/runs/actions";
 import { ENGINE, engineColor, engineName, usd } from "@/lib/aiv/engines";
 import type { RunsData } from "@/lib/aiv/runs";
 import { DataTable, type Column } from "../data-table";
@@ -35,6 +35,41 @@ export function ConnectionsTable({ rows, platformAdmin, switches }: { rows: Conn
       </span>) },
   ];
   return <div className="aiv-card flush"><DataTable rows={rows} columns={cols} rowKey={(r) => r.key} searchable={false} csvName="connections" pageSize={30} /></div>;
+}
+
+/** "Test engines": one fixed prompt to every connected engine; the price is shown first and each engine gets a Working or Failed row with its reason. */
+export function EngineTest({ canEdit }: { canEdit: boolean }) {
+  const toast = useToast();
+  const [est, setEst] = useState<{ cost: number; engines: number } | null>(null);
+  const [rows, setRows] = useState<EngineTest[] | null>(null);
+  const [spent, setSpent] = useState(0);
+  const [pending, start] = useTransition();
+  useEffect(() => { testEstimateAction().then(setEst).catch(() => setEst(null)); }, []);
+  const run = (engine?: string) => start(async () => {
+    const r = await testEnginesAction({ confirmed: true, engine });
+    toast(r.message);
+    if (r.ok) { setSpent((s) => s + r.cost); setRows((old) => (engine && old ? old.map((x) => r.rows.find((y) => y.engine === x.engine) ?? x) : r.rows)); }
+  });
+  const cols: Column<EngineTest>[] = [
+    { key: "n", label: "Engine", fixed: true, asc: true, value: (r) => r.name, cell: (r) => <span><span className="ed" style={{ background: engineColor(r.engine) }} /> <b>{r.name}</b></span> },
+    { key: "s", label: "Result", asc: true, value: (r) => (r.ok ? 0 : 1), cell: (r) => (r.ok ? <Tag tone="ok">Working</Tag> : <Tag tone="warn">Failed</Tag>) },
+    { key: "t", label: "Time", num: true, value: (r) => r.seconds, cell: (r) => `${r.seconds} s` },
+    { key: "m", label: "Model", value: (r) => r.model ?? "", cell: (r) => r.model ?? "-" },
+    { key: "o", label: "Sources", num: true, value: (r) => r.sources },
+    { key: "q", label: "Searches", num: true, value: (r) => r.searches },
+    { key: "c", label: "Cost", num: true, value: (r) => r.cost, cell: (r) => usd(r.cost) },
+    { key: "w", label: "Why", value: (r) => r.reason ?? "", cell: (r) => (r.reason ? <span>{r.reason}{r.detail && <span className="sub"> {r.detail}</span>}</span> : "-") },
+    { key: "a", label: "", value: () => "", cell: (r) => (canEdit && !r.ok ? <button type="button" className="aiv-btn sm" disabled={pending} onClick={() => run(r.engine)}>Test again</button> : null) },
+  ];
+  return (
+    <div className="aiv-card">
+      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+        {canEdit && <button type="button" className="aiv-btn pri" disabled={pending || !est?.engines} onClick={() => run()}>{pending ? "Testing..." : "Test engines"}{est ? <span className="sub"> about {usd(est.cost)}</span> : null}</button>}
+        <span className="aiv-hp" style={{ margin: 0 }}>Sends one short question to {est ? `${est.engines} connected engine${est.engines === 1 ? "" : "s"}` : "every connected engine"} and shows which ones answer. Price shown first.{spent > 0 && ` Spent on tests this visit: ${usd(spent)}.`}</span>
+      </div>
+      {rows && <div style={{ marginTop: 12 }}><DataTable rows={rows} columns={cols} rowKey={(r) => r.engine} searchable={false} csvName="engine-test" pageSize={20} /></div>}
+    </div>
+  );
 }
 
 export function HistoryTable({ rows }: { rows: Hist[] }) {
