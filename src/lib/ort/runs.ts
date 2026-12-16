@@ -253,8 +253,7 @@ export async function collectOne(admin: SupabaseClient, checkId: string, got: Aw
   if (c.provider_task_id) {
     const { count: seen } = await admin.from("aiv_usage").select("id", { head: true, count: "exact" }).eq("provider_task_id", c.provider_task_id).eq("purpose", "ort_rank_check");
     if (!seen) {
-    await recordUsage(admin, { clientId: c.client_id, brandId: null, provider: "dataforseo", model: `serp_${c.engine}`, engine: null, purpose: "ort_rank_check", runId: null, jobId: null, usage: { input: 0, output: 0, cached: 0 }, cost, mode: "vendor" }).catch(() => {});
-    await admin.from("aiv_usage").update({ provider_task_id: c.provider_task_id, module: "ort" }).is("provider_task_id", null).eq("purpose", "ort_rank_check").eq("client_id", c.client_id).order("created_at", { ascending: false }).limit(1);
+    await recordUsage(admin, { clientId: c.client_id, brandId: null, provider: "dataforseo", model: `serp_${c.engine}`, engine: null, purpose: "ort_rank_check", runId: null, jobId: null, usage: { input: 0, output: 0, cached: 0 }, cost, mode: "vendor", module: "ort", providerTaskId: c.provider_task_id }).catch(() => {});
     }
   }
   await admin.from("ort_checks").update({ cost }).eq("id", c.id);

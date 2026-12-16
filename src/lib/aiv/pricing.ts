@@ -38,11 +38,13 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 export async function recordUsage(admin: SupabaseClient, row: {
   clientId: string; brandId: string | null; provider: string; model: string | null; engine: string | null; purpose: string;
   runId?: string | null; jobId?: string | null; usage: Usage; cost: number; mode: PricingMode;
+  /** Which module the cost belongs to (the column defaults to the AI Visibility module) and the provider task it pays for (unique: one row per task). */
+  module?: string; providerTaskId?: string | null;
 }) {
   const { error } = await admin.from("aiv_usage").insert({
     client_id: row.clientId, brand_id: row.brandId, provider: row.provider, model: row.model, engine: row.engine, purpose: row.purpose,
     run_id: row.runId ?? null, job_id: row.jobId ?? null, tokens_in: row.usage.input, tokens_out: row.usage.output, tokens_cached: row.usage.cached,
-    cost: row.cost, pricing_mode: row.mode,
+    cost: row.cost, pricing_mode: row.mode, ...(row.module ? { module: row.module } : {}), ...(row.providerTaskId ? { provider_task_id: row.providerTaskId } : {}),
   });
   if (error) console.error("[aiv] usage row failed", error.message);
 }
