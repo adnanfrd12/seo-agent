@@ -119,6 +119,9 @@ async function guard(admin: SupabaseClient, t: Tracker | null, runId: string, ne
   return budgetBlock({ ...bud, left }, need);
 }
 
+/** How long a standard-queue task may wait before it is asked again as a live call. */
+const LIVE_AFTER_MS = 7 * 60_000;
+
 export async function serpPost(admin: SupabaseClient, job: Job): Promise<Outcome> {
   const { run_id: runId, engine, check_ids: ids, priority } = job.payload as { run_id: string; engine: string; check_ids: string[]; priority: Priority };
   const { data: run } = await admin.from("ort_runs").select("id, status, tracker_id, trigger").eq("id", runId).maybeSingle();
@@ -190,6 +193,20 @@ export async function serpPoll(admin: SupabaseClient, job: Job): Promise<Outcome
         client_id: run.client_id, kind: "ort_serp_collect", payload: { run_id: runId, check_id: c.id, engine }, idempotency_key: `ort-collect:${c.provider_task_id}`, max_attempts: 3, timeout_seconds: 120,
       }));
       await enqueue(admin, jobs);
+    }
+    // The standard queue gives no time promise (one desktop task sat 18 minutes). A task still waiting after 7 minutes is asked again as a live
+    // call, which answers in seconds, so a run is never left open for the queue. A few at a time keeps this job inside its time limit.
+    const slow = posted.filter((c) => c.status === "posted" && c.provider_task_id && Date.now() - new Date(c.updated_at).getTime() > LIVE_AFTER_MS).slice(0, 8);
+    if (slow.length) {
+      const { data: tr } = await admin.from("ort_trackers").select("*").eq("id", run.tracker_id).maybeSingle();
+      const full = await loadChecks(admin, slow.map((c) => c.id));
+      for (const c of full) {
+        if (!tr || c.status !== "posted") continue;
+        try {
+          const live = await p.live(run.client_id, c.engine, taskOf(c, tr as Tracker, "live"));
+          await collectOne(admin, c.id, live.fetched);
+        } catch { /* it stays posted: the next poll asks again, and the original task may still arrive */ }
+      }
     }
     // a check left in "posting" for over 10 minutes with no task id is ordered again
     const stale = posted.filter((c) => c.status === "posting" && !c.provider_task_id && Date.now() - new Date(c.updated_at).getTime() > 10 * 60_000).map((c) => c.id);
