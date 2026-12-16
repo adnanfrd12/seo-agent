@@ -233,7 +233,30 @@ export function FanoutsSection({ d, engines }: { d: ReportData; engines: string[
     { key: "d", label: "Detection", info: "det", num: true, value: (r) => r.detection, cell: (r) => pc(r.detection) },
     { key: "r", label: "Rank", info: "pos", num: true, asc: true, value: (r) => r.rank, cell: (r) => pos(r.rank) },
   ];
-  if (!f.searches) return <EmptyState title="No fanout searches yet">Engines that search the web while answering show the searches they ran. They appear here after a run.</EmptyState>;
+  const pcols: Column<ReportData["fanouts"]["byPrompt"][number]>[] = [
+    { key: "p", label: "Prompt", fixed: true, asc: true, value: (r) => r.prompt },
+    { key: "e", label: "Engines that searched", num: true, value: (r) => r.engines },
+    { key: "s", label: "Searches", num: true, value: (r) => r.searches },
+    { key: "u", label: "Different searches", num: true, value: (r) => r.different },
+    { key: "l", label: "Last run", value: (r) => r.last },
+  ];
+  const detail = (r: ReportData["fanouts"]["byPrompt"][number]) => (
+    <div style={{ padding: "6px 4px", display: "grid", gap: 10 }}>
+      {r.runs.filter((x) => x.queries.length).map((x, i) => (
+        <div key={i}>
+          <div style={{ fontWeight: 600 }}><span className="ed" style={{ background: engineColor(x.engine) }} /> {engineName(x.engine)} <span className="sub">{x.date}</span> {x.detected ? <Tag tone="ok">Brand named</Tag> : <Tag tone="warn">Brand not named</Tag>}</div>
+          <ol style={{ margin: "4px 0 0 20px", padding: 0 }}>{x.queries.map((q, j) => <li key={j}>{q}</li>)}</ol>
+        </div>
+      ))}
+      {!r.runs.some((x) => x.queries.length) && <p className="aiv-hp" style={{ margin: 0 }}>No engine reported a search for this prompt.</p>}
+      {r.silent.map((e) => <p key={e} className="aiv-hp" style={{ margin: 0 }}>{engineName(e)} does not report its searches.</p>)}
+    </div>
+  );
+  const promptSearches = f.byPrompt.length ? (
+    <div className="aiv-card flush mt"><div className="aiv-ct">Prompts and the searches behind them</div><div className="aiv-cs">The prompt you tracked is never a search. These are the searches each engine ran by itself to answer it. Open a row to read them.</div>
+      <DataTable rows={f.byPrompt} columns={pcols} rowKey={(r) => r.id} searchPlaceholder="Search prompts" csvName="prompts-and-searches" defaultSort={{ key: "s", dir: "desc" }} detail={detail} /></div>
+  ) : null;
+  if (!f.searches) return <><EmptyState title="No fanout searches yet">Engines that search the web while answering show the searches they ran. They appear here after a run.</EmptyState>{promptSearches}</>;
   return (
     <>
       <StatRow items={[
@@ -252,6 +275,7 @@ export function FanoutsSection({ d, engines }: { d: ReportData; engines: string[
             {!f.probed.length && <p className="aiv-hp">No engine searched for a site by name in this period.</p>}</div>
         </Card>
       </div>
+      {promptSearches}
       <div className="aiv-card flush mt"><div className="aiv-ct">Wins and losses <Info term="wl" /></div><div className="aiv-cs">Each search an engine ran, and how your brand did in the answers that used it</div>
         <DataTable rows={f.table} columns={cols} rowKey={(r) => r.query} searchPlaceholder="Search queries" csvName="fanouts" defaultSort={{ key: "f", dir: "desc" }} /></div>
     </>

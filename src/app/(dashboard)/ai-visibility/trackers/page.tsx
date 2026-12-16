@@ -5,7 +5,7 @@ import { Aiv, ErrorState } from "@/components/aiv/ui";
 import { aivContext, SetupError } from "@/lib/aiv/context";
 import { loadTrackers } from "@/lib/aiv/trackers";
 
-export const metadata: Metadata = { title: "Trackers · AI Visibility" };
+export const metadata: Metadata = { title: "Reports · AI Visibility" };
 export const maxDuration = 300; // a run started here drains its first answers in the background of the request
 
 export default async function TrackersPage() {
@@ -18,7 +18,7 @@ export default async function TrackersPage() {
     last: t.last, next: t.next, costPerRun: t.costPerRun, costPerMonth: t.costPerMonth, running: t.running,
   }));
   return (
-    <AivShell ctx={ctx} screen="Trackers" trackers={trackers}>
+    <AivShell ctx={ctx} screen="Reports" trackers={trackers}>
       <TrackerList rows={rows} canEdit={ctx.canEdit} />
     </AivShell>
   );

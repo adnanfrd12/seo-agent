@@ -282,7 +282,12 @@ export async function closeSnapshots(admin: SupabaseClient, ids: string[]) {
 export async function endOverdueRuns(admin: SupabaseClient) {
   const cut = new Date(Date.now() - RUN_MAX_MINUTES * 60_000).toISOString();
   const { data: old } = await admin.from("aiv_snapshots").select("id").is("finished_at", null).lt("started_at", cut).limit(50);
-  const ids = (old ?? []).map((s) => s.id as string);
+  const ids: string[] = [];
+  for (const s of old ?? []) {
+    // a run that was reopened ("Retry failed") is judged by its latest job activity, not by when it first started
+    const { data: last } = await admin.from("aiv_jobs").select("updated_at").eq("snapshot_id", s.id).order("updated_at", { ascending: false }).limit(1);
+    if (!last?.[0] || last[0].updated_at < cut) ids.push(s.id as string);
+  }
   let ended = 0;
   for (const id of ids) {
     const { data } = await admin.from("aiv_jobs").update({ status: "dead", last_error: "The run ran out of time", finished_at: new Date().toISOString() }).eq("snapshot_id", id).eq("status", "queued").select("id");

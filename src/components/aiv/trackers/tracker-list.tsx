@@ -68,12 +68,12 @@ export function TrackerList({ rows, canEdit }: { rows: ListTracker[]; canEdit: b
   return (
     <>
       <div className="aiv-rh">
-        <div><h1>Trackers</h1><div className="aiv-meta">One tracker is a saved set of prompts, engines and a rerun schedule for a brand <Info term="tracker" /></div></div>
+        <div><h1>Reports</h1><div className="aiv-meta">Pick a tracker to open its report. A tracker is a saved set of prompts, engines and a rerun schedule for a brand <Info term="tracker" /></div></div>
         {canEdit && <Link className="aiv-btn pri" href="/ai-visibility/trackers/new">New tracker</Link>}
       </div>
       <div className="aiv-card flush" style={{ marginTop: 12 }}>
         {rows.length ? (
-          <DataTable rows={rows} columns={columns} rowKey={(r) => r.id} searchPlaceholder="Search trackers" csvName="trackers" />
+          <DataTable rows={rows} columns={columns} rowKey={(r) => r.id} searchPlaceholder="Search reports" csvName="trackers" />
         ) : (
           <EmptyState title="No trackers yet" action={canEdit ? <Link className="aiv-btn pri" href="/ai-visibility/trackers/new">New tracker</Link> : undefined}>
             A tracker asks AI engines your prompts on a schedule and records where your brand shows up.

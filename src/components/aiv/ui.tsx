@@ -15,10 +15,10 @@ export function Aiv({ children }: { children: ReactNode }) {
 }
 
 /** Page header: title, a muted meta line under it, filters on the right. */
-export function PageHead({ title, meta, filters }: { title: string; meta?: ReactNode; filters?: ReactNode }) {
+export function PageHead({ title, meta, filters, back }: { title: string; meta?: ReactNode; filters?: ReactNode; back?: { href: string; label: string } }) {
   return (
     <div className="aiv-rh">
-      <div><h1>{title}</h1>{meta && <div className="aiv-meta">{meta}</div>}</div>
+      <div>{back && <div className="aiv-meta" style={{ marginBottom: 2 }}><a href={back.href}>{back.label}</a> /</div>}<h1>{title}</h1>{meta && <div className="aiv-meta">{meta}</div>}</div>
       {filters && <div className="aiv-flt">{filters}</div>}
     </div>
   );

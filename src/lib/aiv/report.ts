@@ -22,6 +22,14 @@ export interface PromptRow {
 export interface UrlRow { url: string; title: string | null; domain: string; prompts: number; brands: string[]; engines: string[]; names: boolean; links: boolean; citations: number }
 export interface TrafficRow { source: string; engine: string | null; sessions: number; users: number; engaged: number; keyEvents: number }
 
+/** One tracked prompt and the searches engines ran for it (never the prompt itself). */
+export interface PromptSearches {
+  id: string; prompt: string; engines: number; searches: number; different: number; last: string;
+  runs: { engine: string; date: string; detected: boolean; queries: string[] }[];
+  /** engines that answered this prompt but do not report their searches */
+  silent: string[];
+}
+
 export interface ReportData {
   meta: { tracker: string | null; trackerName: string; engines: number; enginesTotal: number; prompts: number; snapshots: number; answers: number; updated: string | null; ownName: string; ownDomain: string | null };
   options: FilterOptions;
@@ -38,7 +46,7 @@ export interface ReportData {
   domains: DomainStat[]; urls: UrlRow[]; citationsByDay: { date: string; [k: string]: string | number }[]; topDomains: string[]; typeMix: { type: string; count: number }[];
   citeTotals: { total: number; urls: number; domains: number; brands: number; rate: number; ownedShare: number };
   sentiment: { byBrand: { brand: string; engine: string; score: number | null; positive: number; neutral: number; negative: number; mentions: number }[]; split: { positive: number; neutral: number; negative: number }; positive: { phrase: string; count: number }[]; negative: { phrase: string; count: number }[]; byDay: { date: string; [k: string]: string | number | null }[] };
-  fanouts: ReturnType<typeof fanoutStats> & { weekly: { week: string; [k: string]: string | number }[]; table: { query: string; fanouts: number; detection: number; rank: number | null }[]; probed: { domain: string; owned: boolean; appearances: number; engines: string[] }[] };
+  fanouts: ReturnType<typeof fanoutStats> & { weekly: { week: string; [k: string]: string | number }[]; table: { query: string; fanouts: number; detection: number; rank: number | null }[]; byPrompt: PromptSearches[]; probed: { domain: string; owned: boolean; appearances: number; engines: string[] }[] };
   traffic: { connected: boolean; sessions: number; share: number; users: number; engaged: number; keyEvents: number; rows: TrafficRow[]; byDay: { date: string; [k: string]: string | number }[]; allSessions: number };
   recs: { priority: "High" | "Medium" | "Low"; what: string; why: string; href: string; label: string }[];
 }
@@ -244,6 +252,21 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
     const named = rs.filter((r) => r.detected && r.position != null);
     return { query: fanText.get(q) ?? q, fanouts: fans.filter((x) => x.query.toLowerCase() === q).length, detection: rs.length ? (rs.filter((r) => r.detected).length / rs.length) * 100 : 0, rank: named.length ? named.reduce((s, r) => s + r.position!, 0) / named.length : null };
   }).sort((a, b) => b.fanouts - a.fanouts).slice(0, 500);
+  const runQueries = new Map<string, string[]>();
+  for (const x of fans) { const l = runQueries.get(x.run_id) ?? []; l.push(x.query); runQueries.set(x.run_id, l); }
+  const promptText = new Map([...promptMap.values()].map((p) => [p.id, p.text as string]));
+  const runsOfPrompt = new Map<string, typeof cur>();
+  for (const r of cur) { const l = runsOfPrompt.get(r.prompt_id) ?? []; l.push(r); runsOfPrompt.set(r.prompt_id, l); }
+  const byPrompt: PromptSearches[] = [...runsOfPrompt].map(([id, rs]) => {
+    const sorted = [...rs].sort((a, b) => (a.run_at < b.run_at ? 1 : -1));
+    const all = sorted.flatMap((r) => runQueries.get(r.id) ?? []);
+    return {
+      id, prompt: promptText.get(id) ?? "", engines: new Set(sorted.filter((r) => (runQueries.get(r.id) ?? []).length).map((r) => r.engine)).size,
+      searches: all.length, different: new Set(all.map((q) => q.trim().toLowerCase())).size, last: sorted[0]?.run_at.slice(0, 10) ?? "",
+      runs: sorted.slice(0, 40).map((r) => ({ engine: r.engine, date: r.run_at.slice(0, 10), detected: r.detected, queries: (runQueries.get(r.id) ?? []).slice(0, 30) })),
+      silent: [...new Set(sorted.filter((r) => ENGINE[r.engine]?.searches === false).map((r) => r.engine))],
+    };
+  }).filter((p) => p.prompt).sort((a, b) => b.searches - a.searches).slice(0, 500);
   const probed = new Map<string, { domain: string; appearances: number; engines: Set<string> }>();
   for (const x of fans) { if (!x.probed_domain) continue; const r = runById.get(x.run_id); const e = probed.get(x.probed_domain) ?? { domain: x.probed_domain, appearances: 0, engines: new Set<string>() }; e.appearances++; if (r) e.engines.add(r.engine); probed.set(x.probed_domain, e); }
 
@@ -259,7 +282,7 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
     options, days: days.map((d) => d.slice(5)), kpis: k, prev: pk, seriesKpi, seriesBrands, byEngine, prompts, brands: stats.map((b) => ({ ...b, status: statusOf(b) })), gaps: gapRows, bubbles, domains, urls, citationsByDay, topDomains,
     typeMix: [...typeCount].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count), citeTotals,
     sentiment: { byBrand: sentRows, split, positive: kws.filter((x) => x.tone === "positive").slice(0, 30), negative: kws.filter((x) => x.tone === "negative").slice(0, 30), byDay: sentimentByDay },
-    fanouts: { ...fs, weekly: [...weekly].sort().map(([week, o]) => ({ week: week.slice(5), ...o })), table, probed: [...probed.values()].map((p) => ({ domain: p.domain, owned: !!ownDomain && registrableDomain(p.domain) === ownDomain, appearances: p.appearances, engines: [...p.engines] })).sort((a, b) => b.appearances - a.appearances).slice(0, 200) },
+    fanouts: { ...fs, byPrompt, weekly: [...weekly].sort().map(([week, o]) => ({ week: week.slice(5), ...o })), table, probed: [...probed.values()].map((p) => ({ domain: p.domain, owned: !!ownDomain && registrableDomain(p.domain) === ownDomain, appearances: p.appearances, engines: [...p.engines] })).sort((a, b) => b.appearances - a.appearances).slice(0, 200) },
     traffic, recs: recs,
   };
 }

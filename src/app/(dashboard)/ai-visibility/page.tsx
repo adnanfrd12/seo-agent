@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AivShell } from "@/components/aiv/trackers/shell";
 import { FilterBar } from "@/components/aiv/report/filters";
 import { ReportBody } from "@/components/aiv/report/report-body";
+import { RunBanner, type RunBannerData } from "@/components/aiv/report/run-banner";
 import { Aiv, ErrorState, PageHead } from "@/components/aiv/ui";
 import { aivContext, SetupError } from "@/lib/aiv/context";
 import { ENGINE } from "@/lib/aiv/engines";
@@ -32,7 +33,7 @@ export default async function ReportPage({ searchParams }: { searchParams: SP })
   const f: ReportFilters = { tracker, engine, days, topic: q.topic || null, tag: q.tag || null, list: q.list || null, region: q.region || null };
   const rangeLabel = rangeLabelFor(90, ctx.client.timezone || "UTC");
 
-  const head = (meta: React.ReactNode, options?: ReportData["options"]) => <PageHead title="AI visibility report" meta={meta} filters={<FilterBar days={days} rangeLabel={rangeLabel} topic={f.topic} tag={f.tag} list={f.list} region={f.region} options={options ?? { topics: [], tags: [], lists: [], regions: [] }} />} />;
+  const head = (meta: React.ReactNode, options?: ReportData["options"]) => <PageHead title="AI visibility report" back={{ href: "/ai-visibility/trackers", label: "Reports" }} meta={meta} filters={<FilterBar days={days} rangeLabel={rangeLabel} topic={f.topic} tag={f.tag} list={f.list} region={f.region} options={options ?? { topics: [], tags: [], lists: [], regions: [] }} />} />;
   const shell = (children: React.ReactNode) => <AivShell ctx={ctx} screen="Report" trackers={trackers} current={tracker} picker>{children}</AivShell>;
 
   if (!trackers.length) {
@@ -53,7 +54,33 @@ export default async function ReportPage({ searchParams }: { searchParams: SP })
     loadInApp(ctx.admin, ctx.client.id, ctx.brand.id, days).catch(() => ({ forms: [], shopping: [], places: [] })),
     loadReputation(ctx.admin, ctx.client.id, ctx.brand.id, ctx.cfg).catch(() => ({ latest: null, previous: null, estimate: 0, engines: [], dropped: [], canRerunAt: null })),
   ]);
-  const meta = <>Tracker <b>{d.meta.trackerName}</b> · Engines <b>{d.meta.engines} of {d.meta.enginesTotal}</b> · Prompts <b>{d.meta.prompts}</b> · Snapshots <b>{d.meta.snapshots}</b> · Answers <b>{d.meta.answers.toLocaleString("en-US")}</b> · Updated <b>{d.meta.updated ?? "not yet"}</b></>;
+  // the latest run of this tracker (or of any tracker): how much of what was expected came back, and why the rest did not
+  let banner: RunBannerData | null = null;
+  let latest: { answers: number; total: number; failed: number } | null = null;
+  {
+    let sq = ctx.admin.from("aiv_snapshots").select("id, total, answers, failed, finished_at").eq("brand_id", ctx.brand.id).order("started_at", { ascending: false }).limit(1);
+    if (tracker) sq = sq.eq("tracker_id", tracker);
+    const { data: last } = await sq;
+    const sn = last?.[0];
+    if (sn && sn.failed > 0) {
+      const { data: bad } = await ctx.admin.from("aiv_jobs").select("engine, last_error").eq("snapshot_id", sn.id).eq("kind", "tracker_answer").in("status", ["dead", "failed"]).limit(5000);
+      const by = new Map<string, { count: number; reasons: Map<string, number> }>();
+      let retryPrice = 0;
+      for (const j of bad ?? []) {
+        if (/^Stopped by /.test(j.last_error ?? "")) continue;
+        const k = j.engine ?? "other";
+        const e = by.get(k) ?? { count: 0, reasons: new Map() };
+        e.count++; const r = (j.last_error ?? "No reason was stored.").slice(0, 200); e.reasons.set(r, (e.reasons.get(r) ?? 0) + 1); by.set(k, e);
+        retryPrice += ctx.engines.find((x) => x.key === k)?.price ?? 0;
+      }
+      banner = {
+        snapshotId: sn.id, total: sn.total, answers: sn.answers, failed: sn.failed, open: !sn.finished_at, retryPrice,
+        reasons: [...by.entries()].sort((a, b) => b[1].count - a[1].count).map(([k, v]) => ({ engine: ENGINE[k]?.name ?? k, count: v.count, reason: [...v.reasons.entries()].sort((a, b) => b[1] - a[1])[0][0] })),
+      };
+    }
+    latest = sn ?? null;
+  }
+  const meta = <>Tracker <b>{d.meta.trackerName}</b> · Engines <b>{d.meta.engines} of {d.meta.enginesTotal}</b> · Prompts <b>{d.meta.prompts}</b> · Snapshots <b>{d.meta.snapshots}</b> · Answers <b>{d.meta.answers.toLocaleString("en-US")}</b>{latest && <> · Latest run <b>{latest.answers.toLocaleString("en-US")} of {latest.total.toLocaleString("en-US")}</b> expected{latest.failed > 0 && <> · <Link href="/ai-visibility/runs#history">{latest.failed.toLocaleString("en-US")} failed</Link></>}</>} · Updated <b>{d.meta.updated ?? "not yet"}</b></>;
 
   const eng = engine ? ctx.engines.find((e) => e.key === engine) : null;
   if (eng && !(eng.connected && !eng.off)) {
@@ -64,10 +91,10 @@ export default async function ReportPage({ searchParams }: { searchParams: SP })
   }
   if (!d.meta.answers) {
     const t = trackers.find((x) => x.id === tracker) ?? trackers.find((x) => x.status === "active") ?? trackers[0];
-    return shell(<>{head(meta, d.options)}<div className="aiv-card" style={{ marginTop: 22, textAlign: "center", padding: "36px 16px" }}>
-      <h2 style={{ fontSize: 18 }}>No runs yet</h2>
-      <p className="mute" style={{ margin: "6px auto 12px" }}>{t.running ? "A run is going now. The report fills in as answers arrive." : "This tracker has not collected answers in this period. Run it once to fill the report."}</p>
-      <Link className="aiv-btn pri" href="/ai-visibility/trackers">Open trackers</Link></div></>);
+    return shell(<>{head(meta, d.options)}{banner && <RunBanner d={banner} canEdit={ctx.canEdit} />}<div className="aiv-card" style={{ marginTop: 22, textAlign: "center", padding: "36px 16px" }}>
+      <h2 style={{ fontSize: 18 }}>{banner ? "Nothing was collected yet" : "No runs yet"}</h2>
+      <p className="mute" style={{ margin: "6px auto 12px" }}>{t.running ? "A run is going now. The report fills in as answers arrive." : banner ? "The latest run did not store any answer. The reasons are above. Fix them, then use Retry failed." : "This tracker has not collected answers in this period. Run it once to fill the report."}</p>
+      <Link className="aiv-btn pri" href="/ai-visibility/trackers">Open reports</Link></div></>);
   }
-  return shell(<>{head(meta, d.options)}<ReportBody d={d} engines={engines} canEdit={ctx.canEdit} bots={bots} inApp={inApp} rep={rep} /></>);
+  return shell(<>{head(meta, d.options)}{banner && <RunBanner d={banner} canEdit={ctx.canEdit} />}<ReportBody d={d} engines={engines} canEdit={ctx.canEdit} bots={bots} inApp={inApp} rep={rep} /></>);
 }

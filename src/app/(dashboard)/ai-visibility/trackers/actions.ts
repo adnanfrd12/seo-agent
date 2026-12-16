@@ -266,3 +266,31 @@ export async function deleteTrackerAction(trackerId: string): Promise<R<{ messag
   revalidatePath(PATH);
   return { ok: true, message: "Tracker deleted. Its past runs stay in the report." };
 }
+
+/**
+ * Retry failed: puts the answers that failed back in the queue of the same run, reopens it and starts a worker. Answers that a person stopped
+ * are not brought back. The price is the failed answers times the price of one answer on their engine.
+ */
+export async function retryFailedAction(snapshotId: string): Promise<R<{ message: string }>> {
+  if (!uuid.safeParse(snapshotId).success) return { ok: false, error: "Unknown run." };
+  const ctx = await editor(); if (isFail(ctx)) return ctx;
+  const { admin, client } = ctx;
+  try {
+    const { data: snap } = await admin.from("aiv_snapshots").select("id").eq("id", snapshotId).eq("client_id", client.id).maybeSingle();
+    if (!snap) return { ok: false, error: "That run no longer exists." };
+    const { data: bad } = await admin.from("aiv_jobs").select("id, engine, last_error").eq("snapshot_id", snapshotId).eq("kind", "tracker_answer").in("status", ["dead", "failed"]).limit(5000);
+    const ids = (bad ?? []).filter((j) => !/^Stopped by /.test(j.last_error ?? "")).map((j) => j.id as string);
+    if (!ids.length) return { ok: false, error: "No failed answers to retry in this run." };
+    const price = (bad ?? []).filter((j) => ids.includes(j.id as string)).reduce((s, j) => s + (ctx.engines.find((e) => e.key === j.engine)?.price ?? 0), 0);
+    const block = budgetBlock(ctx.budget, price);
+    if (block) return { ok: false, error: block };
+    const now = new Date().toISOString();
+    for (let i = 0; i < ids.length; i += 500) {
+      await admin.from("aiv_jobs").update({ status: "queued", attempts: 0, run_after: now, last_error: null, finished_at: null }).in("id", ids.slice(i, i + 500));
+    }
+    await admin.from("aiv_snapshots").update({ finished_at: null }).eq("id", snapshotId);
+    kick(snapshotId);
+    revalidatePath(PATH);
+    return { ok: true, message: `${ids.length.toLocaleString("en-US")} failed answer${ids.length === 1 ? "" : "s"} queued again, about ${usd(price)}.` };
+  } catch (e) { return fail(e); }
+}

@@ -123,7 +123,7 @@ export const NAV: NavGroup[] = [
       {
         href: "/ai-visibility", label: "AI Visibility", icon: Bot,
         children: [
-          { href: "/ai-visibility", label: "Report" },
+          { href: "/ai-visibility/trackers", label: "Reports" },
           { href: "/ai-visibility", jump: "/ai-visibility#overview", label: "Overview", group: "In the report" },
           { href: "/ai-visibility", jump: "/ai-visibility#prompts", label: "Prompts" },
           { href: "/ai-visibility", jump: "/ai-visibility#competitors", label: "Competitors" },
@@ -135,7 +135,6 @@ export const NAV: NavGroup[] = [
           { href: "/ai-visibility", jump: "/ai-visibility#bot-visits", label: "AI bot visits" },
           { href: "/ai-visibility", jump: "/ai-visibility#recommendations", label: "Recommendations" },
           { href: "/ai-visibility/competitive", label: "Competitive research", group: "Pages" },
-          { href: "/ai-visibility/trackers", label: "Trackers" },
           { href: "/ai-visibility/prompts", label: "Prompt research" },
           { href: "/ai-visibility/runs", label: "Runs and connections" },
         ],

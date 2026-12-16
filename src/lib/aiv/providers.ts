@@ -57,6 +57,7 @@ export function plainReason(err: unknown, name: string): string {
   if (err instanceof NotAvailable) return err.message;
   const m = err instanceof Error ? err.message : String(err);
   if ((err instanceof Error && /Timeout|Abort/i.test(err.name)) || /timed? ?out|aborted/i.test(m)) return `${name} did not answer within ${TIMEOUT / 1000} seconds.`;
+  if (/credit balance is too low|prepayment credits are depleted|insufficient_quota|exceeded your current quota/i.test(m)) return `${name} has no credit or quota left. Add credit with the provider, then test again.`;
   const code = Number(/answered (\d{3})/.exec(m)?.[1]);
   const detail = m.replace(/^.*?answered \d{3}:\s*/, "").slice(0, 160);
   if (code === 404) return `The model set for ${name} no longer exists. Choose another on Runs and connections.`;
