@@ -285,18 +285,18 @@ export async function removeCompetitorAction(trackerId: string, competitorId: st
 }
 
 /* ---------------------------------------------------------------- run progress (polled by the operations bar) */
-export async function progressAction(trackerId: string): Promise<R<{ run: { id: string; status: string; done: number; total: number; failed: number; cost: number; estimated: number } | null }>> {
+export async function progressAction(trackerId: string): Promise<R<{ run: { id: string; status: string; done: number; total: number; failed: number; cost: number; estimated: number; startedAt: string | null } | null }>> {
   try {
     const ctx = await ortContext(); if (!ctx) return { ok: false, error: "No client selected." };
-    const { data: r } = await ctx.admin.from("ort_runs").select("id, status, checks_total, checks_done, checks_failed, cost, estimated_cost").eq("tracker_id", trackerId).eq("client_id", ctx.client.id).order("started_at", { ascending: false }).limit(1).maybeSingle();
+    const { data: r } = await ctx.admin.from("ort_runs").select("id, status, started_at, checks_total, checks_done, checks_failed, cost, estimated_cost").eq("tracker_id", trackerId).eq("client_id", ctx.client.id).order("started_at", { ascending: false }).limit(1).maybeSingle();
     if (!r) return { ok: true, run: null };
     if (r.status === "running" || r.status === "queued") {
       const { data: p } = await ctx.admin.rpc("ort_run_progress", { p_run: r.id });
       const row = (Array.isArray(p) ? p[0] : p) as { total: number; final: number; failed: number } | null;
       const { data: costs } = await ctx.admin.from("ort_checks").select("cost").eq("run_id", r.id);
-      return { ok: true, run: { id: r.id, status: r.status, done: row ? row.final : r.checks_done, total: row?.total ?? r.checks_total, failed: row?.failed ?? r.checks_failed, cost: (costs ?? []).reduce((s, c) => s + Number(c.cost ?? 0), 0), estimated: Number(r.estimated_cost) } };
+      return { ok: true, run: { id: r.id, status: r.status, done: row ? row.final : r.checks_done, total: row?.total ?? r.checks_total, failed: row?.failed ?? r.checks_failed, cost: (costs ?? []).reduce((s, c) => s + Number(c.cost ?? 0), 0), estimated: Number(r.estimated_cost), startedAt: r.started_at } };
     }
-    return { ok: true, run: { id: r.id, status: r.status, done: r.checks_done + r.checks_failed, total: r.checks_total, failed: r.checks_failed, cost: Number(r.cost), estimated: Number(r.estimated_cost) } };
+    return { ok: true, run: { id: r.id, status: r.status, done: r.checks_done + r.checks_failed, total: r.checks_total, failed: r.checks_failed, cost: Number(r.cost), estimated: Number(r.estimated_cost), startedAt: r.started_at } };
   } catch (e) { return fail(e); }
 }
 

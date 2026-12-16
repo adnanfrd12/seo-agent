@@ -12,6 +12,7 @@ import { usd } from "@/lib/aiv/engines";
 import type { TrackerRow } from "@/lib/ort/data";
 import type { Rates } from "@/lib/ort/prices";
 import { RunBox, type RunTracker } from "./run-box";
+import { ListProgress } from "./run-progress";
 
 export interface ListItem extends TrackerRow { run: RunTracker }
 
@@ -36,8 +37,9 @@ export function TrackerList({ rows, rates, canEdit, spent, budget }: { rows: Lis
     { key: "cost", label: "Cost a run", num: true, value: (r) => r.costPerRun, cell: (r) => usd(r.costPerRun) },
     { key: "month", label: "Cost a month", num: true, value: (r) => r.costPerMonth, cell: (r) => (r.status === "active" && r.costPerMonth != null ? usd(r.costPerMonth) : <span className="mute">-</span>) },
     { key: "status", label: "Status", value: (r) => r.status, cell: (r) => (
+      r.running ? <ListProgress trackerId={r.id} /> :
       <button type="button" className={`aiv-tg${r.status === "active" ? " ok" : ""}`} disabled={!canEdit || busy} title={`${r.status === "active" ? "Pause" : "Resume"} this tracker`} onClick={() => act(() => toggleTrackerAction(r.id))}>
-        {r.running ? "Running" : r.status === "active" ? "Active" : "Paused"}
+        {r.status === "active" ? "Active" : "Paused"}
       </button>) },
     { key: "act", label: "", value: () => "", cell: (r) => (
       <span style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
