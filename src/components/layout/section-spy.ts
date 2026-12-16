@@ -18,7 +18,7 @@ function measure() {
   let id: string | null = null;
   for (const el of els ?? []) { if (el.getBoundingClientRect().top <= top) id = el.id; else break; }
   // The last report may be shorter than the viewport and never reach the activation line.
-  if (main && els?.length && main.scrollTop > 0 && main.scrollHeight - main.clientHeight - main.scrollTop <= 2) {
+  if (main && els?.length && main.scrollTop > 0 && main.scrollHeight - main.clientHeight - main.scrollTop <= 2 && !main.querySelector("[aria-busy]")) {
     id = els[els.length - 1].id;
   }
   if (id !== current) { current = id; listeners.forEach((f) => f()); }
