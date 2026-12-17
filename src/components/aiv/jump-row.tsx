@@ -1,6 +1,7 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useState, useTransition } from "react";
 import { useActiveSection } from "@/components/layout/section-spy";
 import { ENGINES } from "@/lib/aiv/engines";
 
@@ -26,24 +27,30 @@ export function JumpRow({ sections, engines }: { sections: { id: string; label: 
 }
 
 /**
- * "All engines" first, then every engine with its colour dot. An engine with no answers to show (not connected, or never part
- * of a scan of this tracker) is dashed and muted and cannot be picked; its hover says why.
+ * "All engines" first, then the engines with answers in this report, then the rest. An engine with no answers to show (not
+ * connected, or never part of a scan of this tracker) is dashed and muted, comes last and cannot be picked; its hover says why.
+ * A click shows the pick at once and a "Loading" note while the report reloads for that engine.
  */
 export function EngineChips({ connected, ran, failing, matching }: { connected: Record<string, boolean>; ran?: Record<string, boolean>; failing?: Record<string, string>; matching?: string }) {
   const router = useRouter();
   const path = usePathname();
   const sp = useSearchParams();
-  const cur = sp.get("engine") ?? "";
+  const [pending, start] = useTransition();
+  const [next, setNext] = useState<string | null>(null);
+  const cur = pending && next != null ? next : sp.get("engine") ?? "";
   const pick = (k: string) => {
     const q = new URLSearchParams(sp.toString());
     if (k) q.set("engine", k); else q.delete("engine");
-    router.replace(`${path}${q.size ? `?${q}` : ""}${location.hash}`, { scroll: false });
+    setNext(k);
+    start(() => router.replace(`${path}${q.size ? `?${q}` : ""}${location.hash}`, { scroll: false }));
   };
+  const usableOf = (k: string) => !!connected[k] && (ran ? ran[k] !== false : true);
+  const ordered = [...ENGINES.filter((e) => usableOf(e.key)), ...ENGINES.filter((e) => !usableOf(e.key))];
   return (
     <div className="aiv-eng" role="group" aria-label="Engine">
       <span className="lb">Engine</span>
       <button type="button" className="aiv-chip" aria-pressed={!cur} onClick={() => pick("")}>All engines</button>
-      {ENGINES.map((e) => {
+      {ordered.map((e) => {
         const on = !!connected[e.key];
         const has = ran ? ran[e.key] !== false : true;
         const usable = on && has;
@@ -57,7 +64,7 @@ export function EngineChips({ connected, ran, failing, matching }: { connected: 
           </button>
         );
       })}
-      {matching && <span className="rm">{matching}</span>}
+      {pending ? <span className="rm" aria-live="polite">Loading {next ? ENGINES.find((e) => e.key === next)?.name ?? "" : "all engines"}…</span> : matching && <span className="rm">{matching}</span>}
     </div>
   );
 }

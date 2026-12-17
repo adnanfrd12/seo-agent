@@ -21,25 +21,68 @@ const num = (n: number) => Math.round(n).toLocaleString("en-US");
 
 /* ------------------------------------------------------------------ 2. prompts */
 type PromptRow = ReportData["prompts"][number];
+const monthOf = (iso: string) => iso.slice(0, 7);
+const monthName = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+type MonthStat = { vis: number; pos: number | null; runs: number } | null;
+/** One prompt's runs in one calendar month: the share of answers naming you and the average place when named. */
+function monthStat(r: PromptRow, m: string | null): MonthStat {
+  if (!m) return null;
+  const hs = r.history.filter((h) => monthOf(h.at) === m);
+  if (!hs.length) return null;
+  const named = hs.filter((h) => h.position != null);
+  return { vis: (hs.filter((h) => h.detected).length / hs.length) * 100, pos: named.length ? named.reduce((s, h) => s + h.position!, 0) / named.length : null, runs: hs.length };
+}
+/** The change from last month to this month with an arrow: green when better (a lower place, a higher visibility), red when worse. */
+function Change({ prev, cur, kind }: { prev: number | null | undefined; cur: number | null | undefined; kind: "pos" | "pct" }) {
+  if (cur == null && prev == null) return <span className="mute">-</span>;
+  if (prev == null) return <span className="mute" title="Not named last month">New</span>;
+  if (cur == null) return <span style={{ color: "#dc2626" }} title="Named last month, not this month">Lost</span>;
+  const diff = kind === "pos" ? prev - cur : cur - prev; // positive is better in both
+  if (Math.abs(diff) < 0.05) return <span className="mute">0</span>;
+  const up = diff > 0;
+  const text = kind === "pos" ? `${Math.abs(diff).toFixed(1)}` : `${Math.abs(diff).toFixed(1)}%`;
+  return <span style={{ color: up ? "#059669" : "#dc2626", fontWeight: 600, whiteSpace: "nowrap" }} title={kind === "pos" ? `${up ? "Up" : "Down"} ${text} place${text === "1.0" ? "" : "s"}` : `${up ? "Up" : "Down"} ${text}`}>{up ? "▲" : "▼"} {text}</span>;
+}
+const changeValue = (prev: number | null | undefined, cur: number | null | undefined, kind: "pos" | "pct") => (prev == null || cur == null ? null : kind === "pos" ? prev - cur : cur - prev);
+
 export function PromptsSection({ d, engines }: { d: ReportData; engines: { key: string; connected: boolean }[] }) {
   const [range, setRange] = useState({ pos: "", vis: "", sent: "", cit: "" });
-  // one column for every engine that is connected or has answers, in the fixed engine order, so an engine with no answers yet still shows
+  // one column only for each engine that has answers in this report, in the fixed engine order
   const keys = useMemo(() => {
-    const have = new Set(d.prompts.flatMap((p) => Object.keys(p.perEngine)));
-    const on = new Set(engines.filter((e) => e.connected).map((e) => e.key));
-    return ENGINES.map((e) => e.key).filter((k) => have.has(k) || on.has(k));
-  }, [d.prompts, engines]);
+    const have = new Set(d.prompts.flatMap((p) => [...Object.keys(p.perEngine), ...p.history.map((h) => h.engine)]));
+    return ENGINES.map((e) => e.key).filter((k) => have.has(k));
+  }, [d.prompts]);
+  // month to month: the month picked (newest by default) against the month with runs before it
+  const months = useMemo(() => [...new Set(d.prompts.flatMap((p) => p.history.map((h) => monthOf(h.at))))].sort().reverse(), [d.prompts]);
+  const [picked, setPicked] = useState("");
+  const cm = months.includes(picked) ? picked : months[0] ?? null;
+  const pm = cm ? months[months.indexOf(cm) + 1] ?? null : null;
+  const stats = useMemo(() => new Map(d.prompts.map((p) => [p.id, { cur: monthStat(p, cm), prev: monthStat(p, pm) }])), [d.prompts, cm, pm]);
+  const at = (r: PromptRow) => stats.get(r.id) ?? { cur: null, prev: null };
   const rows = useMemo(() => d.prompts.filter((p) => {
-    const ok = (v: number | null, f: string) => { if (!f) return true; const [a, b] = f.split("-").map(Number); return v != null && v >= a && (b ? v <= b : true); };
-    return ok(p.position, range.pos) && ok(p.visibility, range.vis) && ok(p.sentiment, range.sent) && ok(p.citations, range.cit);
-  }), [d.prompts, range]);
+    const ok = (v: number | null | undefined, f: string) => { if (!f) return true; const [a, b] = f.split("-").map(Number); return v != null && v >= a && (b ? v <= b : true); };
+    const st = stats.get(p.id);
+    const vis = cm ? st?.cur?.vis ?? null : p.visibility, ps = cm ? st?.cur?.pos ?? null : p.position;
+    return ok(ps, range.pos) && ok(vis, range.vis) && ok(p.sentiment, range.sent) && ok(p.citations, range.cit);
+  }), [d.prompts, range, stats, cm]);
   const connected = new Set(engines.filter((e) => e.connected).map((e) => e.key));
-  const columns: Column<PromptRow>[] = [
-    { key: "text", label: "Prompt", fixed: true, asc: true, value: (r) => r.text },
-    { key: "ai", label: "AI volume (est.)", info: "aivol", num: true, value: (r) => r.aiVolume, cell: (r) => kf(r.aiVolume) },
-    { key: "g", label: "Google volume", info: "gvol", num: true, value: (r) => r.googleVolume, cell: (r) => kf(r.googleVolume) },
+  const cName = cm ? monthName(cm) : "", pName = pm ? monthName(pm) : "";
+  const monthCols: Column<PromptRow>[] = cm ? [
+    { key: "pos", label: `Avg position ${cName}`, info: "pos", num: true, asc: true, value: (r) => at(r).cur?.pos ?? null, cell: (r) => pos(at(r).cur?.pos) },
+    { key: "ppos", label: pm ? `Avg position ${pName}` : "Last month", info: "pos", num: true, asc: true, value: (r) => at(r).prev?.pos ?? null, cell: (r) => pos(at(r).prev?.pos) },
+    { key: "dpos", label: "Position change", num: true, value: (r) => changeValue(at(r).prev?.pos, at(r).cur?.pos, "pos"), cell: (r) => (pm ? <Change prev={at(r).prev?.pos} cur={at(r).cur?.pos} kind="pos" /> : <span className="mute">-</span>) },
+    { key: "vis", label: `Visibility ${cName}`, info: "det", num: true, value: (r) => at(r).cur?.vis ?? null, cell: (r) => pc(at(r).cur?.vis) },
+    { key: "pvis", label: pm ? `Visibility ${pName}` : "Last month", info: "det", num: true, value: (r) => at(r).prev?.vis ?? null, cell: (r) => pc(at(r).prev?.vis) },
+    { key: "dvis", label: "Visibility change", num: true, value: (r) => changeValue(at(r).prev?.vis, at(r).cur?.vis, "pct"), cell: (r) => (pm ? <Change prev={at(r).prev?.runs ? at(r).prev?.vis : null} cur={at(r).cur?.runs ? at(r).cur?.vis : null} kind="pct" /> : <span className="mute">-</span>) },
+  ] : [
     { key: "vis", label: "Visibility", info: "det", num: true, value: (r) => r.runs ? r.visibility : null, cell: (r) => (r.runs ? pc(r.visibility) : "-") },
     { key: "pos", label: "Avg position", info: "pos", num: true, asc: true, value: (r) => r.position, cell: (r) => pos(r.position) },
+  ];
+  const columns: Column<PromptRow>[] = [
+    { key: "text", label: "Prompt", fixed: true, asc: true, value: (r) => r.text },
+    ...monthCols,
+    { key: "ai", label: "AI volume (est.)", info: "aivol", num: true, value: (r) => r.aiVolume, cell: (r) => kf(r.aiVolume) },
+    { key: "g", label: "Google volume", info: "gvol", num: true, value: (r) => r.googleVolume, cell: (r) => kf(r.googleVolume) },
     { key: "sent", label: "Sentiment", info: "sent", num: true, value: (r) => r.sentiment, cell: (r) => pc(r.sentiment) },
     { key: "cit", label: "Citations", info: "cit", num: true, value: (r) => r.citations },
     ...keys.map((e): Column<PromptRow> => ({ key: `e_${e}`, label: engineName(e), num: true, asc: true, value: (r) => r.perEngine[e] ?? null, cell: (r) => (r.perEngine[e] != null ? pos(r.perEngine[e]) : r.outcome?.[e]?.status === "failed" ? <span title={r.outcome[e].reason ?? undefined}><Tag tone="warn">Failed</Tag></span> : r.outcome?.[e]?.status === "waiting" ? <span className="mute">Waiting</span> : r.outcome?.[e]?.status === "not_shown" ? <span className="mute" title="Google showed no AI answer for this search">Not shown</span> : connected.has(e) ? "-" : <span className="mute">off</span>) })),
@@ -52,8 +95,11 @@ export function PromptsSection({ d, engines }: { d: ReportData; engines: { key: 
   if (!d.prompts.length) return <EmptyState title="No prompts yet">Create a tracker and add prompts to see them here.</EmptyState>;
   return (
     <div className="aiv-card flush">
-      <DataTable rows={rows} columns={columns} rowKey={(r) => r.id} searchPlaceholder="Search prompts" csvName="prompts" defaultSort={{ key: "ai", dir: "desc" }}
+      <DataTable rows={rows} columns={columns} rowKey={(r) => r.id} searchPlaceholder="Search prompts" csvName={cm ? `prompts-${cm}` : "prompts"} defaultSort={{ key: "pos", dir: "asc" }}
         actions={<>
+          {months.length > 0 && <select className="aiv-dd" aria-label="Month" value={cm ?? ""} onChange={(e) => setPicked(e.target.value)}>
+            {months.map((m, i) => <option key={m} value={m}>{monthName(m)}{months[i + 1] ? ` vs ${monthName(months[i + 1])}` : " (first month)"}</option>)}
+          </select>}
           {sel("pos", "Position", [["", "Any position"], ["1-3", "Position 1 to 3"], ["4-10", "Position 4 to 10"], ["11-99", "Position 11 or lower"]])}
           {sel("vis", "Visibility", [["", "Any visibility"], ["67-100", "High (67%+)"], ["34-66", "Medium"], ["1-33", "Low (under 34%)"]])}
           {sel("sent", "Sentiment", [["", "Any sentiment"], ["67-100", "Mostly positive"], ["1-66", "Mixed or negative"]])}

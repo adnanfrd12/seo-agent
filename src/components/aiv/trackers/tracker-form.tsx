@@ -31,7 +31,7 @@ const lines = (v: string) => { const seen = new Set<string>(); const out: string
  * agree: ticking on the left adds the line on the right, deleting a line on the right unticks it on the left; the
  * text box is the single source of truth for what the tracker asks.
  */
-export function TrackerForm({ initial, lists, engines, budgetLeft, limit }: { initial: FormInitial; lists: FormList[]; engines: FormEngine[]; budgetLeft: number | null; limit: number }) {
+export function TrackerForm({ initial, lists, engines, budgetLeft, limit, checkPer = 0.0006 }: { initial: FormInitial; lists: FormList[]; engines: FormEngine[]; budgetLeft: number | null; limit: number; checkPer?: number }) {
   const router = useRouter();
   const toast = useToast();
   const [saving, start] = useTransition();
@@ -239,6 +239,7 @@ export function TrackerForm({ initial, lists, engines, budgetLeft, limit }: { in
               <div key={e.key} className="ln"><span><span className="ed" style={{ background: e.color }} />{e.name} <span className="mute">{n} × {usd(e.price)}</span></span><span>{usd(n * e.price)}</span></div>
             )) : <p className="aiv-hp">Tick at least one engine.</p>}
             <div className="ln"><span>Answers per run</span><span>{(n * ticked.length).toLocaleString("en-US")}</span></div>
+            <div className="ln" title="One Claude Haiku check per answer finds the brands, their order and the tone. It is always on and already in the engine prices above."><span>Sentiment check: on <span className="mute">{(n * ticked.length).toLocaleString("en-US")} × {usd(checkPer)}, included</span></span><span>{usd(n * ticked.length * checkPer)}</span></div>
             <div className="ln tot"><span>Per run</span><span>{usd(perRun)}</span></div>
             <div className="ln"><span>{perMonth != null ? `Per month, about ${perMonth.toLocaleString("en-US", { maximumFractionDigits: 1 })} run${perMonth === 1 ? "" : "s"}` : "Reruns"}</span><span>{perMonth != null ? usd(perRun * perMonth) : "Manual only"}</span></div>
             <div className="ln"><span>Budget left this month</span><span>{budgetLeft == null ? "No budget set" : usd(budgetLeft)}</span></div>

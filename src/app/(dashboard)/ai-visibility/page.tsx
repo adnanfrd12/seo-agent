@@ -31,29 +31,32 @@ export default async function ReportPage({ searchParams }: { searchParams: SP })
   const tracker = trackers.find((t) => t.id === q.tracker)?.id ?? null;
   const engine = q.engine && ENGINE[q.engine] ? q.engine : null;
   const engines: { key: string; connected: boolean; ran: boolean; failing?: string }[] = ctx.engines.map((e) => ({ key: e.key, connected: e.connected && !e.off, ran: false }));
-  {
-    // Ran: the engine has at least one stored answer for this tracker (or any tracker of the client). One tiny read per engine.
-    const has = await Promise.all(engines.map(async (e) => {
-      let qy = ctx.admin.from("aiv_runs").select("id").eq("client_id", ctx.client.id).eq("engine", e.key);
-      if (tracker) qy = qy.eq("tracker_id", tracker);
-      const { data } = await qy.limit(1);
-      return !!data?.length;
-    }));
-    engines.forEach((e, i) => { e.ran = has[i]; });
-  }
-  {
-    // Failing: an engine whose last 5 answers failed for the same reason, or whose newest call was refused for its key, its model or its credit (nothing succeeds until a person acts)
-    const { data: recent } = await ctx.admin.from("aiv_jobs").select("engine, status, last_error, finished_at").eq("client_id", ctx.client.id).eq("kind", "tracker_answer").in("status", ["done", "dead", "failed"]).not("finished_at", "is", null).order("finished_at", { ascending: false }).limit(400);
-    const by = new Map<string, { status: string; error: string | null }[]>();
-    for (const j of recent ?? []) { const l = by.get(j.engine ?? "") ?? []; if (l.length < 5) l.push({ status: j.status, error: j.last_error }); by.set(j.engine ?? "", l); }
-    for (const e of engines) {
-      const l = by.get(e.key);
-      if (!e.connected || !l?.length) continue;
-      const bad = (x: { status: string }) => x.status !== "done";
-      const hard = /rejected the API key|no credit or quota|no longer exists|web search not allowed/i.test(l[0].error ?? "");
-      if (bad(l[0]) && (hard || (l.length >= 5 && l.every(bad) && new Set(l.map((x) => (x.error ?? "").slice(0, 40))).size === 1))) e.failing = (l[0].error ?? "Its last answers failed.").slice(0, 160);
+  // which engines have answers and which are failing: read beside the report, not before it
+  const engineState = (async () => {
+    {
+      // Ran: the engine has at least one stored answer for this tracker (or any tracker of the client). One tiny read per engine.
+      const has = await Promise.all(engines.map(async (e) => {
+        let qy = ctx.admin.from("aiv_runs").select("id").eq("client_id", ctx.client.id).eq("engine", e.key);
+        if (tracker) qy = qy.eq("tracker_id", tracker);
+        const { data } = await qy.limit(1);
+        return !!data?.length;
+      }));
+      engines.forEach((e, i) => { e.ran = has[i]; });
     }
-  }
+    {
+      // Failing: an engine whose last 5 answers failed for the same reason, or whose newest call was refused for its key, its model or its credit (nothing succeeds until a person acts)
+      const { data: recent } = await ctx.admin.from("aiv_jobs").select("engine, status, last_error, finished_at").eq("client_id", ctx.client.id).eq("kind", "tracker_answer").in("status", ["done", "dead", "failed"]).not("finished_at", "is", null).order("finished_at", { ascending: false }).limit(400);
+      const by = new Map<string, { status: string; error: string | null }[]>();
+      for (const j of recent ?? []) { const l = by.get(j.engine ?? "") ?? []; if (l.length < 5) l.push({ status: j.status, error: j.last_error }); by.set(j.engine ?? "", l); }
+      for (const e of engines) {
+        const l = by.get(e.key);
+        if (!e.connected || !l?.length) continue;
+        const bad = (x: { status: string }) => x.status !== "done";
+        const hard = /rejected the API key|no credit or quota|no longer exists|web search not allowed/i.test(l[0].error ?? "");
+        if (bad(l[0]) && (hard || (l.length >= 5 && l.every(bad) && new Set(l.map((x) => (x.error ?? "").slice(0, 40))).size === 1))) e.failing = (l[0].error ?? "Its last answers failed.").slice(0, 160);
+      }
+    }
+  })().catch((e) => { console.error("aiv-engine-state", e instanceof Error ? e.message : e); engines.forEach((x) => { x.ran = true; }); });
   const f: ReportFilters = { tracker, engine, days, topic: q.topic || null, tag: q.tag || null, list: q.list || null, region: q.region || null };
   const rangeLabel = rangeLabelFor(90, ctx.client.timezone || "UTC");
 
@@ -72,14 +75,15 @@ export default async function ReportPage({ searchParams }: { searchParams: SP })
   }
 
   // the three extra reads run next to the main report read; each fails soft to its empty state
-  const [d, bots, inApp, rep] = await Promise.all([
+  const [d, bots, inApp, rep, panel] = await Promise.all([
     loadReport(ctx, f, trackers.map((t) => ({ id: t.id, name: t.name, engines: t.engines, days: t.days }))),
     loadBots(ctx.admin, ctx.client.id, ctx.cfg, Math.min(days, 30)).catch(() => ({ connected: false, days: 30, total: 0, live: 0, search: 0, training: 0, lastDay: null, byPlatform: [], byBot: [], notFound: [], topPages: [], files: [], daily: [] })),
     loadInApp(ctx.admin, ctx.client.id, ctx.brand.id, days).catch(() => ({ forms: [], shopping: [], places: [] })),
     loadReputation(ctx.admin, ctx.client.id, ctx.brand.id, ctx.cfg).catch(() => ({ latest: null, previous: null, estimate: 0, engines: [], dropped: [], canRerunAt: null })),
+    // the latest run of this tracker (or of any tracker): what came back, what failed and why, with Rerun (one read of its jobs, paged)
+    loadRunPanel(ctx, tracker, trackers.map((t) => ({ id: t.id, name: t.name }))).catch((e) => { console.error("aiv-run-panel", e instanceof Error ? e.message : e); return null; }),
+    engineState,
   ]);
-  // the latest run of this tracker (or of any tracker): what came back, what failed and why, with Rerun (one read of its jobs, paged)
-  const panel = await loadRunPanel(ctx, tracker, trackers.map((t) => ({ id: t.id, name: t.name }))).catch((e) => { console.error("aiv-run-panel", e instanceof Error ? e.message : e); return null; });
   const latest = panel ? { answers: panel.answered + panel.notShown, total: panel.total, failed: panel.failed } : null;
   const banner = panel;
   const meta = <>Tracker <b>{d.meta.trackerName}</b> · Engines <b>{d.meta.engines} of {d.meta.enginesTotal}</b> · Prompts <b>{d.meta.prompts}</b> · Snapshots <b>{d.meta.snapshots}</b> · Answers <b>{d.meta.answers.toLocaleString("en-US")}</b>{d.meta.notShown.prompts > 0 && <> · No Google AI answer for <b>{d.meta.notShown.prompts.toLocaleString("en-US")}</b> prompt{d.meta.notShown.prompts === 1 ? "" : "s"}</>}{latest && <> · Latest run <b>{latest.answers.toLocaleString("en-US")} of {latest.total.toLocaleString("en-US")}</b> expected{latest.failed > 0 && <> · <Link href="/ai-visibility/runs#history">{latest.failed.toLocaleString("en-US")} failed</Link></>}</>} · Updated <b>{d.meta.updated ?? "not yet"}</b></>;

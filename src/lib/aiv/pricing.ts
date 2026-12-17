@@ -90,6 +90,18 @@ export async function perAnswerCost(admin: SupabaseClient, clientId: string, eng
   }));
 }
 
+/**
+ * What the brand, position and sentiment check (one Claude Haiku call per answer) costs per answer: the average of the last
+ * 30 days of "extract" usage, or 0.0006 (what it has cost so far) before there are 20 of them. It is part of every answer:
+ * the same call finds the brands and their order, so it cannot be turned off without losing positions and competitors.
+ */
+export async function checkCostPerAnswer(admin: SupabaseClient, clientId: string): Promise<number> {
+  const since = new Date(Date.now() - 30 * 864e5).toISOString();
+  const { data } = await admin.from("aiv_usage").select("cost").eq("client_id", clientId).eq("purpose", "extract").gte("created_at", since).order("created_at", { ascending: false }).limit(500);
+  const rows = (data ?? []).map((r) => Number(r.cost)).filter((x) => Number.isFinite(x));
+  return rows.length >= 20 ? rows.reduce((a, b) => a + b, 0) / rows.length : 0.0006;
+}
+
 /** "48 prompts × 6 engines = 288 answers, about $4.30" */
 export function estimateLine(prompts: number, engines: string[], per: Record<string, number>) {
   const answers = prompts * engines.length;
