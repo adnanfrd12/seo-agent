@@ -1,17 +1,15 @@
 "use server";
 
-import { after } from "next/server";
 import { revalidatePath } from "@/lib/revalidate";
 import { aivContext, SetupError, type AivContext } from "@/lib/aiv/context";
 import { loadCompetitive, type ActionStatus } from "@/lib/aiv/competitive";
 import { usd } from "@/lib/aiv/engines";
-import { runWorker } from "@/lib/aiv/jobs";
+import { kickWorker } from "@/lib/aiv/kick";
 import { MARKET_PLATFORMS, MARKET_LABEL, marketEstimate } from "@/lib/aiv/market";
 import { queuePageReads } from "@/lib/aiv/pages";
 import { budgetBlock, budgetOf } from "@/lib/aiv/pricing";
 import { enqueue } from "@/lib/aiv/queue";
 import { dfsConfigured } from "@/lib/dataforseo/client";
-import { createAdminClient } from "@/lib/supabase/admin";
 
 type Fail = { ok: false; error: string };
 type R<T = object> = ({ ok: true } & T) | Fail;
@@ -34,7 +32,7 @@ function fail(e: unknown): Fail {
   return { ok: false, error: "Something went wrong. Try again." };
 }
 const isFail = (x: unknown): x is Fail => !!x && typeof x === "object" && (x as Fail).ok === false;
-const drain = () => after(async () => { try { await runWorker(createAdminClient(), 240_000); } catch { /* the clock picks the rest up */ } });
+const drain = () => kickWorker();
 
 /** Sets an action's status. Done stores the date and a baseline: the share of answers naming you and them on its prompts. */
 export async function setActionStatusAction(competitor: string, actionKey: string, status: ActionStatus): Promise<R<{ message: string }>> {

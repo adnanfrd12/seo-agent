@@ -2,12 +2,16 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { configForClient, type OrgConfig } from "@/lib/org/config";
+import { pagedRows } from "@/lib/db/paged";
 import { ENGINE } from "./engines";
-import { canonicalUrl, nearBrand, orderBrands, probedDomain, registrableDomain, urlsInText } from "./extract";
-import { judgeAnswer, JUDGE_RATE } from "./judge";
+import { canonicalUrl, nearBrand, probedDomain, registrableDomain, urlsInText } from "./extract";
+import { classifyFailure, failsAtOnce, plainFailure, type FailKind } from "./errors";
+import { judgeAnswer, JUDGE_MODEL, JUDGE_RATE } from "./judge";
 import { budgetBlock, budgetOf, perAnswerCost, priceCall, ratesFor, recordUsage } from "./pricing";
-import { answer, engineConnected, NotAvailable, RateLimited } from "./providers";
+import { AccountProblem, answer, engineConnected, Incomplete, NotAvailable, RateLimited } from "./providers";
 import { Blocked, type Handler, type Job, type Outcome } from "./queue";
+import { nextSlot, scheduleOf } from "./schedule";
+import { scoreAnswer } from "./scoring";
 import { pageScan, enqueueCitedPageReads } from "./pages";
 import { marketMentions } from "./market";
 import { botImport, enqueueBotImports } from "./bots";
@@ -17,12 +21,15 @@ import { tickOrt } from "@/lib/ort/runs";
 
 /**
  * The job engine (brief section 6A). Everything slow or paid is a row in aiv_jobs; short worker calls claim due
- * jobs (for update skip locked), run them a few at a time, store each result on its own and loop until about 70% of
- * the function's time is used. A cut-off call is harmless: the next tick puts its running jobs back in the queue.
+ * jobs (for update skip locked), run them a few at a time and store each result on its own. A worker claims new work
+ * only while at least CLAIM_MARGIN_MS remain before its deadline, so a paid call never outlives the function that pays
+ * for it. A cut-off call is still harmless: the next tick puts its running jobs back in the queue.
  */
 export type { Job } from "./queue";
 const BACKOFF = [15, 30, 60];
 const log = (o: Record<string, unknown>) => console.log(`[aiv-job] ${JSON.stringify(o)}`);
+/** A worker starts no new job with less than this left: the slowest answer (120 s) plus its brand check and the writes. */
+export const CLAIM_MARGIN_MS = 150_000;
 
 /* ------------------------------------------------------------------ enqueue */
 
@@ -43,16 +50,28 @@ export async function runnableEngines(admin: SupabaseClient, cfg: OrgConfig, eng
   return { ok, skipped };
 }
 
-/** Opens a snapshot for a tracker and queues one answer job per active prompt per runnable engine (idempotent). */
+/** The active prompts of a tracker, every one of them (the database returns at most 1,000 rows per request). */
+export async function activePromptIds(admin: SupabaseClient, trackerId: string, only?: string[]): Promise<string[]> {
+  const { data, error } = await pagedRows<{ id: string }>((from, to) => {
+    let q = admin.from("aiv_prompts").select("id").eq("tracker_id", trackerId).eq("status", "active").is("deleted_at", null);
+    if (only?.length) q = q.in("id", only);
+    return q.order("id").range(from, to);
+  });
+  if (error) throw new Error("Couldn't read the tracker's prompts. Try again.");
+  return data.map((p) => p.id);
+}
+
+/**
+ * Opens a snapshot for a tracker and queues one answer job per active prompt per runnable engine (idempotent).
+ * It never moves the schedule: only the tick's scheduled runs do (enqueueDue), so a manual run leaves the next slot where it was.
+ */
 export async function openSnapshot(admin: SupabaseClient, trackerId: string, trigger: "schedule" | "manual", userId: string | null, onlyPromptIds?: string[]) {
-  const { data: t, error } = await admin.from("aiv_trackers").select("id, client_id, brand_id, engines, status, rerun_every_days, deleted_at, aiv_brands!inner(is_active, deleted_at)").eq("id", trackerId).maybeSingle();
+  const { data: t, error } = await admin.from("aiv_trackers").select("id, client_id, brand_id, engines, status, deleted_at, aiv_brands!inner(is_active, deleted_at)").eq("id", trackerId).maybeSingle();
   if (error || !t || t.deleted_at) throw new Error("That tracker no longer exists.");
   const cfg = await configForClient(t.client_id);
   const { ok, skipped } = await runnableEngines(admin, cfg, (t.engines as string[]) ?? []);
-  let q = admin.from("aiv_prompts").select("id").eq("tracker_id", trackerId).eq("status", "active").is("deleted_at", null);
-  if (onlyPromptIds?.length) q = q.in("id", onlyPromptIds);
-  const { data: prompts } = await q.limit(5000);
-  if (!prompts?.length) throw new Error("This tracker has no active prompts.");
+  const prompts = await activePromptIds(admin, trackerId, onlyPromptIds);
+  if (!prompts.length) throw new Error("This tracker has no active prompts.");
   if (!ok.length) throw new Error(`No engine on this tracker can run: ${skipped.map((s) => `${ENGINE[s.engine]?.name ?? s.engine} ${s.reason}`).join(", ") || "none ticked"}.`);
 
   const per = await perAnswerCost(admin, t.client_id, ok);
@@ -62,30 +81,59 @@ export async function openSnapshot(admin: SupabaseClient, trackerId: string, tri
     client_id: t.client_id, brand_id: t.brand_id, tracker_id: t.id, batch_id: batch, trigger, total: prompts.length * ok.length, estimate, started_by: userId,
   }).select("id").single();
   if (se || !snap) throw new Error("Couldn't start the run. Try again.");
-  const rows = prompts.flatMap((p) => ok.map((e) => ({
-    client_id: t.client_id, brand_id: t.brand_id, kind: "tracker_answer", tracker_id: t.id, snapshot_id: snap.id, engine: e,
-    payload: { prompt_id: p.id, batch_id: batch }, idempotency_key: `answer:${p.id}:${e}:${batch}`,
-    timeout_seconds: 150, max_attempts: 3,
-  })));
+  const rows = prompts.flatMap((p) => ok.map((e) => answerJob({ client_id: t.client_id, brand_id: t.brand_id, tracker_id: t.id }, snap.id as string, batch, p, e)));
   for (let i = 0; i < rows.length; i += 500) {
     const { error: je } = await admin.from("aiv_jobs").upsert(rows.slice(i, i + 500), { onConflict: "idempotency_key", ignoreDuplicates: true });
     if (je) throw new Error("Couldn't queue the answers. Try again.");
   }
-  const now = new Date();
-  const next = t.rerun_every_days ? new Date(now.getTime() + t.rerun_every_days * 864e5).toISOString() : null;
-  await admin.from("aiv_trackers").update({ last_run_at: now.toISOString(), ...(trigger === "schedule" || t.rerun_every_days ? { next_run_at: next } : {}) }).eq("id", t.id);
+  await admin.from("aiv_trackers").update({ last_run_at: new Date().toISOString() }).eq("id", t.id);
   return { snapshotId: snap.id as string, batchId: batch, answers: rows.length, estimate, skipped, engines: ok, prompts: prompts.length };
 }
 
-/** Trackers whose next run time has passed (tracker and brand active): one scheduled snapshot each. */
+/** One answer job of a run. `extra` keeps a rerun's job apart from the first one (its own idempotency key). */
+export function answerJob(t: { client_id: string; brand_id: string; tracker_id: string }, snapshotId: string, batch: string, promptId: string, engine: string, extra?: { key: string; payload?: Record<string, unknown> }) {
+  return {
+    client_id: t.client_id, brand_id: t.brand_id, kind: "tracker_answer", tracker_id: t.tracker_id, snapshot_id: snapshotId, engine,
+    payload: { prompt_id: promptId, batch_id: batch, ...(extra?.payload ?? {}) }, idempotency_key: `answer:${promptId}:${engine}:${batch}${extra ? `:${extra.key}` : ""}`,
+    timeout_seconds: 150, max_attempts: 3,
+  };
+}
+
+/** Writes one line to a run's log (the same log the sweep writes to), keeping the last 30. */
+async function runNote(admin: SupabaseClient, snapshotId: string, text: string) {
+  const { data } = await admin.from("aiv_snapshots").select("sweep_log").eq("id", snapshotId).maybeSingle();
+  const lines = ([...((data?.sweep_log as { at: string; text: string }[]) ?? []), { at: new Date().toISOString(), text }]).slice(-30);
+  await admin.from("aiv_snapshots").update({ sweep_log: lines }).eq("id", snapshotId);
+}
+
+/**
+ * Trackers whose next slot has passed (tracker and brand active): one scheduled snapshot each. The next slot counts from
+ * the slot in the tracker's time zone, never from when the run started. A tracker that still has a run open is skipped
+ * (no second run beside it, so the same prompts are never paid twice): its slot moves on and the open run's log says so.
+ */
 export async function enqueueDue(admin: SupabaseClient, limit = 20) {
-  const { data } = await admin.from("aiv_trackers").select("id, aiv_brands!inner(is_active, deleted_at), clients!inner(archived_at)")
+  const { data } = await admin.from("aiv_trackers").select("id, client_id, next_run_at, rerun_every_days, schedule_kind, schedule_weekday, schedule_day_of_month, run_hour, schedule_tz, clients!inner(archived_at, timezone), aiv_brands!inner(is_active, deleted_at)")
     .eq("status", "active").is("deleted_at", null).not("next_run_at", "is", null).lte("next_run_at", new Date().toISOString())
     .eq("aiv_brands.is_active", true).is("aiv_brands.deleted_at", null).is("clients.archived_at", null).limit(limit);
   let opened = 0;
   for (const t of data ?? []) {
-    try { await openSnapshot(admin, t.id, "schedule", null); opened++; }
-    catch (e) {
+    const now = new Date();
+    const slot = new Date(t.next_run_at as string);
+    const tz = ((t as { clients?: { timezone?: string | null } }).clients?.timezone) || "UTC";
+    const sched = scheduleOf(t, tz);
+    const next = nextSlot(sched, now, slot);
+    const { data: open } = await admin.from("aiv_snapshots").select("id").eq("tracker_id", t.id).is("finished_at", null).limit(1).maybeSingle();
+    if (open) {
+      await admin.from("aiv_trackers").update({ next_run_at: next?.toISOString() ?? null, last_scheduled_at: slot.toISOString() }).eq("id", t.id);
+      await runNote(admin, open.id as string, `Skipped the scheduled run of ${slot.toISOString().slice(0, 16).replace("T", " ")} UTC: this run was still open.`).catch(() => undefined);
+      log({ tracker: t.id, outcome: "schedule_skipped", reason: "a run was still open", snapshot: open.id });
+      continue;
+    }
+    try {
+      await openSnapshot(admin, t.id, "schedule", null);
+      opened++;
+      await admin.from("aiv_trackers").update({ next_run_at: next?.toISOString() ?? null, last_scheduled_at: slot.toISOString() }).eq("id", t.id);
+    } catch (e) {
       // nothing can run (no prompts, nothing connected): try again tomorrow instead of every minute
       await admin.from("aiv_trackers").update({ next_run_at: new Date(Date.now() + 864e5).toISOString() }).eq("id", t.id);
       log({ tracker: t.id, outcome: "not_opened", reason: e instanceof Error ? e.message : "error" });
@@ -96,12 +144,19 @@ export async function enqueueDue(admin: SupabaseClient, limit = 20) {
 
 /* ------------------------------------------------------------------ the answer job */
 
-async function runAnswer(admin: SupabaseClient, job: Job): Promise<Outcome> {
+/** The brand rows of one scored answer, ready to insert. */
+function brandRows(clientId: string, runId: string, scored: ReturnType<typeof scoreAnswer>) {
+  return scored.named.map((n) => ({ client_id: clientId, run_id: runId, brand_name: n.name, domain: n.domain, position: n.position, mention_count: n.mentions, is_own: n.isOwn, sentiment: scored.toneOf(n) }));
+}
+
+async function runAnswer(admin: SupabaseClient, job: Job, run?: { deadline: number }): Promise<Outcome> {
   const promptId = String(job.payload.prompt_id);
   const batch = String(job.payload.batch_id);
   const engineKey = job.engine!;
-  const { data: existing } = await admin.from("aiv_runs").select("id").eq("prompt_id", promptId).eq("engine", engineKey).eq("batch_id", batch).maybeSingle();
-  if (existing) return { cost: 0 };   // already stored: never redo a stored result
+  // a rerun of "all prompts" replaces the stored answer once, then never asks again (a requeued copy of the same job finds the new one)
+  const replaceAfter = typeof job.payload.replace_after === "string" ? job.payload.replace_after : null;
+  const { data: existing } = await admin.from("aiv_runs").select("id, run_at").eq("prompt_id", promptId).eq("engine", engineKey).eq("batch_id", batch).maybeSingle();
+  if (existing && (!replaceAfter || String(existing.run_at) >= replaceAfter)) return { cost: 0 };   // already stored: never redo a stored result
 
   const { data: p } = await admin.from("aiv_prompts").select("id, text, status, deleted_at, tracker_id, brand_id, client_id, runs_count").eq("id", promptId).maybeSingle();
   if (!p || p.deleted_at || p.status !== "active") throw new Blocked("The prompt was paused or removed.");
@@ -118,22 +173,27 @@ async function runAnswer(admin: SupabaseClient, job: Job): Promise<Outcome> {
   if (block) throw new Blocked("budget reached");
 
   const res = await answer(engineKey, { prompt: p.text, country: t.country, language: t.language, location: t.location }, cfg);
-  const rates = await ratesFor(admin, [res.model, "claude-haiku-5-5"]);
+  const rates = await ratesFor(admin, [res.model, JUDGE_MODEL]);
   const priced = priceCall({ engine: engineKey, usage: res.usage, vendorCost: res.vendorCost, searchCalls: res.searchCalls, rate: rates.get(res.model) ?? null });
 
-  // brands named (cheap model lists candidates; exact matching decides order and counts) and their tone
   const variants = [...new Set([...(t.brand_variants as string[] ?? []), ...(b.brand_variants as string[] ?? [])])].filter(Boolean);
   const own = { name: b.brand_name as string, variants, domain: b.domain as string | null };
+  const notShown = !!res.notShown;
+  // the brand check: a cheap model lists candidate names and tone; exact matching decides order and counts (scoring.ts).
+  // It must finish inside this worker: with little time left it is left to the re-judge step, which never hides the answer.
   let judged: Awaited<ReturnType<typeof judgeAnswer>> | null = null;
   let judgeError: string | null = null;
-  try { judged = await judgeAnswer(cfg, { prompt: p.text, answer: res.text, ownBrand: own.name }); }
-  catch (e) { judgeError = e instanceof Error ? e.message.slice(0, 200) : "extraction failed"; }
+  if (!notShown) {
+    const left = (run?.deadline ?? Date.now() + 90_000) - Date.now() - 15_000;
+    if (left < 10_000) judgeError = "The brand check was left for later: the worker was out of time.";
+    else {
+      try { judged = await judgeAnswer(cfg, { prompt: p.text, answer: res.text, ownBrand: own.name, timeoutMs: left }); }
+      catch (e) { judgeError = e instanceof Error ? e.message.slice(0, 200) : "extraction failed"; }
+    }
+  }
   const known = ((b.known_competitors as { name: string; domain?: string }[]) ?? []).filter((c) => c?.name);
-  const candidates = [...known, ...(judged?.out.brands ?? []).map((x) => ({ name: x.name, domain: x.domain }))];
-  const named = orderBrands(res.text, own, candidates);
-  const me = named.find((n) => n.isOwn) ?? null;
-  const tone = new Map((judged?.out.brands ?? []).map((x) => [x.name.toLowerCase(), x]));
-  const ownTone = me ? (tone.get(own.name.toLowerCase()) ?? [...tone.values()].find((x) => named.find((n) => n.isOwn && n.name.toLowerCase() === x.name.toLowerCase()))) : null;
+  const scored = scoreAnswer({ text: notShown ? "" : res.text, own, known, judged: notShown ? { brands: [] } : judged ? { brands: judged.out.brands } : null, judgeError });
+  const me = scored.named.find((n) => n.isOwn) ?? null;
 
   // citations: every source plus every URL written in the answer
   const ownDomain = own.domain ? registrableDomain(own.domain) : null;
@@ -146,20 +206,21 @@ async function runAnswer(admin: SupabaseClient, job: Job): Promise<Outcome> {
     return [{ url: s.url, canonical_url: c, domain: d, title: s.title, position: seen.size, is_owned: !!ownDomain && d === ownDomain, near_brand_mention: me ? nearBrand(res.text, s.url, [own.name, ...variants]) : false }];
   });
 
-  const run = {
+  const row = {
     client_id: job.client_id, brand_id: b.id, tracker_id: t.id, prompt_id: p.id, snapshot_id: job.snapshot_id, engine: engineKey, model: res.model,
-    capture_mode: ENGINE[engineKey].capture, batch_id: batch, answer: res.text, detected: !!me, mention_count: me?.mentions ?? 0,
-    position: me?.position ?? null, in_top3: !!me && me.position <= 3, owned_citation: cites.some((c) => c.is_owned),
-    sentiment: ownTone?.sentiment ?? null, sentiment_keywords: ownTone?.keywords ?? [], searched: res.searchQueries.length > 0 || res.searchCalls > 0,
-    cost: priced.cost, error: judgeError ? `brand extraction: ${judgeError}` : null,
+    capture_mode: ENGINE[engineKey].capture, batch_id: batch, answer: res.text, ...scored.fields, outcome: notShown ? "not_shown" : "answered",
+    owned_citation: cites.some((c) => c.is_owned), searched: res.searchQueries.length > 0 || res.searchCalls > 0, cost: priced.cost, run_at: new Date().toISOString(),
   };
-  const { data: saved, error: re } = await admin.from("aiv_runs").upsert(run, { onConflict: "prompt_id,engine,batch_id", ignoreDuplicates: true }).select("id").maybeSingle();
+  const replacing = !!existing;
+  const { data: saved, error: re } = await admin.from("aiv_runs").upsert(row, { onConflict: "prompt_id,engine,batch_id", ignoreDuplicates: !replacing }).select("id").maybeSingle();
   if (re) throw new Error(`Couldn't store the answer: ${re.message}`);
   if (!saved) return { cost: 0 };
   const runId = saved.id as string;
+  if (replacing) await Promise.all(["aiv_run_brands", "aiv_run_citations", "aiv_run_fanouts"].map((tb) => admin.from(tb).delete().eq("run_id", runId)));
 
   await Promise.all([
-    named.length ? admin.from("aiv_run_brands").insert(named.map((n) => ({ client_id: job.client_id, run_id: runId, brand_name: n.name, domain: n.domain, position: n.position, mention_count: n.mentions, is_own: n.isOwn, sentiment: tone.get(n.name.toLowerCase())?.sentiment ?? null }))) : null,
+    // brand rows only once the brand check ran: without it their places cannot be trusted (the re-judge step adds them)
+    judged && scored.named.length ? admin.from("aiv_run_brands").insert(brandRows(job.client_id, runId, scored)) : null,
     cites.length ? admin.from("aiv_run_citations").insert(cites.map((c) => ({ ...c, client_id: job.client_id, run_id: runId }))) : null,
     res.searchQueries.length ? admin.from("aiv_run_fanouts").insert(res.searchQueries.map((q, i) => ({ client_id: job.client_id, run_id: runId, query: q, position: i + 1, probed_domain: probedDomain(q) }))) : null,
     recordUsage(admin, { clientId: job.client_id, brandId: b.id, provider: ENGINE[engineKey].capture === "serp" ? "dataforseo" : engineKey, model: res.model, engine: engineKey, purpose: "answer", runId, jobId: job.id, usage: res.usage, cost: priced.cost, mode: priced.mode }),
@@ -171,8 +232,59 @@ async function runAnswer(admin: SupabaseClient, job: Job): Promise<Outcome> {
     judgeCost = jp.cost;
     await recordUsage(admin, { clientId: job.client_id, brandId: b.id, provider: "anthropic", model: judged.model, engine: engineKey, purpose: "extract", runId, jobId: job.id, usage: judged.usage, cost: jp.cost, mode: jp.mode });
   }
-  await upsertCompetitors(admin, job.client_id, b.id, named.filter((n) => !n.isOwn));
+  if (judged) await upsertCompetitors(admin, job.client_id, b.id, scored.named.filter((n) => !n.isOwn));
   return { cost: priced.cost + judgeCost };
+}
+
+/**
+ * The re-judge step (runs inside the tick, at most `limit` answers per tick): answers stored while the brand check failed
+ * (older rows marked "brand extraction: ..." and newer rows with extract_error) are judged again from the stored answer text.
+ * The row and its brand rows are rewritten and the error is cleared. An answer gets 3 tries, so a broken key cannot cost money every minute.
+ */
+export async function rejudgeBacklog(admin: SupabaseClient, deadline: number, limit = 20): Promise<{ fixed: number; failed: number }> {
+  const out = { fixed: 0, failed: 0 };
+  if (deadline - Date.now() < 75_000) return out;
+  const { data: rows, error } = await admin.from("aiv_runs")
+    .select("id, client_id, brand_id, tracker_id, prompt_id, engine, answer, extract_tries")
+    .or('error.like."brand extraction:*",extract_error.not.is.null').eq("outcome", "answered").lt("extract_tries", 3).not("answer", "is", null)
+    .order("run_at", { ascending: false }).limit(limit);
+  if (error || !rows?.length) return out;
+  const one = async (r: (typeof rows)[number]) => {
+    const [{ data: p }, { data: t }, { data: b }] = await Promise.all([
+      admin.from("aiv_prompts").select("text").eq("id", r.prompt_id).maybeSingle(),
+      admin.from("aiv_trackers").select("brand_variants").eq("id", r.tracker_id).maybeSingle(),
+      admin.from("aiv_brands").select("id, brand_name, brand_variants, domain, known_competitors").eq("id", r.brand_id).maybeSingle(),
+    ]);
+    if (!b) return;
+    const variants = [...new Set([...((t?.brand_variants as string[]) ?? []), ...((b.brand_variants as string[]) ?? [])])].filter(Boolean);
+    const own = { name: b.brand_name as string, variants, domain: b.domain as string | null };
+    const known = ((b.known_competitors as { name: string; domain?: string }[]) ?? []).filter((c) => c?.name);
+    const left = deadline - Date.now() - 20_000;
+    if (left < 10_000) return;
+    let judged: Awaited<ReturnType<typeof judgeAnswer>> | null = null;
+    let judgeError: string | null = null;
+    try { judged = await judgeAnswer(await configForClient(r.client_id), { prompt: p?.text ?? "", answer: String(r.answer ?? ""), ownBrand: own.name, timeoutMs: Math.min(45_000, left) }); }
+    catch (e) { judgeError = e instanceof Error ? e.message.slice(0, 200) : "extraction failed"; }
+    const scored = scoreAnswer({ text: String(r.answer ?? ""), own, known, judged: judged ? { brands: judged.out.brands } : null, judgeError });
+    await admin.from("aiv_runs").update({ ...scored.fields, extract_tries: Number(r.extract_tries ?? 0) + 1 }).eq("id", r.id);
+    if (!judged) { out.failed++; return; }
+    await admin.from("aiv_run_brands").delete().eq("run_id", r.id);
+    if (scored.named.length) await admin.from("aiv_run_brands").insert(brandRows(r.client_id, r.id, scored));
+    if (judged.usage.input || judged.usage.output) {
+      const rates = await ratesFor(admin, [judged.model]);
+      const jp = priceCall({ usage: judged.usage, vendorCost: null, searchCalls: 0, rate: rates.get(judged.model) ?? JUDGE_RATE });
+      await recordUsage(admin, { clientId: r.client_id, brandId: b.id, provider: "anthropic", model: judged.model, engine: r.engine, purpose: "extract", runId: r.id, usage: judged.usage, cost: jp.cost, mode: jp.mode });
+    }
+    await upsertCompetitors(admin, r.client_id, b.id, scored.named.filter((n) => !n.isOwn));
+    out.fixed++;
+  };
+  // two rounds of 10 at most, each only while there is time for it
+  for (let i = 0; i < rows.length; i += 10) {
+    if (deadline - Date.now() < 60_000) break;
+    await Promise.all(rows.slice(i, i + 10).map((r) => one(r).catch((e) => { out.failed++; log({ outcome: "rejudge_failed", run: r.id, reason: e instanceof Error ? e.message : String(e) }); })));
+  }
+  if (out.fixed || out.failed) log({ outcome: "rejudged", ...out });
+  return out;
 }
 
 /** Competitor discovery: every other brand named becomes (or refreshes) a competitor row. */
@@ -206,51 +318,49 @@ const RATE_MINUTES = 60;
 /** How long a run may stay open before the tick ends it with what it has (RUN_MAX_MINUTES, default 6 hours). */
 const RUN_MAX_MINUTES = Math.max(5, Number(process.env.RUN_MAX_MINUTES) || 360);
 
-/** Provider errors that mean "the account has no credit or quota": never retried, and shown in plain words. */
-function noCredit(msg: string): string | null {
-  if (/credit balance is too low|prepayment credits are depleted|insufficient_quota|exceeded your current quota|billing/i.test(msg)) {
-    const who = /anthropic|claude|invalid_request_error/i.test(msg) ? "Anthropic" : /gemini|generativelanguage|prepayment/i.test(msg) ? "Google (Gemini)" : /openai|chatgpt/i.test(msg) ? "OpenAI" : "The provider";
-    return `${who} has no credit or quota left. Add credit with the provider, then use Retry failed.`;
-  }
-  return null;
-}
-
 async function finish(admin: SupabaseClient, job: Job, patch: Record<string, unknown>) {
-  await admin.from("aiv_jobs").update({ ...patch, locked_at: null, locked_by: null }).eq("id", job.id).eq("status", "running");
+  await admin.from("aiv_jobs").update({ fail_kind: null, ...patch, locked_at: null, locked_by: null }).eq("id", job.id).eq("status", "running");
 }
 
-async function runOne(admin: SupabaseClient, job: Job) {
+async function runOne(admin: SupabaseClient, job: Job, deadline: number) {
   const t0 = Date.now();
   const handler = HANDLERS[job.kind];
+  const name = ENGINE[job.engine ?? ""]?.name ?? "The engine";
   try {
     if (!handler) throw new Blocked(`No handler for ${job.kind} yet.`);
-    const out = await handler(admin, job);
+    const out = await handler(admin, job, { deadline });
     await finish(admin, job, { status: "done", cost: out.cost, finished_at: new Date().toISOString(), last_error: null });
     log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "done", cost: out.cost });
   } catch (e) {
     const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
-    const plain = noCredit(msg);
-    if (plain) {
-      // no credit or quota: trying again cannot help, so it fails now with a reason a person can act on
-      await finish(admin, job, { status: "failed", finished_at: new Date().toISOString(), last_error: plain });
-      log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "failed", reason: plain });
-    } else if (e instanceof RateLimited) {
+    const now = new Date().toISOString();
+    if (e instanceof Blocked || e instanceof Incomplete) {
+      // paused, removed, over budget, or an answer that was cut off or declined: a retry cannot help
+      await finish(admin, job, { status: "failed", finished_at: now, last_error: msg, fail_kind: e instanceof Incomplete ? "OTHER" : null });
+      log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "failed", reason: msg });
+      return;
+    }
+    const kind: FailKind = e instanceof AccountProblem ? e.kind : classifyFailure(e, { rateLimited: e instanceof RateLimited, notAvailable: e instanceof NotAvailable });
+    if (failsAtOnce(kind)) {
+      // no credit, a refused key or a model that does not exist: trying again cannot help, so it fails now with a reason a person can act on
+      const plain = plainFailure(kind, name, job.engine, msg);
+      await finish(admin, job, { status: "failed", finished_at: now, last_error: plain, fail_kind: kind });
+      log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "failed", fail_kind: kind, reason: msg });
+    } else if (kind === "RATE_LIMITED") {
       // the provider asked us to slow down: back in the queue without using an attempt, but never for ever (10 waits or 60 minutes)
       const rl = (job.payload as { rl?: { n: number; first: string } })?.rl;
-      const n = (rl?.n ?? 0) + 1, first = rl?.first ?? new Date().toISOString();
+      const n = (rl?.n ?? 0) + 1, first = rl?.first ?? now;
       if (n > RATE_WAITS || Date.now() - Date.parse(first) > RATE_MINUTES * 60_000) {
-        const why = `The engine's rate limit was reached. ${ENGINE[job.engine ?? ""]?.name ?? "The engine"} kept asking us to slow down for ${RATE_MINUTES} minutes.`;
-        await finish(admin, job, { status: "failed", finished_at: new Date().toISOString(), last_error: why });
+        const why = `${plainFailure("RATE_LIMITED", name, job.engine, msg)} It kept asking for ${RATE_MINUTES} minutes.`;
+        await finish(admin, job, { status: "failed", finished_at: now, last_error: why, fail_kind: "RATE_LIMITED" });
         log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "failed", reason: why });
       } else {
-        await finish(admin, job, { status: "queued", payload: { ...(job.payload as object), rl: { n, first } }, attempts: Math.max(0, job.attempts - 1), run_after: new Date(Date.now() + e.retryAfterSeconds * 1000).toISOString(), last_error: msg });
+        const wait = e instanceof RateLimited ? e.retryAfterSeconds : 60;
+        await finish(admin, job, { status: "queued", payload: { ...(job.payload as object), rl: { n, first } }, attempts: Math.max(0, job.attempts - 1), run_after: new Date(Date.now() + wait * 1000).toISOString(), last_error: msg });
         log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "rate_limited", waits: n });
       }
-    } else if (e instanceof Blocked || e instanceof NotAvailable) {
-      await finish(admin, job, { status: "failed", finished_at: new Date().toISOString(), last_error: msg });
-      log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "failed", reason: msg });
     } else if (job.attempts >= job.max_attempts) {
-      await finish(admin, job, { status: "dead", finished_at: new Date().toISOString(), last_error: msg });
+      await finish(admin, job, { status: "dead", finished_at: now, last_error: plainFailure("OTHER", name, job.engine, msg), fail_kind: "OTHER" });
       log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "dead", reason: msg });
     } else {
       const wait = BACKOFF[Math.min(job.attempts - 1, BACKOFF.length - 1)] ?? 60;
@@ -258,6 +368,14 @@ async function runOne(admin: SupabaseClient, job: Job) {
       log({ id: job.id, kind: job.kind, engine: job.engine, ms: Date.now() - t0, outcome: "retry", wait });
     }
   }
+}
+
+/** The cost of a run: one SQL sum (aiv_snapshot_cost), or every job row read page by page when that function is missing. */
+export async function snapshotCost(admin: SupabaseClient, id: string): Promise<number> {
+  const { data, error } = await admin.rpc("aiv_snapshot_cost", { p_snapshot: id });
+  if (!error && data != null) return Number(data);
+  const { data: rows } = await pagedRows<{ cost: number | null }>((from, to) => admin.from("aiv_jobs").select("id, cost").eq("snapshot_id", id).order("id").range(from, to));
+  return rows.reduce((s, j) => s + Number(j.cost ?? 0), 0);
 }
 
 /** Closes every snapshot whose jobs are all finished: totals, failures, cost and finish time. */
@@ -269,8 +387,7 @@ export async function closeSnapshots(admin: SupabaseClient, ids: string[]) {
       if (p) await admin.from("aiv_snapshots").update({ answers: p.done, failed: p.failed + p.dead }).eq("id", id).is("finished_at", null);
       continue;
     }
-    const { data: jobs } = await admin.from("aiv_jobs").select("cost").eq("snapshot_id", id);
-    const cost = (jobs ?? []).reduce((s, j) => s + Number(j.cost ?? 0), 0);
+    const cost = await snapshotCost(admin, id);
     await admin.from("aiv_snapshots").update({ answers: p.done, failed: p.failed + p.dead, cost, finished_at: new Date().toISOString() }).eq("id", id).is("finished_at", null);
   }
 }
@@ -314,10 +431,14 @@ export async function closeNeverStarted(admin: SupabaseClient) {
   return closed;
 }
 
-/** One worker call: claim, run a few at a time, loop until ~70% of the time budget is used. */
-export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: { concurrency?: number; snapshotId?: string } = {}) {
+/** One worker call: claim, run a few at a time, and claim again while at least CLAIM_MARGIN_MS remain before the deadline. */
+export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: { concurrency?: number; snapshotId?: string; deadline?: number } = {}) {
   const worker = `w-${randomUUID().slice(0, 8)}`;
-  const stopAt = Date.now() + budgetMs * 0.7;
+  // with an absolute deadline (the routes and the tick pass the end of their own function) a job is claimed only when the
+  // slowest answer can still finish;
+  const deadline = opts.deadline ?? Date.now() + budgetMs;
+  // without one (older callers such as the organic tracker's kicks) the same margin applies inside the budget, capped at 60% of it
+  const stopAt = opts.deadline ? opts.deadline - CLAIM_MARGIN_MS : deadline - Math.min(CLAIM_MARGIN_MS, budgetMs * 0.6);
   const touched: string[] = [];
   let ran = 0;
   while (Date.now() < stopAt) {
@@ -325,20 +446,41 @@ export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: {
     if (error) { log({ worker, outcome: "claim_failed", reason: error.message }); break; }
     const jobs = (data ?? []) as Job[];
     if (!jobs.length) break;
-    await Promise.all(jobs.map((j) => runOne(admin, j)));
+    await Promise.all(jobs.map((j) => runOne(admin, j, deadline)));
     ran += jobs.length;
     touched.push(...jobs.map((j) => j.snapshot_id).filter((x): x is string => !!x));
   }
   if (opts.snapshotId) touched.push(opts.snapshotId);
   await closeSnapshots(admin, touched);
+  await admin.from("ort_heartbeat").update({ last_worker_at: new Date().toISOString() }).eq("id", 1).then(() => undefined, () => undefined);
   return { ran, worker };
 }
 
-/** The tick (every minute from Supabase Cron): enqueue due trackers, requeue stuck jobs, drain the queue. */
-export async function tick(admin: SupabaseClient, budgetMs: number) {
-  // one tick at a time: the lease is taken with one conditional update and expires on its own, so a tick that dies never locks the engine
-  const lease = await admin.rpc("runs_take_lease", { p_seconds: 120 });
-  if (!lease.error && lease.data === false) return { skipped: "another tick is running" };
+/**
+ * Takes the one-tick-at-a-time lease for 300 seconds (as long as a tick may run) and returns the lease time this tick holds,
+ * or null when another tick holds it. Releasing compares that time, so a tick only ever releases its own lease.
+ */
+async function takeLease(admin: SupabaseClient): Promise<{ held: boolean; mine: string | null }> {
+  const lease = await admin.rpc("runs_take_lease", { p_seconds: 300 });
+  if (lease.error) return { held: true, mine: null }; // the lease functions are missing: run as before rather than never
+  if (lease.data !== true) return { held: false, mine: null };
+  const { data } = await admin.from("ort_heartbeat").select("lease_until").eq("id", 1).maybeSingle();
+  return { held: true, mine: (data?.lease_until as string | null) ?? null };
+}
+async function releaseLease(admin: SupabaseClient, mine: string | null) {
+  if (!mine) return;
+  await admin.from("ort_heartbeat").update({ lease_until: null }).eq("id", 1).eq("lease_until", mine).then(() => undefined, () => undefined);
+}
+
+/**
+ * The tick (every minute from Supabase Cron): enqueue due trackers, requeue stuck jobs, drain the queue, re-judge a few answers whose
+ * brand check failed, then sweep. `deadline` is when the calling function must be done (ms since epoch).
+ */
+export async function tick(admin: SupabaseClient, deadline: number) {
+  // older callers passed a budget in ms; anything below a year of ms is a budget, not a time
+  if (deadline < 1e11) deadline = Date.now() + deadline;
+  const lease = await takeLease(admin);
+  if (!lease.held) return { skipped: "another tick is running" };
   try {
     const { data: hb } = await admin.from("ort_heartbeat").select("background_paused").eq("id", 1).maybeSingle();
     const paused = !!hb?.background_paused;
@@ -349,15 +491,20 @@ export async function tick(admin: SupabaseClient, budgetMs: number) {
     const scheduled = await scheduled_(admin);
     const ort = await tickOrt(admin).catch((e) => { log({ outcome: "ort_tick_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
     const { data: open } = await admin.from("aiv_snapshots").select("id").is("finished_at", null).limit(200);
-    // paused: workers claim no jobs, but the sweep below still runs so time limits and Stop run keep working
-    const w = paused ? { ran: 0 } : await runWorker(admin, budgetMs);
+    // paused: workers claim no jobs, but the sweep below still runs so time limits and Stop run keep working.
+    // 30 seconds stay for the closing steps and the sweep.
+    // the re-judge step runs beside the worker, so a busy queue never starves it (both stop before the closing steps)
+    const [w, rejudged] = paused ? [{ ran: 0 }, null] : await Promise.all([
+      runWorker(admin, 0, { deadline: deadline - 30_000 }),
+      rejudgeBacklog(admin, deadline - 30_000).catch((e) => { log({ outcome: "rejudge_failed", reason: e instanceof Error ? e.message : String(e) }); return null; }),
+    ]);
     await closeSnapshots(admin, (open ?? []).map((s) => s.id as string));
     await admin.from("ort_heartbeat").update({ last_worker_at: new Date().toISOString() }).eq("id", 1);
     const { sweepRuns } = await import("@/lib/runs/sweep"); // lazy: the sweep imports this file's closing step
-    const sweep = await sweepRuns(admin, 20_000).catch((e) => { log({ outcome: "sweep_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
-    return { requeued, overdue, opened, scheduled, ort, ran: w.ran, sweep, paused };
+    const sweep = await sweepRuns(admin, Math.max(5_000, Math.min(20_000, deadline - Date.now() - 5_000))).catch((e) => { log({ outcome: "sweep_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
+    return { requeued, overdue, opened, scheduled, ort, ran: w.ran, rejudged, sweep, paused };
   } finally {
-    if (!lease.error && lease.data === true) await admin.rpc("runs_release_lease").then(() => undefined, () => undefined);
+    await releaseLease(admin, lease.mine);
   }
 }
 
@@ -382,8 +529,11 @@ async function scheduled_(admin: SupabaseClient) {
 
 /** Puts a dead or failed job back in the queue (the Retry button on Runs and connections). */
 export async function retryJob(admin: SupabaseClient, clientId: string, jobId: string) {
-  const { data } = await admin.from("aiv_jobs").update({ status: "queued", attempts: 0, run_after: new Date().toISOString(), last_error: null, finished_at: null })
+  const { data } = await admin.from("aiv_jobs").update({ status: "queued", attempts: 0, run_after: new Date().toISOString(), last_error: null, fail_kind: null, finished_at: null })
     .eq("id", jobId).eq("client_id", clientId).in("status", ["dead", "failed"]).select("snapshot_id").maybeSingle();
-  if (data?.snapshot_id) await admin.from("aiv_snapshots").update({ finished_at: null }).eq("id", data.snapshot_id);
+  if (data?.snapshot_id) {
+    const { reopenRun } = await import("@/lib/runs/sweep"); // lazy: the sweep imports this file
+    await reopenRun(admin, "aiv", data.snapshot_id as string);
+  }
   return !!data;
 }

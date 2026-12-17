@@ -19,7 +19,11 @@ export interface Engine {
   /** default model id (looked up in a map, never a dotted path); the org may override it with `modelKey` */
   model: string;
   modelKey?: string;
-  /** fallback price of one answer in US dollars, until 30 days of real costs exist */
+  /**
+   * fallback price of one answer in US dollars, until 5 priced answers in the last 30 days exist (the real average is used then).
+   * Claude: up to 5 web searches at $0.01 each plus the search results it reads as input tokens (about 15,000 at $2 per million)
+   * and its answer, so about $0.06; the old $0.017 was below the cost of its searches alone.
+   */
   pricePerAnswer: number;
   /** weight in the visibility score when several engines are selected (renormalised over the selected ones) */
   weight: number;
@@ -30,7 +34,7 @@ export interface Engine {
 export const ENGINES: Engine[] = [
   { key: "chatgpt", name: "ChatGPT", blurb: "OpenAI model, answers from its own knowledge", badge: "Model knowledge only", capture: "api", color: "#10a37f", keys: ["OPENAI_API_KEY"], model: "gpt-6.2-astra", modelKey: "OPENAI_ANSWER_MODEL", pricePerAnswer: 0.01, weight: 0.3, searches: false },
   { key: "chatgpt_search", name: "ChatGPT Search", blurb: "ChatGPT with web search forced on", badge: "Answers every time", capture: "api_search", color: "#0a6e58", keys: ["OPENAI_API_KEY"], model: "gpt-6.2-astra", modelKey: "OPENAI_SEARCH_MODEL", pricePerAnswer: 0.017, weight: 0, searches: true },
-  { key: "claude", name: "Claude", blurb: "Anthropic Claude with web search", badge: "Answers every time", capture: "api_search", color: "#d97757", keys: ["ANTHROPIC_API_KEY"], model: "claude-sonnet-5-5", modelKey: "ANTHROPIC_SEARCH_MODEL", pricePerAnswer: 0.017, weight: 0.1, searches: true },
+  { key: "claude", name: "Claude", blurb: "Anthropic Claude with web search", badge: "Answers every time", capture: "api_search", color: "#d97757", keys: ["ANTHROPIC_API_KEY"], model: "claude-sonnet-5-5", modelKey: "ANTHROPIC_SEARCH_MODEL", pricePerAnswer: 0.06, weight: 0.1, searches: true },
   { key: "gemini", name: "Gemini", blurb: "Google Gemini with Google Search grounding", badge: "Answers every time", capture: "api_search", color: "#4285f4", keys: ["GEMINI_API_KEY"], model: "gemini-4-hydrogen", modelKey: "GEMINI_SEARCH_MODEL", pricePerAnswer: 0.009, weight: 0.15, searches: true },
   { key: "perplexity", name: "Perplexity", blurb: "Answers with live web sources", badge: "Answers every time", capture: "api_search", color: "#20808d", keys: ["PERPLEXITY_API_KEY"], model: "openai/gpt-5.6-luna", modelKey: "PERPLEXITY_SEARCH_MODEL", pricePerAnswer: 0.0155, weight: 0.2, searches: true },
   { key: "grok", name: "Grok", blurb: "xAI Grok with web and X search", badge: "Answers every time", capture: "api_search", color: "#737b87", keys: ["XAI_API_KEY"], model: "grok-4.7", modelKey: "XAI_SEARCH_MODEL", pricePerAnswer: 0.015, weight: 0.1, searches: true },

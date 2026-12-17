@@ -4,13 +4,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { saveTrackerAction } from "@/app/(dashboard)/ai-visibility/trackers/actions";
+import { runsPerMonth, scheduleText, WEEKDAYS, type Schedule, type ScheduleKind } from "@/lib/aiv/schedule";
 import { usd } from "@/lib/aiv/engines";
 import { useToast } from "../dialog";
 import { Info } from "../info";
 
 export interface FormEngine { key: string; name: string; blurb: string; badge: string; color: string; price: number; connected: boolean; off: boolean; app: boolean }
 export interface FormList { id: string; name: string; items: { id: string; text: string; ai: number | null; google: number | null }[] }
-export interface FormInitial { id: string | null; name: string; names: string[]; prompts: string[]; country: string; location: string; language: string; engines: string[]; days: number | null }
+export interface FormInitial { id: string | null; name: string; names: string[]; prompts: string[]; country: string; location: string; language: string; engines: string[]; days: number | null; schedule?: Schedule }
+
+const HOURS = Array.from({ length: 24 }, (_, h) => h);
+const ordinal = (d: number) => `${d}${d % 10 === 1 && d !== 11 ? "st" : d % 10 === 2 && d !== 12 ? "nd" : d % 10 === 3 && d !== 13 ? "rd" : "th"}`;
+const zones = (): string[] => { try { return (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? []; } catch { return []; } };
 
 const COUNTRIES: [string, string][] = [
   ["US", "United States"], ["GB", "United Kingdom"], ["CA", "Canada"], ["AU", "Australia"], ["NZ", "New Zealand"], ["IE", "Ireland"], ["IN", "India"], ["PK", "Pakistan"],
@@ -41,8 +46,14 @@ export function TrackerForm({ initial, lists, engines, budgetLeft, limit }: { in
   const [language, setLanguage] = useState(initial.language);
   const usable = (e: FormEngine) => e.connected && !e.off;
   const [eng, setEng] = useState<Set<string>>(new Set(initial.engines.filter((k) => engines.find((e) => e.key === k && usable(e)))));
-  const [days, setDays] = useState<number | null>(initial.days);
-  const [now, setNow] = useState(!initial.id);
+  const s0: Schedule = initial.schedule ?? { kind: initial.days ? "days" : "once", everyDays: initial.days, weekday: 1, dayOfMonth: 1, hour: 9, tz: "UTC" };
+  const [kind, setKind] = useState<ScheduleKind>(s0.kind);
+  const [days, setDays] = useState<number | null>(s0.everyDays ?? (s0.kind === "days" ? 7 : null));
+  const [weekday, setWeekday] = useState<number>(s0.weekday ?? 1);
+  const [dom, setDom] = useState<number>(s0.dayOfMonth ?? 1);
+  const [hour, setHour] = useState<number>(s0.hour ?? 9);
+  const [tz, setTz] = useState<string>(s0.tz);
+  const [now, setNow] = useState(!initial.id || s0.kind === "monthly");
   const [error, setError] = useState<string | null>(null);
 
   const has = useMemo(() => { const s = new Set(sel.map((t) => t.toLowerCase())); return (t: string) => s.has(t.toLowerCase()); }, [sel]);
@@ -59,7 +70,11 @@ export function TrackerForm({ initial, lists, engines, budgetLeft, limit }: { in
   const fromLists = useMemo(() => { const s = new Set<string>(); for (const l of lists) for (const i of l.items) if (has(i.text)) s.add(i.text.toLowerCase()); return s.size; }, [lists, has]);
 
   const addName = () => { const v = newName.trim(); if (!v || names.some((n) => n.toLowerCase() === v.toLowerCase())) { setNewName(""); return; } setNames([...names, v]); setNewName(""); };
-  const pickDays = (d: number | null) => { setDays(d); if (d == null) setNow(true); };
+  // "Run once now" is ticked for Once and Monthly (a monthly tracker would otherwise wait up to a month for its first numbers)
+  const pickKind = (k: ScheduleKind) => { setKind(k); if (k === "days" && !days) setDays(7); if (k === "once" || k === "monthly") setNow(true); };
+  const schedule: Schedule = { kind, everyDays: kind === "days" ? days : null, weekday: kind === "weekly" ? weekday : null, dayOfMonth: kind === "monthly" ? dom : null, hour: kind === "once" ? null : hour, tz };
+  const perMonth = runsPerMonth(schedule);
+  const tzList = useMemo(() => { const z = zones(); return z.includes(tz) ? z : [tz, ...z]; }, [tz]);
 
   const ticked = engines.filter((e) => eng.has(e.key) && usable(e));
   const n = sel.length;
@@ -68,7 +83,7 @@ export function TrackerForm({ initial, lists, engines, budgetLeft, limit }: { in
   const save = () => {
     setError(null);
     start(async () => {
-      const r = await saveTrackerAction({ id: initial.id, name, names, prompts: sel, country, location, language, engines: [...eng], days, runNow: now });
+      const r = await saveTrackerAction({ id: initial.id, name, names, prompts: sel, country, location, language, engines: [...eng], days: kind === "days" ? days : kind === "weekly" ? 7 : null, schedule, runNow: now });
       if (!r.ok) { setError(r.error); toast(r.error); return; }
       toast(r.message);
       router.push("/ai-visibility/trackers");
@@ -185,18 +200,28 @@ export function TrackerForm({ initial, lists, engines, budgetLeft, limit }: { in
           <p className="aiv-hp">Prices are per answer. Engines that are not connected can be ticked after they are connected in Integrations.</p>
 
           <div className="aiv-fl">How often to run <Info term="snap" /></div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-            {([null, 1, 7, 14, 30] as (number | null)[]).map((d) => (
-              <button key={String(d)} className="aiv-btn sm aiv-rrb" type="button" aria-pressed={days === d} onClick={() => pickDays(d)}>
-                {d == null ? "Once" : d === 1 ? "Daily" : d === 7 ? "Weekly" : `${d} days`}
-              </button>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }} role="group" aria-label="How often to run">
+            {([["once", "Once"], ["days", "Every N days"], ["weekly", "Weekly"], ["monthly", "Monthly"]] as [ScheduleKind, string][]).map(([k, label]) => (
+              <button key={k} className="aiv-btn sm aiv-rrb" type="button" aria-pressed={kind === k} onClick={() => pickKind(k)}>{label}</button>
             ))}
-            <span style={{ marginLeft: 8 }}>or every <input className="aiv-in" type="number" min={1} max={30} value={days ?? ""} placeholder="-" aria-label="Rerun every, days" style={{ width: 64 }}
-              onChange={(e) => { const v = Math.round(Number(e.target.value)); pickDays(e.target.value === "" ? null : Math.min(30, Math.max(1, v || 1))); }} /> days</span>
           </div>
-          <p className="aiv-hp">{days ? `Runs again every ${days === 1 ? "day" : `${days} days`} until you pause it.` : "Runs one time after saving. After that it runs only when you press Run tracker, so it costs nothing in between."}</p>
+          {kind !== "once" && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", marginTop: 10 }}>
+              {kind === "days" && <span>Every <input className="aiv-in" type="number" min={1} max={90} value={days ?? ""} aria-label="Run every, days" style={{ width: 64 }}
+                onChange={(e) => { const v = Math.round(Number(e.target.value)); setDays(e.target.value === "" ? null : Math.min(90, Math.max(1, v || 1))); }} /> days</span>}
+              {kind === "weekly" && <label>On <select className="aiv-in" value={weekday} onChange={(e) => setWeekday(Number(e.target.value))} aria-label="Day of the week">
+                {WEEKDAYS.map((w, i) => <option key={w} value={i}>{w}</option>)}</select></label>}
+              {kind === "monthly" && <label>On the <select className="aiv-in" value={dom} onChange={(e) => setDom(Number(e.target.value))} aria-label="Day of the month">
+                {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{ordinal(d)}</option>)}</select></label>}
+              <label>at <select className="aiv-in" value={hour} onChange={(e) => setHour(Number(e.target.value))} aria-label="Time of day">
+                {HOURS.map((h) => <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>)}</select></label>
+              <label>time zone <select className="aiv-in" value={tz} onChange={(e) => setTz(e.target.value)} aria-label="Time zone" style={{ maxWidth: 220 }}>
+                {tzList.map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}</select></label>
+            </div>
+          )}
+          <p className="aiv-hp">{kind === "once" ? "Runs only when you press Run now, so it costs nothing in between." : `${scheduleText(schedule)}, until you pause it.`}</p>
           <label style={{ display: "inline-flex", gap: 8, alignItems: "center", marginTop: 10 }}>
-            <input type="checkbox" className="aiv-cb" checked={now} onChange={(e) => setNow(e.target.checked)} /> Run right after saving
+            <input type="checkbox" className="aiv-cb" checked={now} onChange={(e) => setNow(e.target.checked)} /> Run once now
           </label>
 
           {error && <p className="aiv-note mt" role="alert">{error}</p>}
@@ -215,7 +240,7 @@ export function TrackerForm({ initial, lists, engines, budgetLeft, limit }: { in
             )) : <p className="aiv-hp">Tick at least one engine.</p>}
             <div className="ln"><span>Answers per run</span><span>{(n * ticked.length).toLocaleString("en-US")}</span></div>
             <div className="ln tot"><span>Per run</span><span>{usd(perRun)}</span></div>
-            <div className="ln"><span>{days ? `Per month, every ${days} d` : "Reruns"}</span><span>{days ? usd((perRun * 30) / days) : "Manual only"}</span></div>
+            <div className="ln"><span>{perMonth != null ? `Per month, about ${perMonth.toLocaleString("en-US", { maximumFractionDigits: 1 })} run${perMonth === 1 ? "" : "s"}` : "Reruns"}</span><span>{perMonth != null ? usd(perRun * perMonth) : "Manual only"}</span></div>
             <div className="ln"><span>Budget left this month</span><span>{budgetLeft == null ? "No budget set" : usd(budgetLeft)}</span></div>
             {now && budgetLeft != null && <div className="ln"><span>Left after the first run</span><span>{usd(budgetLeft - perRun)}</span></div>}
             {budgetLeft != null && <div className="ln"><span>Runs covered</span><span>{perRun ? Math.floor(budgetLeft / perRun) : "-"}</span></div>}

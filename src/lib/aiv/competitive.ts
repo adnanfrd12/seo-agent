@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { pagedRows } from "@/lib/db/paged";
 import type { AivContext } from "./context";
 import { registrableDomain } from "./extract";
 import { brandStats, type BrandRow, type CiteRow, type RunRow } from "./metrics";
@@ -57,10 +58,11 @@ const same = (a: string | null | undefined, b: string | null | undefined) => !!a
 async function inChunks<T>(admin: SupabaseClient, table: string, cols: string, ids: string[]): Promise<T[]> {
   const parts: string[][] = [];
   for (let i = 0; i < ids.length; i += CHUNK) parts.push(ids.slice(i, i + CHUNK));
+  // read page by page: the database returns at most 1,000 rows per request
   const out = await Promise.all(parts.map(async (p) => {
-    const { data, error } = await admin.from(table).select(cols).in("run_id", p).limit(20000);
+    const { data, error } = await pagedRows<T>((from, to) => admin.from(table).select(cols).in("run_id", p).order("id").range(from, to) as unknown as PromiseLike<{ data: T[] | null; error: unknown }>, 200_000);
     if (error) throw error;
-    return (data ?? []) as T[];
+    return data;
   }));
   return out.flat();
 }
@@ -73,9 +75,11 @@ async function inChunks<T>(admin: SupabaseClient, table: string, cols: string, i
 export async function loadCompetitive(ctx: AivContext, pick: string | null): Promise<CompetitiveData> {
   const { admin, brand } = ctx;
   const since = new Date(Date.now() - WINDOW * 864e5).toISOString();
+  type Q = PromiseLike<{ data: never[] | null; error: unknown }>;
   const [{ data: runData }, { data: promptData }, { data: topicData }, { data: compData }] = await Promise.all([
-    admin.from("aiv_runs").select("id, prompt_id, engine, run_at, batch_id, detected, mention_count, position, in_top3, owned_citation, sentiment, searched, cost").eq("brand_id", brand.id).is("error", null).gte("run_at", since).limit(20000),
-    admin.from("aiv_prompts").select("id, text, ai_volume, search_volume, topic_id").eq("brand_id", brand.id).is("deleted_at", null).limit(20000),
+    // answered rows only: "not shown" Google answers and stored errors never count as "not named"
+    pagedRows<RunRow>((from, to) => admin.from("aiv_runs").select("id, prompt_id, engine, run_at, batch_id, detected, mention_count, position, in_top3, owned_citation, sentiment, searched, cost").eq("brand_id", brand.id).is("error", null).eq("outcome", "answered").gte("run_at", since).order("run_at").order("id").range(from, to) as unknown as Q, 200_000),
+    pagedRows<{ id: string; text: string; ai_volume: number | null; search_volume: number | null; topic_id: string | null }>((from, to) => admin.from("aiv_prompts").select("id, text, ai_volume, search_volume, topic_id").eq("brand_id", brand.id).is("deleted_at", null).order("id").range(from, to) as unknown as Q),
     admin.from("aiv_topics").select("id, name").eq("brand_id", brand.id),
     admin.from("aiv_competitors").select("name, domain, is_confirmed, is_ignored").eq("brand_id", brand.id).limit(5000),
   ]);

@@ -18,6 +18,8 @@ export interface AnswerResult {
   text: string; sources: Source[]; searchQueries: string[]; usage: Usage; vendorCost: number | null; model: string;
   /** search tool calls billed per use (priced on top of tokens) */
   searchCalls: number;
+  /** Google showed no AI answer for this search (AI Overview / AI Mode): stored as "not shown", never scored as "not named" */
+  notShown?: boolean;
 }
 export interface AskInput { prompt: string; country: string; language: string; location?: string | null; /** false: ask without the engine's web search (used by prompt research; only Gemini honours it today) */ search?: boolean }
 
@@ -25,9 +27,16 @@ export interface AskInput { prompt: string; country: string; language: string; l
 export class RateLimited extends Error { constructor(message: string, public retryAfterSeconds: number) { super(message); } }
 /** The engine cannot answer here at all (no API, not connected): fail without retrying. */
 export class NotAvailable extends Error {}
+/** The account has no credit, or the key was refused: fail at once with a plain reason, no retries. */
+export class AccountProblem extends Error { constructor(message: string, public kind: "NO_CREDIT" | "BAD_KEY") { super(message); } }
+/** The engine answered, but the answer is cut off or was declined: fail without retrying, never score a partial answer. */
+export class Incomplete extends Error {}
 
 const TIMEOUT = 120_000;
-const MAX_TOKENS = 4000;
+/** Room for thinking models: a reasoning model spends much of its budget before it writes, so a low cap cuts answers off. */
+const MAX_TOKENS = 16_000;
+/** DeepSeek chat and Mistral cap output at 8K tokens and refuse a higher value. */
+const MAX_TOKENS_SMALL = 8_000;
 type J = Record<string, unknown>;
 const obj = (v: unknown): J => (v && typeof v === "object" && !Array.isArray(v) ? (v as J) : {});
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -45,16 +54,16 @@ async function post(url: string, headers: Record<string, string>, body: J, name:
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT), cache: "no-store" });
   if (res.ok) return (await res.json()) as J;
   const t = (await res.text().catch(() => "")).replace(/(sk|xai|pplx|AIza)[-_A-Za-z0-9]{8,}/g, "[key]").slice(0, 200);
-  if (res.status === 429 && /insufficient_quota|exceeded your current quota|billing/i.test(t)) throw new NotAvailable(`${name} answered 429: ${t}`);
+  if (res.status === 402 || /insufficient_quota|exceeded your current quota|credit balance is too low|prepayment credits are depleted|insufficient (?:balance|credit)/i.test(t)) throw new AccountProblem(`${name} has no credit or quota left (${res.status}): ${t}`, "NO_CREDIT");
   if (res.status === 429) throw new RateLimited(`${name} is rate limiting (429).`, Number(res.headers.get("retry-after")) || 30);
-  if (res.status === 401 || res.status === 403) throw new NotAvailable(`${name} rejected the API key (${res.status}). Check it in Integrations.`);
+  if (res.status === 401 || res.status === 403) throw new AccountProblem(`${name} rejected the API key (${res.status}). Check it in Integrations.`, "BAD_KEY");
   throw new Error(`${name} answered ${res.status}: ${t}`);
 }
 
 /** A provider failure in plain words for the screen: what failed, why, and what to do (the stored error keeps the provider's own text). */
 export function plainReason(err: unknown, name: string): string {
   if (err instanceof RateLimited) return `${name} asked us to slow down. Try again in a minute.`;
-  if (err instanceof NotAvailable) return err.message;
+  if (err instanceof NotAvailable || err instanceof AccountProblem || err instanceof Incomplete) return err.message;
   const m = err instanceof Error ? err.message : String(err);
   if ((err instanceof Error && /Timeout|Abort/i.test(err.name)) || /timed? ?out|aborted/i.test(m)) return `${name} did not answer within ${TIMEOUT / 1000} seconds.`;
   if (/credit balance is too low|prepayment credits are depleted|insufficient_quota|exceeded your current quota/i.test(m)) return `${name} has no credit or quota left. Add credit with the provider, then test again.`;
@@ -65,6 +74,16 @@ export function plainReason(err: unknown, name: string): string {
   if (code >= 500) return `${name} is having a problem on its side (${code}). Try again shortly.`;
   if (code) return `${name} answered ${code}: ${detail}`;
   return `${name} failed: ${m.slice(0, 160)}`;
+}
+
+/** An OpenAI-style Responses answer that stopped early (token cap, content filter) is failed, not scored. */
+function checkResponses(j: J, name: string) {
+  if (str(j.status) === "incomplete") {
+    const why = str(obj(j.incomplete_details).reason) ?? "unknown reason";
+    throw new Incomplete(why === "content_filter" ? `${name} declined to answer this prompt (content filter).` : `${name} stopped before the answer was complete (${why}), so it was not scored.`);
+  }
+  if (str(j.status) === "failed") throw new Error(`${name} failed: ${str(obj(j.error).message) ?? "no reason given"}`);
+  for (const it of arr(j.output).map(obj)) for (const c of arr(it.content).map(obj)) if (c.type === "refusal") throw new Incomplete(`${name} declined to answer this prompt.`);
 }
 
 /** OpenAI-style Responses output (OpenAI, xAI, Perplexity Agent API): text, url annotations, web search calls. */
@@ -107,25 +126,42 @@ export function dfsLocation(country: string, cfg: OrgConfig): { code: number; la
 const isGoogle = (u: string) => { try { return /(^|\.)google\.[a-z.]+$|(^|\.)(gstatic|googleusercontent|ggpht)\.com$/.test(new URL(u).hostname); } catch { return true; } };
 
 /** Google AI Overview / AI Mode block from a DataForSEO SERP result. */
-function readGoogleAi(result: J | null): { text: string; sources: { url: string; title: string | null }[] } {
+export function readGoogleAi(result: J | null): { text: string; sources: { url: string; title: string | null }[]; shown: boolean } {
   const ov = arr(result?.items).map(obj).find((i) => i.type === "ai_overview");
-  if (!ov) return { text: "", sources: [] };
+  if (!ov) return { text: "", sources: [], shown: false };
   const parts = arr(ov.items).map(obj);
   const text = (parts.length ? parts.map((e) => [str(e.title), str(e.text)].filter(Boolean).join("\n")).join("\n\n") : str(ov.markdown) ?? "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "").trim();
   const sources: { url: string; title: string | null }[] = [];
   for (const m of (str(ov.markdown) ?? "").matchAll(/(?<!!)\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) sources.push({ url: m[2], title: m[1] || null });
   for (const r of [...arr(ov.references), ...parts.flatMap((e) => arr(e.references))].map(obj)) if (str(r.url)) sources.push({ url: str(r.url)!, title: str(r.title) });
-  return { text, sources: sources.filter((s) => !isGoogle(s.url)) };
+  return { text, sources: sources.filter((s) => !isGoogle(s.url)), shown: true };
 }
 
 async function dfs(cfg: OrgConfig, path: string, body: J): Promise<{ result: J | null; cost: number }> {
   try { return await dfsPost(cfg, path, body, { timeoutMs: TIMEOUT, attempts: 1 }); }
   catch (e) {
     if (e instanceof DfsError && e.kind === "rate_limit") throw new RateLimited(e.message, 60);
-    if (e instanceof DfsError && (e.kind === "config" || e.kind === "auth" || e.kind === "payment")) throw new NotAvailable(e.message);
+    if (e instanceof DfsError && e.kind === "payment") throw new AccountProblem(e.message, "NO_CREDIT");
+    if (e instanceof DfsError && e.kind === "auth") throw new AccountProblem(e.message, "BAD_KEY");
+    if (e instanceof DfsError && e.kind === "config") throw new NotAvailable(e.message);
     throw e;
   }
+}
+
+/** Anthropic SDK errors in the same classes as the other providers: no credit and a refused key fail at once, 429 waits. */
+export function anthropicError(err: unknown): unknown {
+  const status = (err as { status?: unknown })?.status;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (typeof status !== "number") return err;
+  if (status === 402 || /credit balance is too low/i.test(msg)) return new AccountProblem(`Anthropic has no credit left (${status}): ${msg.slice(0, 200)}`, "NO_CREDIT");
+  if (status === 401 || status === 403) return new AccountProblem(`Anthropic rejected the API key (${status}). Check it in Integrations.`, "BAD_KEY");
+  if (status === 429) {
+    const ra = Number((err as { headers?: { get?: (k: string) => string | null } })?.headers?.get?.("retry-after"));
+    return new RateLimited("Anthropic is rate limiting (429).", Number.isFinite(ra) && ra > 0 ? ra : 30);
+  }
+  if (status === 404) return new NotAvailable(`The Claude model set for this engine does not exist (404): ${msg.slice(0, 160)}`);
+  return err;
 }
 
 type Asker = (e: Engine, input: AskInput, cfg: OrgConfig) => Promise<AnswerResult>;
@@ -137,6 +173,7 @@ const ASK: Record<string, Asker> = {
     const model = modelOf(e, cfg);
     const j = await post("https://api.openai.com/v1/responses", { authorization: `Bearer ${cfg.require("OPENAI_API_KEY")}` },
       { model, input: userText(i), max_output_tokens: MAX_TOKENS }, "OpenAI");
+    checkResponses(j, "ChatGPT");
     const r = readResponses(j);
     return { text: r.text, sources: sourcesOf(r.sources), searchQueries: [], usage: usageOf(obj(j.usage)), vendorCost: null, model, searchCalls: 0 };
   },
@@ -145,10 +182,16 @@ const ASK: Record<string, Asker> = {
     const model = modelOf(e, cfg);
     const j = await post("https://api.openai.com/v1/responses", { authorization: `Bearer ${cfg.require("OPENAI_API_KEY")}` },
       { model, input: userText(i), max_output_tokens: MAX_TOKENS, tools: [{ type: "web_search", user_location: { type: "approximate", country: i.country } }], tool_choice: "required", include: ["web_search_call.action.sources"] }, "OpenAI");
+    checkResponses(j, "ChatGPT Search");
     const r = readResponses(j);
+    if (!r.calls && !r.queries.length) throw new Incomplete("ChatGPT Search did not search the web for this prompt, so the answer was not scored.");
     return { text: r.text, sources: sourcesOf(r.sources), searchQueries: r.queries, usage: usageOf(obj(j.usage)), vendorCost: null, model, searchCalls: r.calls };
   },
-  /** Anthropic Messages with the web search server tool; follows pause_turn up to three turns. */
+  /**
+   * Anthropic Messages with the web search server tool. A paused turn (pause_turn) is continued up to three times; an answer cut off
+   * at the token cap or declined is failed, never scored. No sampling settings: current Claude models refuse them. The call has its
+   * own time limit and no SDK retries, so it can never outlive the worker that paid for it; the queue owns retries.
+   */
   async claude(e, i, cfg) {
     const client = anthropic(cfg);
     const model = modelOf(e, cfg);
@@ -156,12 +199,17 @@ const ASK: Record<string, Asker> = {
     const text: string[] = [], sources: { url: string; title: string | null }[] = [], queries: string[] = [];
     const usage: Usage = { input: 0, output: 0, cached: 0 };
     let calls = 0;
-    for (let turn = 0; turn < 3; turn++) {
-      const res = await client.messages.create({
-        model, max_tokens: MAX_TOKENS, messages: messages as never,
-        tools: [{ type: "web_search_20260209", name: "web_search", max_uses: 6, user_location: { type: "approximate", country: i.country } } as never],
-      });
-      usage.input += res.usage.input_tokens; usage.output += res.usage.output_tokens; usage.cached += res.usage.cache_read_input_tokens ?? 0;
+    for (let turn = 0; ; turn++) {
+      let res;
+      try {
+        res = await client.messages.create({
+          model, max_tokens: MAX_TOKENS, messages: messages as never,
+          tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 5, user_location: { type: "approximate", country: i.country } } as never],
+        }, { timeout: TIMEOUT, maxRetries: 0 });
+      } catch (err) { throw anthropicError(err); }
+      // input_tokens leaves out cache reads; the rate card subtracts cached tokens from input, so both are counted here
+      const cachedNow = res.usage.cache_read_input_tokens ?? 0;
+      usage.input += res.usage.input_tokens + cachedNow + (res.usage.cache_creation_input_tokens ?? 0); usage.output += res.usage.output_tokens; usage.cached += cachedNow;
       calls += res.usage.server_tool_use?.web_search_requests ?? 0;
       for (const b of res.content as unknown as J[]) {
         if (b.type === "server_tool_use" && b.name === "web_search") { const q = str(obj(b.input).query); if (q) queries.push(q); }
@@ -171,7 +219,10 @@ const ASK: Record<string, Asker> = {
           for (const c of arr(b.citations).map(obj)) if (str(c.url)) sources.unshift({ url: str(c.url)!, title: str(c.title) });
         }
       }
+      if (res.stop_reason === "max_tokens") throw new Incomplete(`Claude stopped at its ${MAX_TOKENS.toLocaleString("en-US")} token limit before the answer was complete, so it was not scored.`);
+      if (res.stop_reason === "refusal") throw new Incomplete("Claude declined to answer this prompt.");
       if (res.stop_reason !== "pause_turn") break;
+      if (turn >= 3) throw new Incomplete("Claude paused its web search more than 3 times without finishing, so the answer was not scored.");
       messages.push({ role: "assistant", content: res.content });
     }
     return { text: text.join("").trim(), sources: sourcesOf(sources), searchQueries: uniq(queries), usage, vendorCost: null, model, searchCalls: calls };
@@ -180,8 +231,13 @@ const ASK: Record<string, Asker> = {
   async gemini(e, i, cfg) {
     const model = modelOf(e, cfg);
     const j = await post(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { "x-goog-api-key": cfg.require("GEMINI_API_KEY") },
-      { contents: [{ role: "user", parts: [{ text: userText(i) }] }], ...(i.search === false ? {} : { tools: [{ google_search: {} }] }), generationConfig: { maxOutputTokens: MAX_TOKENS, temperature: 0.7 } }, "Gemini");
+      { contents: [{ role: "user", parts: [{ text: userText(i) }] }], ...(i.search === false ? {} : { tools: [{ google_search: {} }] }), generationConfig: { maxOutputTokens: MAX_TOKENS } }, "Gemini");
     const c = obj(arr(j.candidates)[0]);
+    const block = str(obj(j.promptFeedback).blockReason);
+    if (block) throw new Incomplete(`Gemini declined to answer this prompt (${block.toLowerCase()}).`);
+    const finish = str(c.finishReason);
+    if (finish === "MAX_TOKENS") throw new Incomplete("Gemini stopped at its token limit before the answer was complete, so it was not scored.");
+    if (finish && finish !== "STOP" && finish !== "FINISH_REASON_UNSPECIFIED") throw new Incomplete(`Gemini stopped without a full answer (${finish.toLowerCase()}), so it was not scored.`);
     const g = obj(c.groundingMetadata);
     const queries = uniq(arr(g.webSearchQueries).map(str));
     const sources = arr(g.groundingChunks).map((x) => obj(obj(x).web)).filter((w) => str(w.uri)).map((w) => ({ url: str(w.uri)!, title: str(w.title) }));
@@ -193,7 +249,8 @@ const ASK: Record<string, Asker> = {
   async grok(e, i, cfg) {
     const model = modelOf(e, cfg);
     const j = await post("https://api.x.ai/v1/responses", { authorization: `Bearer ${cfg.require("XAI_API_KEY")}` },
-      { model, input: userText(i), max_output_tokens: MAX_TOKENS, temperature: 0.7, tools: [{ type: "web_search" }, { type: "x_search" }] }, "xAI");
+      { model, input: userText(i), max_output_tokens: MAX_TOKENS, tools: [{ type: "web_search" }, { type: "x_search" }] }, "xAI");
+    checkResponses(j, "Grok");
     const r = readResponses(j);
     const u = obj(j.usage);
     const ticks = num(u.cost_in_usd_ticks);
@@ -204,6 +261,7 @@ const ASK: Record<string, Asker> = {
     const model = modelOf(e, cfg);
     const j = await post("https://api.perplexity.ai/v1/agent", { authorization: `Bearer ${cfg.require("PERPLEXITY_API_KEY")}` },
       { model, input: userText(i), max_output_tokens: MAX_TOKENS, tools: [{ type: "web_search" }] }, "Perplexity");
+    checkResponses(j, "Perplexity");
     const r = readResponses(j);
     const u = obj(j.usage);
     const vc = num(obj(u.cost).total_cost) || num(u.total_cost);
@@ -213,15 +271,18 @@ const ASK: Record<string, Asker> = {
   async deepseek(e, i, cfg) {
     const model = modelOf(e, cfg);
     const j = await post("https://api.deepseek.com/chat/completions", { authorization: `Bearer ${cfg.require("DEEPSEEK_API_KEY")}` },
-      { model, messages: [{ role: "user", content: userText(i) }], max_tokens: MAX_TOKENS, temperature: 0.7 }, "DeepSeek");
-    const text = str(obj(obj(arr(j.choices)[0]).message).content) ?? "";
+      { model, messages: [{ role: "user", content: userText(i) }], max_tokens: MAX_TOKENS_SMALL }, "DeepSeek");
+    const choice = obj(arr(j.choices)[0]);
+    if (str(choice.finish_reason) === "length") throw new Incomplete("DeepSeek stopped at its token limit before the answer was complete, so it was not scored.");
+    if (str(choice.finish_reason) === "content_filter") throw new Incomplete("DeepSeek declined to answer this prompt.");
+    const text = str(obj(choice.message).content) ?? "";
     return { text: text.trim(), sources: [], searchQueries: [], usage: usageOf(obj(j.usage)), vendorCost: null, model, searchCalls: 0 };
   },
   /** Mistral Conversations API with the built-in web_search tool; sources arrive as tool_reference chunks. */
   async mistral(e, i, cfg) {
     const model = modelOf(e, cfg);
     const j = await post("https://api.mistral.ai/v1/conversations", { authorization: `Bearer ${cfg.require("MISTRAL_API_KEY")}` },
-      { model, inputs: userText(i), tools: [{ type: "web_search" }], completion_args: { max_tokens: MAX_TOKENS, temperature: 0.7 }, store: false }, "Mistral");
+      { model, inputs: userText(i), tools: [{ type: "web_search" }], completion_args: { max_tokens: MAX_TOKENS_SMALL }, store: false }, "Mistral");
     const text: string[] = [], sources: { url: string; title: string | null }[] = [];
     let calls = 0;
     for (const o of arr(j.outputs).map(obj)) {
@@ -240,14 +301,14 @@ const ASK: Record<string, Asker> = {
     const loc = dfsLocation(i.country, cfg);
     const { result, cost } = await dfs(cfg, "/serp/google/organic/live/advanced", { keyword: i.prompt.slice(0, 700), location_code: loc.code, language_code: i.language || loc.language, load_async_ai_overview: true, depth: 10 });
     const r = readGoogleAi(result);
-    return { text: r.text, sources: sourcesOf(r.sources), searchQueries: [], usage: { input: 0, output: 0, cached: 0 }, vendorCost: cost, model: e.model, searchCalls: 1 };
+    return { text: r.text, sources: sourcesOf(r.sources), searchQueries: [], usage: { input: 0, output: 0, cached: 0 }, vendorCost: cost, model: e.model, searchCalls: 1, notShown: !r.shown || !r.text };
   },
   /** Google AI Mode through DataForSEO's AI Mode SERP. */
   async aim(e, i, cfg) {
     const loc = dfsLocation(i.country, cfg);
     const { result, cost } = await dfs(cfg, "/serp/google/ai_mode/live/advanced", { keyword: i.prompt.slice(0, 700), location_code: loc.code, language_code: i.language || loc.language });
     const r = readGoogleAi(result);
-    return { text: r.text, sources: sourcesOf(r.sources), searchQueries: [], usage: { input: 0, output: 0, cached: 0 }, vendorCost: cost, model: e.model, searchCalls: 1 };
+    return { text: r.text, sources: sourcesOf(r.sources), searchQueries: [], usage: { input: 0, output: 0, cached: 0 }, vendorCost: cost, model: e.model, searchCalls: 1, notShown: !r.shown || !r.text };
   },
   /** Consumer Copilot has no public API: it needs an app capture source, which is not connected. */
   async copilot() { throw new NotAvailable("Microsoft Copilot needs app capture, which is not connected."); },
@@ -255,7 +316,7 @@ const ASK: Record<string, Asker> = {
 
 const ResultSchema = z.object({
   text: z.string(), model: z.string(), searchCalls: z.number().nonnegative(), vendorCost: z.number().nonnegative().nullable(),
-  searchQueries: z.array(z.string().max(500)).max(100),
+  searchQueries: z.array(z.string().max(500)).max(100), notShown: z.boolean().optional(),
   sources: z.array(z.object({ url: z.string().url(), title: z.string().nullable(), position: z.number().int() })).max(60),
   usage: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative(), cached: z.number().nonnegative() }),
 });

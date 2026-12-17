@@ -13,11 +13,14 @@ import { RunLine } from "./run-progress";
 
 export interface ListTracker {
   id: string; name: string; prompts: number; engines: number; enginesTotal: number; days: number | null; status: "active" | "paused";
+  /** "Monthly on the 31st at 09:00 (or the month's last day)", "Once, manual"; `scheduled` is false for Once */
+  scheduleText?: string; scheduled?: boolean; runsPerMonth?: number | null;
   last: string | null; next: string | null; costPerRun: number; costPerMonth: number | null; running: { snapshotId: string; done: number; total: number } | null;
   latest: { label: "Complete" | "Partial" | "Failed"; share: number; visibility: number | null } | null;
 }
 
-const rerun = (d: number | null) => (d ? `Every ${d === 1 ? "day" : `${d} days`}` : "Once, manual");
+const rerun = (r: ListTracker) => r.scheduleText ?? (r.days ? `Every ${r.days === 1 ? "day" : `${r.days} days`}` : "Once, manual");
+const scheduled = (r: ListTracker) => r.scheduled ?? !!r.days;
 
 /** Trackers list (brief section 8.2): click Active or Paused to switch; actions open the report, run, edit, duplicate, delete. */
 export function TrackerList({ rows, canEdit }: { rows: ListTracker[]; canEdit: boolean }) {
@@ -36,11 +39,11 @@ export function TrackerList({ rows, canEdit }: { rows: ListTracker[]; canEdit: b
     { key: "name", label: "Tracker", fixed: true, asc: true, value: (r) => r.name, cell: (r) => <Link className="aiv-lk" href={`/ai-visibility?tracker=${r.id}`}>{r.name}</Link> },
     { key: "prompts", label: "Prompts", num: true, value: (r) => r.prompts },
     { key: "engines", label: "Engines", num: true, value: (r) => r.engines, cell: (r) => `${r.engines} of ${r.enginesTotal}` },
-    { key: "rerun", label: "Reruns", value: (r) => r.days ?? 0, cell: (r) => rerun(r.days) },
+    { key: "rerun", label: "Schedule", value: (r) => r.runsPerMonth ?? (r.days ? 30 / r.days : 0), cell: (r) => rerun(r) },
     { key: "last", label: "Last run", value: (r) => r.last, cell: (r) => r.last ?? <span className="mute">-</span> },
     { key: "ls", label: "Latest result", value: (r) => r.latest?.label ?? "", cell: (r) => (r.latest ? <Tag tone={r.latest.label === "Complete" ? "ok" : "warn"}>{r.latest.label === "Complete" ? "Complete" : `${r.latest.label}, ${r.latest.share}%`}</Tag> : <span className="mute">-</span>) },
     { key: "vs", label: "Visibility", num: true, value: (r) => r.latest?.visibility ?? null, cell: (r) => (r.latest?.visibility != null ? `${r.latest.visibility.toFixed(1)}%` : <span className="mute">-</span>) },
-    { key: "next", label: "Next run", value: (r) => r.next, cell: (r) => (r.status === "paused" ? <span className="mute">-</span> : r.days ? (r.next ?? "next tick") : "Manual") },
+    { key: "next", label: "Next run", value: (r) => r.next, cell: (r) => (r.status === "paused" ? <span className="mute">-</span> : scheduled(r) ? (r.next ?? "next tick") : "Manual") },
     { key: "cost", label: "Cost / run", info: "credit", num: true, value: (r) => r.costPerRun, cell: (r) => usd(r.costPerRun) },
     { key: "month", label: "Per month", info: "credit", num: true, value: (r) => (r.status === "active" ? r.costPerMonth : null), cell: (r) => (r.status === "active" && r.costPerMonth != null ? usd(r.costPerMonth) : <span className="mute">-</span>) },
     {

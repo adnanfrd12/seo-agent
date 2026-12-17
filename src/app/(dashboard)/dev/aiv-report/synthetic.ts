@@ -38,7 +38,7 @@ export function synthetic(): ReportData {
   const promptMap = new Map(prompts.map((p, i) => [`p${i}`, p]));
   const fs = fanoutStats(runs, fans);
   return {
-    meta: { tracker: null, trackerName: "Sample tracker", engines: 5, enginesTotal: 11, prompts: prompts.length, snapshots: 12, answers: runs.length, updated: "Dec 14, 09:30", ownName: own, ownDomain: "samplebrand.example" },
+    meta: { tracker: null, trackerName: "Sample tracker", engines: 5, enginesTotal: 11, prompts: prompts.length, snapshots: 12, answers: runs.length, updated: "Dec 14, 09:30", ownName: own, ownDomain: "samplebrand.example", notShown: { prompts: 2, answers: 3, byEngine: { aio: 2, aim: 1 } } },
     options: { topics: [{ id: "t1", name: "Sample topic" }], tags: [{ id: "g1", name: "Local" }], lists: [{ id: "l1", name: "Sample list" }], regions: ["United States", "Ohio"] },
     days: days.map((d) => d.slice(5)), kpis: k, prev: { ...k, visibility: k.visibility - 2, detection: k.detection + 1, position: (k.position ?? 3) + 0.2 }, seriesKpi, seriesBrands, byEngine,
     prompts: prompts.map((text, i) => ({ id: `p${i}`, text, trackerId: "t", aiVolume: 400 - i * 50, googleVolume: 2900 - i * 300, runs: 60, visibility: 30 + i * 8, position: 1.5 + i * 0.4, sentiment: 60 + i * 5, citations: 10 + i, perEngine: Object.fromEntries(engines.map((e) => [e, rnd() < 0.7 ? 1 + rnd() * 4 : null])), costPerRun: 0.07, every: 7, history: runs.filter((r) => r.prompt_id === `p${i}`).slice(0, 8).map((r) => ({ engine: r.engine, at: r.run_at, position: r.position, detected: r.detected, cost: r.cost })) })),

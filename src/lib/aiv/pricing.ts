@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { pagedRows } from "@/lib/db/paged";
 import { ENGINE, usd } from "./engines";
 import type { Usage } from "./providers";
 
@@ -74,8 +75,8 @@ export function budgetBlock(b: Budget, cost: number): string | null {
  */
 export async function perAnswerCost(admin: SupabaseClient, clientId: string, engines: string[]): Promise<Record<string, number>> {
   const since = new Date(Date.now() - 30 * 864e5).toISOString();
-  const { data } = await admin.from("aiv_usage").select("engine, cost, run_id").eq("client_id", clientId).in("engine", engines).gte("created_at", since)
-    .in("purpose", ["answer", "extract"]).neq("pricing_mode", "unpriced").limit(20_000);
+  const { data } = await pagedRows<{ engine: string; cost: number; run_id: string | null }>((from, to) => admin.from("aiv_usage").select("id, engine, cost, run_id").eq("client_id", clientId).in("engine", engines).gte("created_at", since)
+    .in("purpose", ["answer", "extract"]).neq("pricing_mode", "unpriced").order("id").range(from, to) as unknown as PromiseLike<{ data: { engine: string; cost: number; run_id: string | null }[] | null; error: unknown }>, 200_000);
   const by = new Map<string, { cost: number; runs: Set<string> }>();
   for (const r of data ?? []) {
     const e = String(r.engine);

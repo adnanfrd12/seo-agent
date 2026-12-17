@@ -225,7 +225,7 @@ const summarySchema = z.object({ bullets: z.array(z.string().max(300)).max(3), n
 
 async function claude<T extends z.ZodTypeAny>(cfg: OrgConfig, schema: T, system: string, user: string, maxTokens = 1500): Promise<{ out: z.infer<T>; cost: number; usage: { input: number; output: number; cached: number } }> {
   const res = await anthropic(cfg).beta.messages.parse({
-    model: JUDGE_MODEL, max_tokens: maxTokens, temperature: 0, system, output_config: { format: betaZodOutputFormat(schema) },
+    model: JUDGE_MODEL, max_tokens: maxTokens, system, output_config: { format: betaZodOutputFormat(schema) },
     messages: [{ role: "user", content: user }],
   }, { timeout: 120_000, maxRetries: 1 });
   if (res.stop_reason === "refusal" || !res.parsed_output) throw new Error("The scoring model did not return a usable result.");
