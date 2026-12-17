@@ -8,6 +8,14 @@ export interface ScheduleFields {
   window_start: string | null; window_end: string | null; timezone: string; weekdays: number[] | null; last_scheduled_at: string | null;
 }
 
+/** Is this an IANA time zone the runtime knows ("America/New_York", "UTC")? */
+export function validTimeZone(tz: string | null | undefined): boolean {
+  if (!tz || !tz.trim()) return false;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; }
+}
+/** The tracker's zone, or UTC when the stored one is not a zone (an old row): a bad zone never stops the schedule. */
+export const safeTz = (tz: string | null | undefined) => (validTimeZone(tz) ? (tz as string) : "UTC");
+
 const ymd = (d: Date, tz: string) => {
   const p = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d).split("-").map(Number);
   return { y: p[0], m: p[1], d: p[2] };
@@ -29,19 +37,30 @@ export function zonedToUtc(y: number, m: number, d: number, hh: number, mm: numb
 const toMin = (t: string | null, fallback: number) => { if (!t) return fallback; const [h, m] = t.split(":").map(Number); return h * 60 + (m || 0); };
 const seed = (s: string) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
 
-/** A minute inside the window, spread by the tracker's id so a client's trackers do not all start together (default window 02:00 to 05:00). */
+/**
+ * The window as a start minute and a length. A window whose end is earlier than its start crosses midnight
+ * (22:00 to 02:00 is 4 hours); a window shorter than 30 minutes is widened to 30.
+ */
+export function windowOf(f: Pick<ScheduleFields, "window_start" | "window_end">): { start: number; length: number } {
+  const a = toMin(f.window_start, 120), b = toMin(f.window_end, 300);
+  const length = (b - a + 1440) % 1440;
+  return { start: a, length: length < 30 ? 30 : length };
+}
+
+/**
+ * A minute inside the window, spread by the tracker's id so a client's trackers do not all start together (default window
+ * 02:00 to 05:00). Counted from midnight of the window's first day: past 1440 means after midnight, the next day.
+ */
 export function minuteInWindow(f: Pick<ScheduleFields, "id" | "window_start" | "window_end">, dayKey: number): number {
-  const a = toMin(f.window_start, 120);
-  let b = toMin(f.window_end, 300);
-  if (b - a < 30) b = a + 30;
-  return a + (seed(`${f.id}:${dayKey}`) % (b - a));
+  const w = windowOf(f);
+  return w.start + (seed(`${f.id}:${dayKey}`) % w.length);
 }
 
 /** The next scheduled run after `now`. Null when the tracker only runs by hand. */
 export function nextRunAt(f: ScheduleFields, now: Date): Date | null {
   const every = f.schedule_every_days;
   if (!every) return null;
-  const tz = f.timezone || "UTC";
+  const tz = safeTz(f.timezone);
   const today = ymd(now, tz);
   const t0 = dayNum(today.y, today.m, today.d);
   const atTime = (n: number) => { const { y, m, d } = fromDayNum(n); const mins = minuteInWindow(f, n); return zonedToUtc(y, m, d, Math.floor(mins / 60), mins % 60, tz); };
@@ -70,13 +89,16 @@ export function nextRunAt(f: ScheduleFields, now: Date): Date | null {
 
 /** Is the tracker's local time inside its window right now, on an allowed weekday? The tick uses this on top of next_run_at. */
 export function insideWindow(f: Pick<ScheduleFields, "window_start" | "window_end" | "timezone" | "weekdays">, now: Date): boolean {
-  const tz = f.timezone || "UTC";
+  const tz = safeTz(f.timezone);
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", hour: "numeric", minute: "numeric", weekday: "short" }).formatToParts(now);
-  const wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.find((p) => p.type === "weekday")!.value);
-  if (f.weekdays?.length && !f.weekdays.includes(wd)) return false;
+  const wdNow = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.find((p) => p.type === "weekday")!.value);
   const mins = Number(parts.find((p) => p.type === "hour")!.value) * 60 + Number(parts.find((p) => p.type === "minute")!.value);
-  const a = toMin(f.window_start, 120); let b = toMin(f.window_end, 300); if (b - a < 30) b = a + 30;
-  return mins >= a && mins < b;
+  const w = windowOf(f);
+  const into = (mins - w.start + 1440) % 1440;
+  if (into >= w.length) return false;
+  // after midnight in a window that crosses it, the window (and its weekday) began yesterday
+  const wd = mins < w.start ? (wdNow + 6) % 7 : wdNow;
+  return !(f.weekdays?.length && !f.weekdays.includes(wd));
 }
 
 export const SCHEDULE_LABEL = (f: Pick<ScheduleFields, "schedule_every_days" | "schedule_weekday" | "schedule_month_day">) => {

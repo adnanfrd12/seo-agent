@@ -15,7 +15,7 @@ const PRI: Record<string, number> = { high: 0, medium: 1, low: 2 };
 const SRC: Record<string, string> = { self: "Checked by us", gsc: "Search Console", bing: "Bing Webmaster" };
 const WHEN = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" }).format(new Date(iso));
 
-export function RecTable({ trackerId, rows, canEdit }: { trackerId: string; rows: RecRow[]; canEdit: boolean }) {
+export function RecTable({ trackerId, rows, canEdit, depth = 20 }: { trackerId: string; rows: RecRow[]; canEdit: boolean; depth?: number }) {
   const router = useRouter(), toast = useToast();
   const [busy, start] = useTransition();
   const [status, setStatus] = useState<"open" | "done" | "all">("open");
@@ -42,7 +42,7 @@ export function RecTable({ trackerId, rows, canEdit }: { trackerId: string; rows
             return (
               <Fragment key={r.id}>
                 <tr data-open={String(open === r.id)} onClick={(e) => { if (!(e.target as Element).closest("a,button")) setOpen(open === r.id ? null : r.id); }} style={{ cursor: "pointer" }}>
-                  <td>{r.keyword}</td><td className="n">{r.facts.position != null ? fmtPos(r.facts.position, r.facts.source !== "self") : <span className="mute">not in top 20</span>}</td>
+                  <td>{r.keyword}</td><td className="n">{r.facts.position != null ? fmtPos(r.facts.position, r.facts.source !== "self") : <span className="mute">not in top {depth}</span>}</td>
                   <td><span className="aiv-tg">{label}</span></td>
                   <td style={{ whiteSpace: "normal", maxWidth: 300 }}>{stepsFor(r.kind as Kind, { keyword: r.keyword, page: r.facts.page ?? null, chosen: r.target })[0]}</td>
                   <td className="n">{r.gain != null ? `about ${r.gain}` : <span className="mute">-</span>}</td>
@@ -55,7 +55,7 @@ export function RecTable({ trackerId, rows, canEdit }: { trackerId: string; rows
                     <div>
                       <div className="ort-lbl">What we see</div>
                       <ul style={{ margin: 0, paddingLeft: 18 }}>
-                        <li>Ranking now: {r.facts.position != null ? fmtPos(r.facts.position, r.facts.source !== "self") : "not in the top 20"}; 7 days ago: {r.facts.old != null ? fmtPos(r.facts.old, r.facts.source !== "self") : "not found"} <span className="mute">({SRC[r.facts.source ?? "self"]})</span></li>
+                        <li>Ranking now: {r.facts.position != null ? fmtPos(r.facts.position, r.facts.source !== "self") : `not in the top ${depth}`}; 7 days ago: {r.facts.old != null ? fmtPos(r.facts.old, r.facts.source !== "self") : "not found"} <span className="mute">({SRC[r.facts.source ?? "self"]})</span></li>
                         {r.facts.volume != null && <li>Monthly searches: {r.facts.volume.toLocaleString("en-US")} <span className="mute">(DataForSEO)</span></li>}
                         {r.facts.impressions28 != null && <li>Shown {r.facts.impressions28.toLocaleString("en-US")} times and clicked {(r.facts.clicks28 ?? 0).toLocaleString("en-US")} times in the last 28 days <span className="mute">(Search Console)</span></li>}
                         {r.gain != null && <li>Possible gain: about {r.gain} clicks a month, worked out from {r.basis === "impressions" ? "your own impressions in Search Console" : "the search volume"}.</li>}

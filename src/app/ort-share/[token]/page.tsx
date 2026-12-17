@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { ToastHost } from "@/components/aiv/dialog";
 import { Aiv } from "@/components/aiv/ui";
 import { TrackerView } from "@/components/ort/tracker-view";
-import { loadKeywordRows, type OrtContext } from "@/lib/ort/data";
+import { loadKeywordRows, OrtLoadError, type OrtContext } from "@/lib/ort/data";
 import { SCHEDULE_LABEL } from "@/lib/ort/schedule";
 import { KIND_LABEL, type Kind } from "@/lib/ort/recs";
 import { DEFAULT_RATES } from "@/lib/ort/prices";
@@ -26,7 +26,12 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const { data: t } = await admin.from("ort_trackers").select("*").eq("id", share.tracker_id).is("deleted_at", null).maybeSingle();
   if (!t) notFound();
   await admin.from("ort_shares").update({ last_viewed_at: new Date().toISOString() }).eq("id", share.id);
-  const rows = await loadKeywordRows({ admin } as unknown as OrtContext, t, compare);
+  let rows;
+  try { rows = await loadKeywordRows({ admin } as unknown as OrtContext, t, compare); }
+  catch (e) {
+    if (!(e instanceof OrtLoadError)) throw e;
+    return <Aiv><div className="aiv-pc"><div className="aiv-state" role="alert"><b>{e.message}</b></div></div></Aiv>;
+  }
   const { data: recs } = await admin.from("ort_recommendations").select("keyword_id, kind, priority, gain_estimate").eq("tracker_id", t.id).eq("status", "open").order("gain_estimate", { ascending: false, nullsFirst: false }).limit(25);
   const names = new Map(rows.map((r) => [r.id, r.keyword]));
   const meta = [t.location_name && `Searching from ${t.location_name}`, SCHEDULE_LABEL(t), t.last_run_at && `Last run ${fmt(t.last_run_at, t.timezone)}`].filter(Boolean).join(" · ");
@@ -41,7 +46,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         <div className="aiv-pc">
           <TrackerView name={t.name} domain={t.domain} meta={meta} rows={rows} rates={DEFAULT_RATES} run={null} canEdit={false} competitorsOn={false} recCount={recs?.length ?? 0} share={null}
             estimate={{ perKeyword: 0, volumeCall: 0, runTotal: 0 }}
-            t={{ id: t.id, domain: t.domain, placeName: t.location_name, countryCode: t.location_country_code, language: t.language_code, compare, checkCost: 0, canEdit: false, readOnly: true, gscOn: t.gsc_enabled, bingOn: t.bing_enabled, gaOn: t.ga_enabled, selfOn: t.self_enabled, timezone: t.timezone }}
+            t={{ id: t.id, domain: t.domain, placeName: t.location_name, countryCode: t.location_country_code, language: t.language_code, compare, checkCost: 0, canEdit: false, readOnly: true, gscOn: t.gsc_enabled, bingOn: t.bing_enabled, gaOn: t.ga_enabled, selfOn: t.self_enabled, timezone: t.timezone, depth: Number(t.depth ?? 20) }}
             extras={{ recommendations: recsNode, trending: <div className="aiv-state"><b>Trending searches are in the full report</b></div> }} />
         </div>
       </ToastHost>

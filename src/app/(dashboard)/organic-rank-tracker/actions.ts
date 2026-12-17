@@ -7,9 +7,10 @@ import { runWorker } from "@/lib/aiv/jobs";
 import { revalidatePath } from "@/lib/revalidate";
 import { ortContext, OrtSetupError, type OrtContext } from "@/lib/ort/data";
 import { kindKey } from "@/lib/ort/places";
-import { cancelRun, startRun } from "@/lib/ort/runs";
+import { advanceRun, cancelRun, runCost, startRun } from "@/lib/ort/runs";
+import { LIVE_AFTER_MS, LIVE_GIVE_UP_MS } from "@/lib/ort/collect-rules";
 import { stopRun } from "@/lib/runs/sweep";
-import { nextRunAt, type ScheduleFields } from "@/lib/ort/schedule";
+import { nextRunAt, validTimeZone, type ScheduleFields } from "@/lib/ort/schedule";
 import { Blocked } from "@/lib/aiv/queue";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -76,7 +77,7 @@ const Input = z.object({
   everyDays: z.union([z.literal(0), z.literal(1), z.literal(3), z.literal(7), z.literal(14), z.literal(30)]),
   weekday: z.number().int().min(0).max(6).nullable(), monthDay: z.number().int().min(1).max(31).nullable(),
   windowStart: z.string().regex(/^\d\d:\d\d$/).nullable(), windowEnd: z.string().regex(/^\d\d:\d\d$/).nullable(),
-  timezone: z.string().min(1).max(64),
+  timezone: z.string().min(1).max(64).refine(validTimeZone, "Choose a time zone from the list, such as America/New_York."),
   competitors: z.boolean(), ga: z.boolean(), trending: z.boolean(), emailWeekly: z.boolean(), emailTop10: z.boolean(),
   emailRecipients: z.array(z.string().email()).max(10),
   runNow: z.boolean(),
@@ -110,7 +111,15 @@ export async function saveTrackerAction(raw: TrackerInput): Promise<R<{ id: stri
 
   const existing = v.id ? (await ctx.admin.from("ort_trackers").select("*").eq("id", v.id).eq("client_id", ctx.client.id).is("deleted_at", null).maybeSingle()).data : null;
   if (v.id && !existing) return { ok: false, error: "That tracker no longer exists." };
-  if (existing?.settings_locked_at && v.locationCode !== existing.location_code) return { ok: false, error: "The place is locked after the first run. Duplicate the tracker to follow the same keywords from another place." };
+  if (existing?.settings_locked_at) {
+    // after the first run these settings are part of every stored ranking: changing them would break the history
+    const COPY = "Make a copy of this tracker to change this.";
+    if (v.locationCode !== existing.location_code) return { ok: false, error: `The place is locked after the first run. ${COPY}` };
+    if (v.depth !== Number(existing.depth)) return { ok: false, error: `How deep to read is locked after the first run. ${COPY}` };
+    if (v.languageCode !== existing.language_code) return { ok: false, error: `The language is locked after the first run. ${COPY}` };
+    const had = ((existing.engines ?? []) as { engine: string; device: string }[]);
+    if (existing.self_enabled && v.selfEnabled && had.some((h) => !v.engines.some((e) => e.engine === h.engine && e.device === h.device))) return { ok: false, error: `A search engine and device cannot be removed after the first run. ${COPY}` };
+  }
 
   const sched: ScheduleFields = {
     id: v.id ?? "new", schedule_every_days: v.selfEnabled ? v.everyDays : 0, schedule_weekday: v.weekday, schedule_month_day: v.monthDay, window_start: v.windowStart, window_end: v.windowEnd, timezone: v.timezone,
@@ -137,7 +146,11 @@ export async function saveTrackerAction(raw: TrackerInput): Promise<R<{ id: stri
     if (error || !data) { console.error(error); return { ok: false, error: error?.message?.includes("ort_trackers_") ? "Check the schedule and the sources." : "Couldn't save the tracker. Try again." }; }
     id = data.id;
   }
-  if (v.keywords.length) await upsertKeywords(ctx, id!, v.keywords, "direct", null, v.selfEnabled);
+  if (v.keywords.length) {
+    await upsertKeywords(ctx, id!, v.keywords, "direct", null, v.selfEnabled);
+    // monthly searches for the typed keywords (cached per keyword, place and language: only the missing ones are bought)
+    if (v.locationCode != null) { await enqueue(ctx.admin, [{ client_id: ctx.client.id, kind: "ort_keyword_metrics", payload: { tracker_id: id! }, idempotency_key: `ort-metrics:${id}:${Date.now()}`, max_attempts: 2, timeout_seconds: 120 }]); kick(); }
+  }
   let runId: string | undefined;
   if (v.runNow && v.selfEnabled) {
     try { const r = await startRun(ctx.admin, id!, { trigger: "manual", userId: ctx.user.id }); runId = r.runId; if (r.status === "blocked_by_budget") return { ok: true, id: id!, runId, message: `Saved. ${r.message}` }; kick(); }
@@ -297,9 +310,11 @@ export async function cancelRunAction(trackerId: string): Promise<R<{ message: s
     if (st.message !== "legacy") {
       revalidatePath(PATH); revalidatePath(`${PATH}/${trackerId}`);
       if (!st.ok) return { ok: false, error: st.message };
-      const { data: rows } = await ctx.admin.from("ort_checks").select("status, cost").eq("run_id", run.id);
-      const kept = (rows ?? []).filter((x) => x.status === "ok" || x.status === "carried").length;
-      const cost = (rows ?? []).reduce((a, x) => a + Number(x.cost ?? 0), 0);
+      const [{ count: kept0 }, cost] = await Promise.all([
+        ctx.admin.from("ort_checks").select("id", { head: true, count: "exact" }).eq("run_id", run.id).in("status", ["ok", "carried"]),
+        runCost(ctx.admin, run.id),
+      ]);
+      const kept = kept0 ?? 0;
       return { ok: true, message: `Run stopped. ${kept} result${kept === 1 ? " was" : "s were"} kept, ${st.ended} check${st.ended === 1 ? " was" : "s were"} stopped.${st.waiting ? ` ${st.waiting} already sent to DataForSEO will be kept if they come back.` : ""} Cost so far: $${cost.toFixed(4)}.` };
     }
     const r = await cancelRun(ctx.admin, run.id);
@@ -310,18 +325,52 @@ export async function cancelRunAction(trackerId: string): Promise<R<{ message: s
 }
 
 /* ---------------------------------------------------------------- run progress (polled by the operations bar) */
-export async function progressAction(trackerId: string): Promise<R<{ run: { id: string; status: string; done: number; total: number; failed: number; cost: number; estimated: number; startedAt: string | null } | null }>> {
+export interface RunProgressRow {
+  id: string; status: string; done: number; total: number; failed: number; cost: number; estimated: number; startedAt: string | null;
+  /** for the shared run state: newest final check, a stop or time limit in progress, checks paid for and still out, the clock, waits DataForSEO explains */
+  lastProgressAt: string | null; retriedAt: string | null; ending: "person" | "time_limit" | null; paidOut: number; backgroundStopped: boolean; explained: boolean;
+}
+export async function progressAction(trackerId: string): Promise<R<{ run: RunProgressRow | null }>> {
   try {
     const ctx = await ortContext(); if (!ctx) return { ok: false, error: "No client selected." };
-    const { data: r } = await ctx.admin.from("ort_runs").select("id, status, started_at, checks_total, checks_done, checks_failed, cost, estimated_cost").eq("tracker_id", trackerId).eq("client_id", ctx.client.id).order("started_at", { ascending: false }).limit(1).maybeSingle();
+    const { data: r } = await ctx.admin.from("ort_runs").select("id, status, started_at, retried_at, checks_total, checks_done, checks_failed, cost, estimated_cost, ending_cause").eq("tracker_id", trackerId).eq("client_id", ctx.client.id).order("started_at", { ascending: false }).limit(1).maybeSingle();
     if (!r) return { ok: true, run: null };
+    const base = { id: r.id, status: r.status, estimated: Number(r.estimated_cost), startedAt: r.started_at, retriedAt: r.retried_at ?? null, ending: (r.ending_cause ?? null) as RunProgressRow["ending"] };
     if (r.status === "running" || r.status === "queued") {
-      const { data: p } = await ctx.admin.rpc("ort_run_progress", { p_run: r.id });
+      const explainFrom = new Date(Date.now() - (LIVE_AFTER_MS + LIVE_GIVE_UP_MS)).toISOString();
+      const [{ data: p }, cost, { data: last }, { count: paidOut }, { count: waitingOnDfs }, { data: hb }] = await Promise.all([
+        ctx.admin.rpc("ort_run_progress", { p_run: r.id }),
+        runCost(ctx.admin, r.id),
+        ctx.admin.from("ort_checks").select("updated_at").eq("run_id", r.id).in("status", ["ok", "failed", "carried"]).order("updated_at", { ascending: false }).limit(1),
+        ctx.admin.from("ort_checks").select("id", { head: true, count: "exact" }).eq("run_id", r.id).eq("status", "posted"),
+        ctx.admin.from("ort_checks").select("id", { head: true, count: "exact" }).eq("run_id", r.id).eq("status", "posted").gt("posted_at", explainFrom),
+        ctx.admin.from("ort_heartbeat").select("last_tick_at, tick_interval_seconds, background_paused").eq("id", 1).maybeSingle(),
+      ]);
       const row = (Array.isArray(p) ? p[0] : p) as { total: number; final: number; failed: number } | null;
-      const { data: costs } = await ctx.admin.from("ort_checks").select("cost").eq("run_id", r.id);
-      return { ok: true, run: { id: r.id, status: r.status, done: row ? row.final : r.checks_done, total: row?.total ?? r.checks_total, failed: row?.failed ?? r.checks_failed, cost: (costs ?? []).reduce((s, c) => s + Number(c.cost ?? 0), 0), estimated: Number(r.estimated_cost), startedAt: r.started_at } };
+      const age = hb?.last_tick_at ? Date.now() - new Date(hb.last_tick_at).getTime() : null;
+      const stopped = !!hb?.background_paused || (age != null && age > 5 * (hb?.tick_interval_seconds ?? 60) * 1000);
+      return { ok: true, run: { ...base, done: row ? row.final : r.checks_done, total: row?.total ?? r.checks_total, failed: row?.failed ?? r.checks_failed, cost,
+        lastProgressAt: last?.[0]?.updated_at ?? null, paidOut: paidOut ?? 0, backgroundStopped: stopped, explained: (waitingOnDfs ?? 0) > 0 } };
     }
-    return { ok: true, run: { id: r.id, status: r.status, done: r.checks_done + r.checks_failed, total: r.checks_total, failed: r.checks_failed, cost: Number(r.cost), estimated: Number(r.estimated_cost), startedAt: r.started_at } };
+    return { ok: true, run: { ...base, done: r.checks_done + r.checks_failed, total: r.checks_total, failed: r.checks_failed, cost: Number(r.cost), lastProgressAt: null, paidOut: 0, backgroundStopped: false, explained: false } };
+  } catch (e) { return fail(e); }
+}
+
+/** "Continue run" on a run that is not moving: its paid checks are asked for now, waiting ones are ordered again, and a worker starts. Once a minute. */
+const lastContinue = new Map<string, number>();
+export async function continueRunAction(trackerId: string): Promise<R<{ message: string }>> {
+  const ctx = await editor(); if (isFail(ctx)) return ctx;
+  try {
+    const { data: run } = await ctx.admin.from("ort_runs").select("id, client_id, tracker_id, ending_cause").eq("tracker_id", trackerId).eq("client_id", ctx.client.id).in("status", ["queued", "running"]).order("started_at", { ascending: false }).limit(1).maybeSingle();
+    if (!run) return { ok: false, error: "This run has just finished." };
+    if (Date.now() - (lastContinue.get(run.id) ?? 0) < 60_000) return { ok: false, error: "Continue run was used a moment ago. Try again in a minute." };
+    lastContinue.set(run.id, Date.now());
+    const moved = await advanceRun(ctx.admin, run.id, { budgetMs: 20_000, liveMax: 0 });
+    await enqueue(ctx.admin, [{ client_id: run.client_id, kind: "ort_serp_poll", payload: { run_id: run.id }, idempotency_key: `ort-poll:${run.id}:continue:${Math.floor(Date.now() / 60_000)}`, max_attempts: 2, timeout_seconds: 180 }]);
+    kick(); revalidatePath(PATH);
+    const { count: out } = await ctx.admin.from("ort_checks").select("id", { head: true, count: "exact" }).eq("run_id", run.id).eq("status", "posted");
+    if (moved > 0) return { ok: true, message: `${moved.toLocaleString("en-US")} check${moved === 1 ? " was" : "s were"} put back to work.` };
+    return { ok: true, message: out ? `Nothing to restart. ${out} search${out === 1 ? " is" : "es are"} with DataForSEO. A search not back after 20 minutes is asked for again as a live call.` : "Nothing to restart. The run goes on by itself." };
   } catch (e) { return fail(e); }
 }
 
@@ -338,11 +387,11 @@ export async function keywordDetailAction(trackerId: string, keywordId: string, 
       ctx.admin.from("ort_competitors").select("domain").eq("tracker_id", trackerId).eq("status", "tracked"),
     ]);
     const serp = last ? (await ctx.admin.from("ort_serps").select("items").eq("check_id", last.id).maybeSingle()).data : null;
-    const { matchesDomain } = await import("@/lib/ort/reader");
+    const { itemHost, matchesDomain } = await import("@/lib/ort/reader");
     const compDomains = (comps ?? []).map((c) => c.domain as string);
     const items = ((serp?.items as { rank_group: number; domain: string; url: string; title: string }[]) ?? []);
     return { ok: true, detail: {
-      rows: items.map((i) => ({ rank: i.rank_group, domain: i.domain, url: i.url, title: i.title, mine: matchesDomain(i.domain, t.domain, t.match_mode), competitor: compDomains.some((d) => matchesDomain(i.domain, d, "domain")) })),
+      rows: items.map((i) => ({ rank: i.rank_group, domain: i.domain, url: i.url, title: i.title, mine: matchesDomain(itemHost(i), t.domain, t.match_mode), competitor: compDomains.some((d) => matchesDomain(itemHost(i), d, "subdomains")) })),
       depth: last?.depth_read ?? null, checkedAt: last?.checked_at ?? null, checkUrl: last?.check_url ?? null, spell: last?.spell_corrected ?? null, restored: last?.restored_count ?? 0,
       poisonedAt: last?.status === "carried" ? last.checked_at : null, secondLook: !!last?.second_look,
       history: (hist ?? []).map((h) => [h.day as string, h.position as number | null]),
