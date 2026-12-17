@@ -7,13 +7,13 @@ import { ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsLef
 import { bulkRunAction, deleteScansAction, duplicateScanAction, groupAction, progressAction, runAction, syncLbmAction, updateScansAction, type Progress } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote } from "@/components/dashboard/source";
 import type { ScanSummary } from "@/lib/rank-tracker/load";
-import { fmtDist, freqLabel, type List, type Unit } from "@/lib/rank-tracker/shared";
+import { fmtDist, freqLabel, LISTS, type List, type Unit } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
 import { Chip, Delta, downloadCsv, Menu, MenuItem, RankPill, RunProgress, Spark, Switch, useDates } from "./ui";
 
-type Col = "maps" | "pack" | "finder" | "solv" | "trend" | "keywords" | "schedule" | "last" | "next";
+type Col = "avg" | "pack" | "solv" | "trend" | "keywords" | "schedule" | "last" | "next";
 const COLS: { id: Col; label: string }[] = [
-  { id: "maps", label: "Maps avg" }, { id: "pack", label: "In the pack" }, { id: "finder", label: "Finder avg" }, { id: "solv", label: "SoLV" },
+  { id: "avg", label: "Avg rank" }, { id: "solv", label: "SoLV" }, { id: "pack", label: "In the pack" },
   { id: "trend", label: "Last runs" }, { id: "keywords", label: "Keywords" }, { id: "schedule", label: "Schedule" }, { id: "last", label: "Last run" }, { id: "next", label: "Next run" },
 ];
 const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-muted disabled:opacity-40";
@@ -30,7 +30,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
   const [sched, setSched] = useState("");
   const [status, setStatus] = useState("");
   const [dropped, setDropped] = useState(false);
-  const [sort, setSort] = useState<"last" | "name" | "maps">("last");
+  const [sort, setSort] = useState<"last" | "name" | "avg">("last");
   const [view, setView] = useState<"table" | "cards">("table");
   const [hidden, setHidden] = useState<Col[]>([]);
   const [sel, setSel] = useState<string[]>([]);
@@ -47,7 +47,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
   const scans = initial;
   const running = scans.filter((s) => s.lastRun && ["queued", "running"].includes(s.lastRun.status)).map((s) => s.id);
   const runningKey = running.join(",");
-  // poll open runs (this also moves them on: posts and collects searches)
+  // poll open runs (reads only: the pingback and the tick move them on)
   useEffect(() => {
     if (!runningKey) return;
     // one check at a time, then a short pause, so checks never queue up behind each other
@@ -66,16 +66,20 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
   }, [runningKey, router]);
 
   const allTags = useMemo(() => [...new Set(scans.flatMap((s) => s.tags))].sort(), [scans]);
+  // every number on the list is the scan's main list (Local Finder first), from full runs only
   const last = (s: ScanSummary) => s.history[s.history.length - 1] ?? null;
   const prev = (s: ScanSummary) => s.history[s.history.length - 2] ?? null;
+  const agrOf = (s: ScanSummary, h: ScanSummary["history"][number] | null) => h?.agr[s.main] ?? null;
+  const solvOf = (s: ScanSummary, h: ScanSummary["history"][number] | null) => h?.solv[s.main] ?? null;
+  const packOf = (h: ScanSummary["history"][number] | null) => h?.solv.pack ?? null;
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase();
     let r = scans.filter((s) => (!t || [s.name, s.business.name, s.business.address ?? "", ...s.tags].join(" ").toLowerCase().includes(t))
       && (list === "all" || s.lists.includes(list)) && (!tag || s.tags.includes(tag)) && (!group || s.groupId === group)
       && (!sched || (sched === "paused" ? s.schedule?.freq !== "once" && s.schedule?.enabled === false && s.source !== "lbm" : (s.schedule?.freq ?? "once") === sched))
       && (!status || (status === "never" ? !s.lastRun : s.lastRun?.status === status || (status === "running" && s.lastRun?.status === "queued")))
-      && (!dropped || ((last(s)?.maps ?? 0) > (prev(s)?.maps ?? Infinity))));
-    r = [...r].sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) : sort === "maps" ? (last(a)?.maps ?? 99) - (last(b)?.maps ?? 99) : (b.lastRun?.at ?? b.createdAt).localeCompare(a.lastRun?.at ?? a.createdAt));
+      && (!dropped || ((agrOf(s, last(s)) ?? 0) > (agrOf(s, prev(s)) ?? Infinity))));
+    r = [...r].sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) : sort === "avg" ? (agrOf(a, last(a)) ?? 99) - (agrOf(b, last(b)) ?? 99) : (b.lastRun?.at ?? b.createdAt).localeCompare(a.lastRun?.at ?? a.createdAt));
     return r;
   }, [scans, q, list, tag, group, sched, status, dropped, sort]);
   const shown = rows.slice(page * PER, page * PER + PER);
@@ -114,7 +118,8 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
       setMsg({ ok: true, text: r.message }); router.refresh();
     });
   }
-  const exportCsv = (s: ScanSummary) => downloadCsv(`${s.name}-runs`, [["Run date", "Maps avg (AGR)", "Local Pack SoLV %", "Local Finder avg", "Maps SoLV %"], ...s.history.map((h) => [h.at, h.maps, h.pack, h.finder, h.solv])]);
+  const exportCsv = (s: ScanSummary) => downloadCsv(`${s.name}-runs`, [["Run date", "Local Finder avg (AGR)", "Local Finder SoLV %", "Google Maps avg (AGR)", "Google Maps SoLV %", "Local Pack SoLV %"],
+    ...s.history.map((h) => [h.at, h.agr.finder ?? "", h.solv.finder ?? "", h.agr.maps ?? "", h.solv.maps ?? "", h.solv.pack ?? ""])]);
 
   if (!ready) {
     return <div className="rounded-xl border border-warn bg-warn-soft p-5 text-sm"><p className="font-semibold">Rank Tracker storage isn&apos;t set up yet.</p><p className="mt-1 text-secondary">Apply the migration <code>supabase/migrations/20261205000042_rank_tracker.sql</code> in Supabase (SQL editor), then reload this page.</p></div>;
@@ -162,7 +167,7 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
           <Pick icon={<Folder className="size-3.5" />} label="Groups" value={group} onChange={(v) => { setGroup(v); setPage(0); }} options={groups.map((g) => [g.id, g.name] as const)} empty="No groups yet." />
           <Pick icon={<PlusCircle className="size-3.5" />} label="Status" value={status} onChange={(v) => { setStatus(v); setPage(0); }} options={[["running", "Running"], ["complete", "Complete"], ["partial", "Partly complete"], ["failed", "Failed"], ["cancelled", "Cancelled"], ["never", "Never run"]]} />
           <label className="ml-1 inline-flex h-8 items-center gap-2 px-1.5 text-[13px] text-secondary">Dropped since last run <Switch on={dropped} onChange={(v) => { setDropped(v); setPage(0); }} label="Dropped since last run" /></label>
-          <Pick icon={<ArrowUpDown className="size-3.5" />} label="Sort" value={sort} onChange={(v) => setSort((v || "last") as typeof sort)} options={[["last", "Last run"], ["name", "Name"], ["maps", "Best Maps avg"]]} always />
+          <Pick icon={<ArrowUpDown className="size-3.5" />} label="Sort" value={sort} onChange={(v) => setSort((v || "last") as typeof sort)} options={[["last", "Last run"], ["name", "Name"], ["avg", "Best avg rank"]]} always />
           {(sched || tag || group || status || dropped || q) && <button type="button" onClick={() => { setSched(""); setTag(""); setGroup(""); setStatus(""); setDropped(false); setQ(""); setPage(0); }} className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-[13px] text-secondary hover:bg-surface-muted"><X className="size-3.5" />Clear</button>}
           <div className="ml-auto"><Menu label="Columns" className={cn(btn, "h-8")} trigger={<><Columns3 className="size-4" /> View</>}>
             {() => COLS.map((c) => <label key={c.id} className="flex items-center gap-2 px-3 py-1.5 text-sm"><input type="checkbox" checked={show(c.id)} onChange={() => setHidden(show(c.id) ? [...hidden, c.id] : hidden.filter((x) => x !== c.id))} className="accent-foreground" />{c.label}</label>)}
@@ -203,7 +208,8 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
             {shown.map((s) => { const l = last(s), p = prev(s), lv = live[s.id]; return (
               <Link key={s.id} href={`/rank-tracker/${s.id}`} className="rounded-xl border border-border bg-surface p-4 hover:border-foreground/30">
                 <div className="flex items-center gap-2"><p className="min-w-0 truncate font-semibold">{s.name}</p><SourceBadge source={s.source} /></div><p className="truncate text-xs text-muted">{s.business.address}</p>
-                <div className="mt-3 flex items-center gap-3"><RankPill value={l?.maps ?? null} /><Delta now={l?.maps ?? null} was={p?.maps ?? null} /><Spark values={s.history.slice(-12).map((h) => h.maps)} className="ml-auto" /></div>
+                <div className="mt-3 flex items-center gap-3"><RankPill value={agrOf(s, l)} /><Delta now={agrOf(s, l)} was={agrOf(s, p)} /><span className="text-[11px] text-muted">{listName(s.main)}</span><Spark values={s.history.slice(-12).map((h) => agrOf(s, h))} className="ml-auto" /></div>
+                {s.lastStartError && <p className="mt-2 text-xs text-warn">{s.lastStartError}</p>}
                 <div className="mt-3 text-xs text-secondary">{lv || s.lastRun ? <RunProgress status={lv?.status ?? s.lastRun!.status} done={lv?.done ?? s.lastRun!.done} failed={lv?.failed ?? s.lastRun!.failed} total={lv?.total ?? s.lastRun!.total} /> : "Never run"}</div>
               </Link>
             ); })}
@@ -245,14 +251,14 @@ export function ScanList({ scans: initial, groups, canEdit, ready }: { scans: Sc
                         <SourceBadge source={s.source} />
                         <p className="mt-1 text-[11px] text-muted">{s.source === "lbm" ? (s.syncedAt ? `Synced ${fmtDate(s.syncedAt)}` : "Imported") : "Scanned here"}</p>
                       </td>
-                      {show("maps") && <td className="px-3 py-4"><div className="flex items-center gap-1.5"><RankPill value={l?.maps ?? null} /><Delta now={l?.maps ?? null} was={p?.maps ?? null} /></div></td>}
-                      {show("pack") && <td className="px-3 py-4 tabular-nums">{s.lists.includes("pack") && l?.pack != null ? <span>{l.pack.toFixed(0)}% <Delta now={l.pack} was={p?.pack ?? null} pct /></span> : <span className="text-faint">—</span>}</td>}
-                      {show("finder") && <td className="px-3 py-4">{s.lists.includes("finder") ? <div className="flex items-center gap-1.5"><RankPill value={l?.finder ?? null} /><Delta now={l?.finder ?? null} was={p?.finder ?? null} /></div> : <span className="text-faint">—</span>}</td>}
-                      {show("solv") && <td className="px-3 py-4 tabular-nums">{l?.solv != null ? `${l.solv.toFixed(0)}%` : <span className="text-faint">—</span>}</td>}
-                      {show("trend") && <td className="px-3 py-4"><Spark values={s.history.slice(-12).map((h) => h.maps)} /></td>}
+                      {show("avg") && <td className="px-3 py-4"><div className="flex items-center gap-1.5"><RankPill value={agrOf(s, l)} /><Delta now={agrOf(s, l)} was={agrOf(s, p)} /></div><p className="mt-1 text-[11px] text-muted">{listName(s.main)}</p></td>}
+                      {show("solv") && <td className="px-3 py-4 tabular-nums">{solvOf(s, l) != null ? `${solvOf(s, l)!.toFixed(0)}%` : <span className="text-faint">—</span>}</td>}
+                      {show("pack") && <td className="px-3 py-4 tabular-nums">{s.lists.includes("pack") && packOf(l) != null ? <span>{packOf(l)!.toFixed(0)}% <Delta now={packOf(l)} was={packOf(p)} pct /></span> : <span className="text-faint">—</span>}</td>}
+                      {show("trend") && <td className="px-3 py-4"><Spark values={s.history.slice(-12).map((h) => agrOf(s, h))} /></td>}
                       {show("keywords") && <td className="px-3 py-4 tabular-nums">{s.tracking}{s.tracking !== s.keywords && <span className="text-muted">/{s.keywords}</span>}</td>}
                       {show("schedule") && <td className="whitespace-nowrap px-3 py-4">{freqLabel(s.schedule?.freq)}{s.schedule?.freq !== "once" && s.schedule?.enabled === false && s.source !== "lbm" && <span className="ml-1 text-xs text-warn">paused</span>}</td>}
-                      {show("last") && <td className="whitespace-nowrap px-3 py-4">{st && ["queued", "running"].includes(st) ? <RunProgress status={st} done={lv?.done ?? s.lastRun!.done} failed={lv?.failed ?? s.lastRun!.failed} total={lv?.total ?? s.lastRun!.total} /> : s.lastRun ? <div>{fmtDate(s.lastRun.at)}{s.lastRun.status !== "complete" && <div><RunProgress status={s.lastRun.status} done={s.lastRun.done} failed={s.lastRun.failed} total={s.lastRun.total} /></div>}</div> : <span className="text-faint">Not run yet</span>}</td>}
+                      {show("last") && <td className="whitespace-nowrap px-3 py-4">{st && ["queued", "running"].includes(st) ? <RunProgress status={st} done={lv?.done ?? s.lastRun!.done} failed={lv?.failed ?? s.lastRun!.failed} total={lv?.total ?? s.lastRun!.total} /> : s.lastRun ? <div>{fmtDate(s.lastRun.at)}{s.lastRun.status !== "complete" && <div><RunProgress status={s.lastRun.status} done={s.lastRun.done} failed={s.lastRun.failed} total={s.lastRun.total} /></div>}</div> : <span className="text-faint">Not run yet</span>}
+                        {s.lastStartError && <p className="mt-1 max-w-[260px] whitespace-normal text-xs text-warn" title={s.lastStartErrorAt ? `Since ${fmtDate(s.lastStartErrorAt, true)}` : undefined}>Didn&apos;t start: {s.lastStartError}</p>}</td>}
                       {show("next") && <td className="whitespace-nowrap px-3 py-4 text-secondary">{s.nextRunAt ? fmtDate(s.nextRunAt) : "—"}</td>}
                       <td className="px-2 py-3">
                         <Menu label={`Actions for ${s.name}`} className="grid size-8 place-items-center rounded-md hover:bg-surface-muted" trigger={<MoreHorizontal className="size-4" />}>
@@ -347,3 +353,5 @@ export function SourceBadge({ source }: { source: "dfs" | "lbm" }) {
     ? <span title="Imported from Local Brand Manager (read-only: sync to bring in new scans)" className="inline-flex shrink-0 items-center rounded-full border border-[#7c3aed]/25 bg-[#7c3aed]/10 px-2 py-0.5 text-[11px] font-medium text-[#6d28d9]">Local Brand Manager</span>
     : <span title="Scanned by SEO Insights (DataForSEO searches)" className="inline-flex shrink-0 items-center rounded-full border border-accent/25 bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">SEO Insights</span>;
 }
+
+const listName = (l: List) => LISTS.find((x) => x.id === l)?.label ?? l;
