@@ -243,6 +243,18 @@ export async function sweepRuns(admin: SupabaseClient, budgetMs = 20_000) {
 }
 
 /**
+ * Reopens a closed or ending run for a retry. Every field the sweep reads is reset in the same update, so the sweep does not
+ * end the reopened run at its old time limit or for its old stop: a fresh deadline, no ending cause, no failed sweeps.
+ */
+export async function reopenRun(admin: SupabaseClient, mod: Mod, runId: string, extra: Record<string, unknown> = {}) {
+  const now = Date.now();
+  return admin.from(ADAPTERS[mod].table).update({
+    ...extra, finished_at: null, deadline_at: iso(now + LIMITS.RUN_MAX_MINUTES * 60_000), retried_at: iso(now),
+    ending_cause: null, ending_at: null, ending_by: null, ended_how: null, sweep_fail_count: 0, last_swept_at: null,
+  }).eq("id", runId);
+}
+
+/**
  * Stop run (Part 5 rule 1): one conditional update marks the run as ending, then every row with no paid call out is ended, with the person's name.
  * A press on a run that is already ending, or just closed, changes nothing. Rows already paid for are kept; the sweep closes the run when they are in.
  */
