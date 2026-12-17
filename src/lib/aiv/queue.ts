@@ -7,7 +7,8 @@ export type Job = {
   tracker_id: string | null; snapshot_id: string | null; engine: string | null; attempts: number; max_attempts: number;
 };
 export type Outcome = { cost: number };
-export type Handler = (admin: SupabaseClient, job: Job) => Promise<Outcome>;
+/** `run.deadline`: the time (ms since epoch) by which the worker that runs the job must be done; handlers keep their paid calls inside it. */
+export type Handler = (admin: SupabaseClient, job: Job, run?: { deadline: number }) => Promise<Outcome>;
 
 /** Ends a job as failed with no retry (budget reached, paused, disconnected, nothing to do). */
 export class Blocked extends Error {}

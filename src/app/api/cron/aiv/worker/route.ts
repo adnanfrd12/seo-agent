@@ -5,12 +5,18 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 export const maxDuration = 300;
 
-/** Drains the AI Visibility queue once. Started by the tick and right after a manual action; secret header only. */
+/**
+ * Drains the AI Visibility queue once. Pages never run workers inside their own request: Run now, Rerun, Retry and the
+ * report's actions call this route (secret header only) without waiting for it. The deadline is taken at the start of the
+ * request, so a job is only claimed when it can finish before this function's own time limit.
+ */
 export async function POST(request: NextRequest) {
+  const deadline = Date.now() + (maxDuration - 20) * 1000;
   if (!cronAuthorized(request.headers.get("authorization"))) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const snapshotId = request.nextUrl.searchParams.get("snapshot") ?? undefined;
+  const snapshot = request.nextUrl.searchParams.get("snapshot");
+  const snapshotId = snapshot && /^[0-9a-f-]{36}$/i.test(snapshot) ? snapshot : undefined;
   const admin = createAdminClient();
-  const out = await runWorker(admin, (maxDuration - 20) * 1000, { snapshotId });
+  const out = await runWorker(admin, 0, { snapshotId, deadline });
   if (snapshotId) await closeSnapshots(admin, [snapshotId]);
   return NextResponse.json(out);
 }

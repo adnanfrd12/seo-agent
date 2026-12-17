@@ -1,12 +1,10 @@
 "use server";
 
-import { after } from "next/server";
 import { z } from "zod";
 import { cloudflareConnected, queueBotDays } from "@/lib/aiv/bots";
 import { aivContext } from "@/lib/aiv/context";
-import { runWorker } from "@/lib/aiv/jobs";
+import { kickWorker } from "@/lib/aiv/kick";
 import { startReputation } from "@/lib/aiv/reputation";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { revalidatePath } from "@/lib/revalidate";
 
 /** Confirm or ignore a competitor the engines named (owners and admins). Ignored brands stay in the numbers but are marked. */
@@ -25,7 +23,7 @@ export async function competitorAction(name: string, action: "confirm" | "ignore
   return p.data.action === "ignore" ? `${p.data.name} is ignored as a competitor.` : `${p.data.name} is confirmed as a competitor.`;
 }
 
-const drain = () => after(async () => { try { await runWorker(createAdminClient(), 240_000); } catch { /* the clock continues it */ } });
+const drain = () => kickWorker();
 
 /** Starts a deep reputation run after the person saw its cost (owners and admins). */
 export async function reputationAction(): Promise<string> {
