@@ -7,7 +7,8 @@ import { runWorker } from "@/lib/aiv/jobs";
 import { revalidatePath } from "@/lib/revalidate";
 import { ortContext, OrtSetupError, type OrtContext } from "@/lib/ort/data";
 import { kindKey } from "@/lib/ort/places";
-import { cancelRun, startRun } from "@/lib/ort/runs";
+import { advanceRun, cancelRun, runCost, startRun } from "@/lib/ort/runs";
+import { LIVE_AFTER_MS, LIVE_GIVE_UP_MS } from "@/lib/ort/collect-rules";
 import { stopRun } from "@/lib/runs/sweep";
 import { nextRunAt, validTimeZone, type ScheduleFields } from "@/lib/ort/schedule";
 import { Blocked } from "@/lib/aiv/queue";
@@ -309,9 +310,11 @@ export async function cancelRunAction(trackerId: string): Promise<R<{ message: s
     if (st.message !== "legacy") {
       revalidatePath(PATH); revalidatePath(`${PATH}/${trackerId}`);
       if (!st.ok) return { ok: false, error: st.message };
-      const { data: rows } = await ctx.admin.from("ort_checks").select("status, cost").eq("run_id", run.id);
-      const kept = (rows ?? []).filter((x) => x.status === "ok" || x.status === "carried").length;
-      const cost = (rows ?? []).reduce((a, x) => a + Number(x.cost ?? 0), 0);
+      const [{ count: kept0 }, cost] = await Promise.all([
+        ctx.admin.from("ort_checks").select("id", { head: true, count: "exact" }).eq("run_id", run.id).in("status", ["ok", "carried"]),
+        runCost(ctx.admin, run.id),
+      ]);
+      const kept = kept0 ?? 0;
       return { ok: true, message: `Run stopped. ${kept} result${kept === 1 ? " was" : "s were"} kept, ${st.ended} check${st.ended === 1 ? " was" : "s were"} stopped.${st.waiting ? ` ${st.waiting} already sent to DataForSEO will be kept if they come back.` : ""} Cost so far: $${cost.toFixed(4)}.` };
     }
     const r = await cancelRun(ctx.admin, run.id);
@@ -322,18 +325,52 @@ export async function cancelRunAction(trackerId: string): Promise<R<{ message: s
 }
 
 /* ---------------------------------------------------------------- run progress (polled by the operations bar) */
-export async function progressAction(trackerId: string): Promise<R<{ run: { id: string; status: string; done: number; total: number; failed: number; cost: number; estimated: number; startedAt: string | null } | null }>> {
+export interface RunProgressRow {
+  id: string; status: string; done: number; total: number; failed: number; cost: number; estimated: number; startedAt: string | null;
+  /** for the shared run state: newest final check, a stop or time limit in progress, checks paid for and still out, the clock, waits DataForSEO explains */
+  lastProgressAt: string | null; retriedAt: string | null; ending: "person" | "time_limit" | null; paidOut: number; backgroundStopped: boolean; explained: boolean;
+}
+export async function progressAction(trackerId: string): Promise<R<{ run: RunProgressRow | null }>> {
   try {
     const ctx = await ortContext(); if (!ctx) return { ok: false, error: "No client selected." };
-    const { data: r } = await ctx.admin.from("ort_runs").select("id, status, started_at, checks_total, checks_done, checks_failed, cost, estimated_cost").eq("tracker_id", trackerId).eq("client_id", ctx.client.id).order("started_at", { ascending: false }).limit(1).maybeSingle();
+    const { data: r } = await ctx.admin.from("ort_runs").select("id, status, started_at, retried_at, checks_total, checks_done, checks_failed, cost, estimated_cost, ending_cause").eq("tracker_id", trackerId).eq("client_id", ctx.client.id).order("started_at", { ascending: false }).limit(1).maybeSingle();
     if (!r) return { ok: true, run: null };
+    const base = { id: r.id, status: r.status, estimated: Number(r.estimated_cost), startedAt: r.started_at, retriedAt: r.retried_at ?? null, ending: (r.ending_cause ?? null) as RunProgressRow["ending"] };
     if (r.status === "running" || r.status === "queued") {
-      const { data: p } = await ctx.admin.rpc("ort_run_progress", { p_run: r.id });
+      const explainFrom = new Date(Date.now() - (LIVE_AFTER_MS + LIVE_GIVE_UP_MS)).toISOString();
+      const [{ data: p }, cost, { data: last }, { count: paidOut }, { count: waitingOnDfs }, { data: hb }] = await Promise.all([
+        ctx.admin.rpc("ort_run_progress", { p_run: r.id }),
+        runCost(ctx.admin, r.id),
+        ctx.admin.from("ort_checks").select("updated_at").eq("run_id", r.id).in("status", ["ok", "failed", "carried"]).order("updated_at", { ascending: false }).limit(1),
+        ctx.admin.from("ort_checks").select("id", { head: true, count: "exact" }).eq("run_id", r.id).eq("status", "posted"),
+        ctx.admin.from("ort_checks").select("id", { head: true, count: "exact" }).eq("run_id", r.id).eq("status", "posted").gt("posted_at", explainFrom),
+        ctx.admin.from("ort_heartbeat").select("last_tick_at, tick_interval_seconds, background_paused").eq("id", 1).maybeSingle(),
+      ]);
       const row = (Array.isArray(p) ? p[0] : p) as { total: number; final: number; failed: number } | null;
-      const { data: costs } = await ctx.admin.from("ort_checks").select("cost").eq("run_id", r.id);
-      return { ok: true, run: { id: r.id, status: r.status, done: row ? row.final : r.checks_done, total: row?.total ?? r.checks_total, failed: row?.failed ?? r.checks_failed, cost: (costs ?? []).reduce((s, c) => s + Number(c.cost ?? 0), 0), estimated: Number(r.estimated_cost), startedAt: r.started_at } };
+      const age = hb?.last_tick_at ? Date.now() - new Date(hb.last_tick_at).getTime() : null;
+      const stopped = !!hb?.background_paused || (age != null && age > 5 * (hb?.tick_interval_seconds ?? 60) * 1000);
+      return { ok: true, run: { ...base, done: row ? row.final : r.checks_done, total: row?.total ?? r.checks_total, failed: row?.failed ?? r.checks_failed, cost,
+        lastProgressAt: last?.[0]?.updated_at ?? null, paidOut: paidOut ?? 0, backgroundStopped: stopped, explained: (waitingOnDfs ?? 0) > 0 } };
     }
-    return { ok: true, run: { id: r.id, status: r.status, done: r.checks_done + r.checks_failed, total: r.checks_total, failed: r.checks_failed, cost: Number(r.cost), estimated: Number(r.estimated_cost), startedAt: r.started_at } };
+    return { ok: true, run: { ...base, done: r.checks_done + r.checks_failed, total: r.checks_total, failed: r.checks_failed, cost: Number(r.cost), lastProgressAt: null, paidOut: 0, backgroundStopped: false, explained: false } };
+  } catch (e) { return fail(e); }
+}
+
+/** "Continue run" on a run that is not moving: its paid checks are asked for now, waiting ones are ordered again, and a worker starts. Once a minute. */
+const lastContinue = new Map<string, number>();
+export async function continueRunAction(trackerId: string): Promise<R<{ message: string }>> {
+  const ctx = await editor(); if (isFail(ctx)) return ctx;
+  try {
+    const { data: run } = await ctx.admin.from("ort_runs").select("id, client_id, tracker_id, ending_cause").eq("tracker_id", trackerId).eq("client_id", ctx.client.id).in("status", ["queued", "running"]).order("started_at", { ascending: false }).limit(1).maybeSingle();
+    if (!run) return { ok: false, error: "This run has just finished." };
+    if (Date.now() - (lastContinue.get(run.id) ?? 0) < 60_000) return { ok: false, error: "Continue run was used a moment ago. Try again in a minute." };
+    lastContinue.set(run.id, Date.now());
+    const moved = await advanceRun(ctx.admin, run.id, { budgetMs: 20_000, liveMax: 0 });
+    await enqueue(ctx.admin, [{ client_id: run.client_id, kind: "ort_serp_poll", payload: { run_id: run.id }, idempotency_key: `ort-poll:${run.id}:continue:${Math.floor(Date.now() / 60_000)}`, max_attempts: 2, timeout_seconds: 180 }]);
+    kick(); revalidatePath(PATH);
+    const { count: out } = await ctx.admin.from("ort_checks").select("id", { head: true, count: "exact" }).eq("run_id", run.id).eq("status", "posted");
+    if (moved > 0) return { ok: true, message: `${moved.toLocaleString("en-US")} check${moved === 1 ? " was" : "s were"} put back to work.` };
+    return { ok: true, message: out ? `Nothing to restart. ${out} search${out === 1 ? " is" : "es are"} with DataForSEO. A search not back after 20 minutes is asked for again as a live call.` : "Nothing to restart. The run goes on by itself." };
   } catch (e) { return fail(e); }
 }
 
