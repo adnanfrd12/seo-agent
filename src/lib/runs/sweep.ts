@@ -62,6 +62,18 @@ const aiv: Adapter = {
     return { total, waiting, paidOut: running, lastFinalAt: last.data?.[0]?.finished_at ? ms(last.data[0].finished_at, 0) : null };
   },
   async endRows(admin, id, reason, mode) {
+    if (mode === "all") {
+      // a paid answer that was stored but whose job never got to say so is kept as done, not ended as failed
+      const { data: running } = await admin.from("aiv_jobs").select("id, engine, payload").eq("snapshot_id", id).eq("kind", "tracker_answer").eq("status", "running").limit(1000);
+      const stored: string[] = [];
+      for (const j of running ?? []) {
+        const p = (j.payload ?? {}) as { prompt_id?: string; batch_id?: string };
+        if (!p.prompt_id || !p.batch_id || !j.engine) continue;
+        const { data: row } = await admin.from("aiv_runs").select("id").eq("prompt_id", p.prompt_id).eq("engine", j.engine).eq("batch_id", p.batch_id).maybeSingle();
+        if (row) stored.push(j.id as string);
+      }
+      if (stored.length) await admin.from("aiv_jobs").update({ status: "done", last_error: null, finished_at: iso(), locked_at: null, locked_by: null }).in("id", stored).eq("status", "running");
+    }
     const { data } = await admin.from("aiv_jobs").update({ status: "failed", last_error: reason, finished_at: iso() }).eq("snapshot_id", id).in("status", mode === "all" ? ["queued", "running"] : ["queued"]).select("id");
     return data?.length ?? 0;
   },
