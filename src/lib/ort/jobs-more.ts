@@ -11,7 +11,7 @@ import { budgetBlock, budgetOf, recordUsage } from "@/lib/aiv/pricing";
 import { Blocked, enqueue, type Job, type Outcome } from "@/lib/aiv/queue";
 import { RateLimited } from "@/lib/aiv/providers";
 import { loadKeywordRows, type OrtContext } from "./data";
-import { matchesDomain, type CompactItem } from "./reader";
+import { itemHost, matchesDomain, type CompactItem } from "./reader";
 import { DEFAULT_CURVE, DEFAULT_THRESHOLDS, pageSwitches, recommend, type Thresholds } from "./recs";
 import { sendEmail, top10Html, weeklyHtml } from "./email";
 
@@ -157,7 +157,7 @@ export async function pagesFor(admin: SupabaseClient, trackerId: string, keyword
   ]);
   if (!t || !k) return null;
   const items = chk ? (((await admin.from("ort_serps").select("items").eq("check_id", chk.id).maybeSingle()).data?.items as CompactItem[] | undefined) ?? []) : [];
-  const top = items.filter((i) => !matchesDomain(i.domain, t.domain, t.match_mode)).slice(0, 3).map((i) => i.url);
+  const top = items.filter((i) => !matchesDomain(itemHost(i), t.domain, t.match_mode)).slice(0, 3).map((i) => i.url);
   return { keyword: k.keyword as string, yours: (k.target_url as string | null) ?? (chk?.url as string | null) ?? null, top, items };
 }
 

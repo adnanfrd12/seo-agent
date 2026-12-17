@@ -2,7 +2,8 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { dfsConfigured, dfsPost } from "@/lib/dataforseo/client";
 import { recordSpend } from "@/lib/dataforseo/budget";
-import { arr, num, obj, resolveTarget, str, type Json } from "@/lib/dataforseo/research";
+import { arr, num, obj, resolveTarget, str } from "@/lib/dataforseo/research";
+import { resultHost, resultUrl } from "@/lib/dataforseo/result-url";
 import { STATES } from "@/lib/ga4x/model";
 import { clientNap } from "@/lib/reviews/listings";
 import type { AiQwSettings } from "./settings";
@@ -42,22 +43,8 @@ export async function dfsTarget(admin: SupabaseClient, clientId: string, s: AiQw
   return { domain: t.domain.replace(/^www\./, ""), loc, serpLoc, serpLocLabel: String(serpLoc.location_name ?? `location ${serpLoc.location_code}`), language_code: s.languageCode.trim() || t.language_code, competitors: t.competitors };
 }
 
-/**
- * Google now links organic results through google.com/goto, so DataForSEO's `domain` and `url` can be Google's; the
- * real site is in the breadcrumb ("https://www.fastsigns.com › galleria-tx › …").
- */
-export function resultHost(i: Json): string {
-  const b = str(i.breadcrumb) ?? "";
-  const m = b.match(/^https?:\/\/[^\s›]+/);
-  const raw = m?.[0] ?? str(i.url) ?? "";
-  try { return new URL(raw).hostname.replace(/^www\./, "").toLowerCase(); } catch { return (str(i.domain) ?? "").replace(/^www\./, "").toLowerCase(); }
-}
-export function resultUrl(i: Json): string {
-  const u = str(i.url) ?? "";
-  if (!/^https?:\/\/(www\.)?google\.[a-z.]+\/goto/i.test(u)) return u;
-  const parts = (str(i.breadcrumb) ?? "").split("›").map((x) => x.trim()).filter((x) => x && !x.includes("...") && x !== "…");
-  return parts.length ? `${parts[0].replace(/\/$/, "")}${parts.length > 1 ? `/${parts.slice(1).join("/")}` : ""}` : u;
-}
+// Google now links organic results through google.com/goto: the real site is in the breadcrumb (one shared reader)
+export { resultHost, resultUrl };
 
 /** Month-to-date DataForSEO spend for this client: all features, or only the quick-wins engine's own calls. */
 export async function dfsMonthSpend(admin: SupabaseClient, clientId: string, quickWinsOnly = false): Promise<number> {

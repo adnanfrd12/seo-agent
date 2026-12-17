@@ -338,11 +338,11 @@ export async function keywordDetailAction(trackerId: string, keywordId: string, 
       ctx.admin.from("ort_competitors").select("domain").eq("tracker_id", trackerId).eq("status", "tracked"),
     ]);
     const serp = last ? (await ctx.admin.from("ort_serps").select("items").eq("check_id", last.id).maybeSingle()).data : null;
-    const { matchesDomain } = await import("@/lib/ort/reader");
+    const { itemHost, matchesDomain } = await import("@/lib/ort/reader");
     const compDomains = (comps ?? []).map((c) => c.domain as string);
     const items = ((serp?.items as { rank_group: number; domain: string; url: string; title: string }[]) ?? []);
     return { ok: true, detail: {
-      rows: items.map((i) => ({ rank: i.rank_group, domain: i.domain, url: i.url, title: i.title, mine: matchesDomain(i.domain, t.domain, t.match_mode), competitor: compDomains.some((d) => matchesDomain(i.domain, d, "domain")) })),
+      rows: items.map((i) => ({ rank: i.rank_group, domain: i.domain, url: i.url, title: i.title, mine: matchesDomain(itemHost(i), t.domain, t.match_mode), competitor: compDomains.some((d) => matchesDomain(itemHost(i), d, "subdomains")) })),
       depth: last?.depth_read ?? null, checkedAt: last?.checked_at ?? null, checkUrl: last?.check_url ?? null, spell: last?.spell_corrected ?? null, restored: last?.restored_count ?? 0,
       poisonedAt: last?.status === "carried" ? last.checked_at : null, secondLook: !!last?.second_look,
       history: (hist ?? []).map((h) => [h.day as string, h.position as number | null]),

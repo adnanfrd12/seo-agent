@@ -4,6 +4,7 @@ import { assertBudget, BudgetError, recordSpend } from "./budget";
 import { DfsError, dfsPost } from "./client";
 import { localIdentity } from "./local";
 import { arr, num, obj, str, type Ctx, type Target } from "./research";
+import { realSite } from "./result-url";
 
 /**
  * Rank tracking: where the website appears in Google for chosen keywords. One Live SERP call per keyword
@@ -90,22 +91,8 @@ export interface RankSerp {
 
 const isGoogle = (d: string | null | undefined) => /(^|\.)google\.com$/.test(d ?? "");
 
-/**
- * The real website of an organic result. Google now often links results through google.com/goto, so the
- * domain field reads "google.com"; the breadcrumb ("https://www.site.com › path › ...") still names the site.
- */
-export function realSite(i: Record<string, unknown>): { domain: string | null; url: string | null } {
-  const domain = str(i.domain), url = str(i.url);
-  if (!isGoogle(domain)) return { domain, url };
-  const crumb = str(i.breadcrumb) ?? "";
-  const m = /^(https?:\/\/[^\s›]+)/.exec(crumb.trim());
-  if (!m) return { domain: null, url: null };
-  const path = crumb.split("›").slice(1).map((x) => x.trim()).filter((x) => x && !x.includes("...") && !x.includes("…"));
-  try {
-    const u = new URL(m[1]);
-    return { domain: u.hostname, url: `${u.origin}/${path.join("/")}${path.length ? "/" : ""}` };
-  } catch { return { domain: null, url: null }; }
-}
+// The real website of an organic result (google.com/goto links name the site only in the breadcrumb): one shared reader
+export { realSite };
 
 /** Position of the site among the organic results (first match), plus the top 10 and the rest of the page for context. */
 export function locate(items: Record<string, unknown>[], site: string, cid: string | null = null): { position: number | null; url: string | null; top: RankTop[]; serp: RankSerp } {

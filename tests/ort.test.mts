@@ -35,14 +35,16 @@ test("a results page is read by organic rank_group, ads and packs take no place"
   const r = readPage(PAGE, { domain: "mysite.com", mode: "domain" });
   assert.equal(r.organicCount, 5);
   assert.equal(r.items[0].url, "https://www.alpha.com/a?id=2");   // redirect unwrapped, tracking and fragment dropped
-  assert.equal(r.position, 3);                                     // blog.mysite.com shares the registered domain; the lookalike host at 4 does not count
-  assert.equal(r.absolute, 4);
+  assert.equal(r.position, 5);                                     // domain mode: blog.mysite.com is another host; the lookalike host at 4 does not count
+  assert.equal(r.absolute, 6);
   assert.equal(readPage(PAGE, { domain: "mysite.com", mode: "subdomains" }).position, 3);
 });
 
-test("domain mode matches the registered domain, never a substring; subdomains mode matches hosts that end in the domain", () => {
+test("domain mode matches the exact host with or without www, never a substring; subdomains mode matches hosts that end in the domain", () => {
   assert.ok(matchesDomain("www.mysite.com", "mysite.com", "domain"));
-  assert.ok(matchesDomain("blog.mysite.com", "mysite.com", "domain"));
+  assert.ok(matchesDomain("mysite.com", "www.mysite.com", "domain"));
+  assert.ok(!matchesDomain("blog.mysite.com", "mysite.com", "domain"));
+  assert.ok(matchesDomain("Blog.MySite.com", "blog.mysite.com", "domain"));
   assert.ok(!matchesDomain("mysite.com.evil.net", "mysite.com", "domain"));
   assert.ok(!matchesDomain("notmysite.com", "mysite.com", "subdomains"));
   assert.ok(matchesDomain("blog.mysite.com", "mysite.com", "subdomains"));
@@ -195,4 +197,79 @@ test("searches with symbols are sent as plain words and answered under the text 
   const b = adsBatch(["houston, tx signs", "houston tx signs", "!!!", "a ".repeat(11).trim(), "x".repeat(81)]);
   assert.deepEqual([...b.keys()], ["houston tx signs"]);
   assert.deepEqual(b.get("houston tx signs"), ["houston, tx signs", "houston tx signs"]);
+});
+
+/* ---------------------------------------------------------------- repair: wrapped links, short pages, domain modes */
+import { googleHadNoMore, itemHost } from "../src/lib/ort/reader";
+import { landingUrl, realSite, registrableHost, resultHost, resultUrl } from "../src/lib/dataforseo/result-url";
+
+test("google.com/goto links: the real site comes from the breadcrumb (fixture from the quick wins reader)", () => {
+  const wrapped = { type: "organic", domain: "google.com", url: "https://google.com/goto?url=CAES", breadcrumb: "https://www.fastsigns.com › galleria-tx › products › me..." };
+  assert.equal(resultHost(wrapped), "fastsigns.com");
+  assert.equal(resultUrl(wrapped), "https://www.fastsigns.com/galleria-tx/products");
+  assert.deepEqual(realSite(wrapped), { domain: "www.fastsigns.com", url: "https://www.fastsigns.com/galleria-tx/products/" });
+  const plain = { type: "organic", domain: "www.example.com", url: "https://www.example.com/a/b", breadcrumb: "https://www.example.com › a › b" };
+  assert.equal(resultHost(plain), "example.com");
+  assert.equal(resultUrl(plain), "https://www.example.com/a/b");
+  assert.equal(landingUrl(plain), "https://www.example.com/a/b");
+  // a Google property that is a real result is not unwrapped
+  assert.equal(landingUrl({ domain: "support.google.com", url: "https://support.google.com/a/1", breadcrumb: "https://support.google.com › a" }), "https://support.google.com/a/1");
+});
+
+test("a wrapped result is stored under the real site and the client is found at its place", () => {
+  const page = { items: [
+    org(1, "https://www.alpha.com/"),
+    { type: "organic", rank_group: 2, rank_absolute: 3, domain: "google.com", url: "https://google.com/goto?url=CAES", breadcrumb: "https://www.fastsigns.com › galleria-tx › products › me...", title: "Fastsigns" },
+    org(3, "https://beta.com/"),
+  ] };
+  const r = readPage(page, { domain: "fastsigns.com", mode: "domain" });
+  assert.equal(r.position, 2);
+  assert.equal(r.url, "https://www.fastsigns.com/galleria-tx/products");
+  assert.equal(r.items[1].domain, "fastsigns.com");
+  assert.equal(itemHost(r.items[1]), "fastsigns.com");
+  assert.equal(r.unreadable, 0);
+  assert.equal(pageHealth(r, 10, false, true).ok, true);
+});
+
+test("a wrapped result with no breadcrumb makes 'not found' untrustworthy", () => {
+  const page = { items: [org(1, "https://www.alpha.com/"), { type: "organic", rank_group: 2, rank_absolute: 2, domain: "google.com", url: "https://www.google.com/goto?url=CAES", title: "x" }] };
+  const r = readPage(page, { domain: "mysite.com", mode: "domain" });
+  assert.equal(r.position, null);
+  assert.equal(r.unreadable, 1);
+  assert.equal(pageHealth(r, 10, false, true).ok, false);
+});
+
+test("short pages: 8 organic results on the one page asked for is what Google showed, not a failed check", () => {
+  const items = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => org(n, `https://s${n}.com/`));
+  const result = { items, pages_count: 1, se_results_count: 1_250_000 };
+  assert.equal(googleHadNoMore(result, 10), true);
+  const r = readPage(result, { domain: "mysite.com", mode: "domain" });
+  assert.equal(pageHealth(r, 10, false, googleHadNoMore(result, 10), 1).ok, true);
+  // top 20: one full page read of the two asked for is cut short
+  const full = { items: Array.from({ length: 10 }, (_, k) => org(k + 1, `https://s${k + 1}.com/`)), pages_count: 1, se_results_count: 9_000_000 };
+  assert.equal(googleHadNoMore(full, 20), false);
+  const h = pageHealth(readPage(full, { domain: "mysite.com", mode: "domain" }), 20, false, false, 1);
+  assert.equal(h.ok, false);
+  assert.match(h.reason!, /from 1 of 2 pages/);
+  // top 20: the second page was short, so Google ran out
+  assert.equal(googleHadNoMore({ items: Array.from({ length: 16 }, (_, k) => org(k + 1, `https://s${k + 1}.com/`)), pages_count: 2 }, 20), true);
+  assert.equal(googleHadNoMore({ items: items.slice(0, 3), se_results_count: 3 }, 20), true);
+  assert.equal(googleHadNoMore(null, 10), false);
+});
+
+test("platform hosts are their own sites: one Shopify store never matches another", () => {
+  assert.equal(registrableHost("client.myshopify.com"), "client.myshopify.com");
+  assert.equal(registrableHost("https://shop.example.co.uk/a"), "example.co.uk");
+  for (const p of ["myshopify.com", "wixsite.com", "squarespace.com", "webflow.io", "netlify.app", "vercel.app", "github.io", "wordpress.com", "blogspot.com", "weebly.com", "godaddysites.com"])
+    assert.equal(registrableHost(`a.${p}`), `a.${p}`, p);
+  assert.ok(!matchesDomain("other.myshopify.com", "client.myshopify.com", "domain"));
+  assert.ok(!matchesDomain("other.myshopify.com", "client.myshopify.com", "subdomains"));
+  const items = compactItems([org(1, "https://other.myshopify.com/"), org(2, "https://client.myshopify.com/p")] as never);
+  assert.deepEqual(items.map((i) => i.domain), ["other.myshopify.com", "client.myshopify.com"]);
+  assert.equal(readPage({ items: [org(1, "https://other.myshopify.com/"), org(2, "https://client.myshopify.com/p")] }, { domain: "client.myshopify.com", mode: "domain" }).position, 2);
+});
+
+test("competitors count every host of their site", () => {
+  const items = compactItems([org(1, "https://shop.rival.com/"), org(2, "https://rival.com.fake.net/")] as never);
+  assert.deepEqual(competitorPositions(items, [{ id: "r", domain: "rival.com" }]).map((c) => c.position), [1]);
 });
