@@ -8,10 +8,12 @@ import type { Usage } from "./providers";
 /**
  * One cheap model call per answer (brief section 6, steps 1 and 4): the brands the answer names (exact matching in
  * extract.ts then decides their order and counts, so the model cannot invent a position), and the tone of each
- * brand mention with up to 5 keywords that drive it. Temperature 0, no web search.
+ * brand mention with up to 5 keywords that drive it. No web search and no sampling settings (current Claude models refuse them).
+ * The call has a 60 second limit and no SDK retries: the answer job must finish inside its worker, and a failed judge only
+ * leaves the answer waiting for the re-judge step, it never hides the answer.
  */
 export const JUDGE_MODEL = "claude-haiku-5-5";
-// $ per 1k tokens for claude-haiku-5-5, used when the rate card has no row for it
+// $ per 1k tokens for claude-haiku-5-5 (Anthropic list price $0.10 / $0.50 per million), used when the rate card has no row for it
 export const JUDGE_RATE = { input_per_1k: 0.0001, output_per_1k: 0.0005, cached_per_1k: 0.00001, request_fee: 0 };
 
 const schema = z.object({
@@ -31,15 +33,16 @@ const SYSTEM = `You read one AI assistant answer and list the companies, product
 - For each brand, judge the tone of what the answer says about it: positive, neutral or negative.
 - Keywords: up to 5 short phrases (2 to 5 words) copied from the answer that drive that tone, e.g. "friendly staff", "long wait times".`;
 
-export async function judgeAnswer(cfg: OrgConfig, o: { prompt: string; answer: string; ownBrand: string }): Promise<{ out: Judged; usage: Usage; model: string }> {
+export async function judgeAnswer(cfg: OrgConfig, o: { prompt: string; answer: string; ownBrand: string; timeoutMs?: number }): Promise<{ out: Judged; usage: Usage; model: string }> {
   if (!o.answer.trim()) return { out: { brands: [] }, usage: { input: 0, output: 0, cached: 0 }, model: JUDGE_MODEL };
   const ai = anthropic(cfg);
   const res = await ai.beta.messages.parse({
-    model: JUDGE_MODEL, max_tokens: 3000, temperature: 0, system: SYSTEM,
+    model: JUDGE_MODEL, max_tokens: 8000, system: SYSTEM,
     output_config: { format: betaZodOutputFormat(schema) },
     messages: [{ role: "user", content: `The user asked: ${o.prompt.slice(0, 1000)}\nThe brand we track is: ${o.ownBrand}\n\n<answer>\n${o.answer.slice(0, 40_000)}\n</answer>` }],
-  }, { timeout: 150_000, maxRetries: 2 });
-  if (res.stop_reason === "refusal" || !res.parsed_output) throw new Error("The brand extraction did not return a usable result.");
+  }, { timeout: Math.min(60_000, Math.max(5_000, o.timeoutMs ?? 60_000)), maxRetries: 0 });
+  if (res.stop_reason === "refusal" || res.stop_reason === "max_tokens" || !res.parsed_output) throw new Error("The brand extraction did not return a usable result.");
   const u = res.usage;
-  return { out: res.parsed_output, usage: { input: u.input_tokens, output: u.output_tokens, cached: u.cache_read_input_tokens ?? 0 }, model: JUDGE_MODEL };
+  const cached = u.cache_read_input_tokens ?? 0;
+  return { out: res.parsed_output, usage: { input: u.input_tokens + cached, output: u.output_tokens, cached }, model: JUDGE_MODEL };
 }
