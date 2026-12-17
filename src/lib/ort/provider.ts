@@ -62,7 +62,7 @@ export const dataforseo: SerpProvider = {
   },
   async ready(clientId, engine) {
     // tasks_ready answers with one flat list of every ready task on the account, so read the whole list (dfsGet keeps only its first row)
-    const rows = await dfsGetAll(clientId, path(engine, "tasks_ready"));
+    const rows = await dfsGetAll(clientId, path(engine, "tasks_ready"), 30_000);
     const flat = rows.flatMap((r) => (Array.isArray((r as { items?: unknown }).items) ? ((r as { items: unknown[] }).items as Record<string, unknown>[]) : [r]));
     return flat.filter((x) => x.id).map((x) => ({ id: String(x.id), tag: typeof x.tag === "string" ? x.tag : null }));
   },

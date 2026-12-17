@@ -5,6 +5,7 @@ import { budgetBlock, budgetOf } from "@/lib/aiv/pricing";
 import { enqueueWeeklyEmails } from "./jobs-more";
 import { Blocked, enqueue, type Job, type Outcome } from "@/lib/aiv/queue";
 import { appUrl } from "@/lib/app-url";
+import { pagedRows } from "@/lib/db/paged";
 import { ADOPT_AFTER_MS, GET_AFTER_MS, GET_EVERY_MS, GET_MAX, getOutcome, LIVE_AFTER_MS, LIVE_GIVE_UP_MS, LIVE_MAX, POST_TRIES, postedAt, postOutcome, REPOST_AFTER_MS, runPool } from "./collect-rules";
 import { checkPrice, DEFAULT_RATES, estimateRun, type Estimate, type Priority, type Rates } from "./prices";
 import { provider, type Fetched, type Posted, type PostTask } from "./provider";
@@ -51,9 +52,12 @@ export async function startRun(admin: SupabaseClient, trackerId: string, o: Star
   const all = trackerPairs(t);
   const pairs = (o.pairs?.length ? all.filter((a) => o.pairs!.some((b) => b.engine === a.engine && b.device === a.device)) : all);
   if (!pairs.length) throw new Blocked("No search engine is ticked for this run.");
-  let kq = admin.from("ort_keywords").select("id").eq("tracker_id", t.id).eq("self_tracked", true).is("removed_at", null).is("paused_at", null).limit(20000);
-  if (o.keywordIds?.length) kq = kq.in("id", o.keywordIds);
-  const { data: kws } = await kq;
+  // paged: the API returns at most 1,000 rows a request, and a tracker can hold more keywords than that
+  const { data: kws } = await pagedRows<{ id: string }>((a, b) => {
+    let kq = admin.from("ort_keywords").select("id").eq("tracker_id", t.id).eq("self_tracked", true).is("removed_at", null).is("paused_at", null);
+    if (o.keywordIds?.length) kq = kq.in("id", o.keywordIds);
+    return kq.order("id").range(a, b);
+  });
   if (!kws?.length) throw new Blocked("This tracker has no keywords to check yet.");
 
   const est = await estimate(admin, t, pairs, kws.length);
@@ -86,7 +90,7 @@ export async function startRun(admin: SupabaseClient, trackerId: string, o: Star
 
 /** One serp_post job per search engine and batch of 100 pending checks of a run. The key names the first check of the batch, so a later batch (a second look) never collides with an earlier one. */
 async function queuePosts(admin: SupabaseClient, runId: string, t: Tracker, priority: Priority, attempt = 1, retrySlot?: number) {
-  const { data: pend } = await admin.from("ort_checks").select("id, engine").eq("run_id", runId).eq("status", "pending").eq("attempt", attempt).order("id").limit(20000);
+  const { data: pend } = await pagedRows<{ id: string; engine: string }>((a, b) => admin.from("ort_checks").select("id, engine").eq("run_id", runId).eq("status", "pending").eq("attempt", attempt).order("id").range(a, b));
   const by = new Map<string, string[]>();
   for (const c of pend ?? []) by.set(c.engine, [...(by.get(c.engine) ?? []), c.id]);
   const jobs = [...by.entries()].flatMap(([engine, ids]) => {
@@ -231,7 +235,9 @@ export async function serpPost(admin: SupabaseClient, job: Job): Promise<Outcome
       cost += r.cost;
     } else if (what === "fail" || Number(c.post_tries ?? 0) + 1 >= POST_TRIES) {
       // DataForSEO refused the search itself (or it kept refusing it): fail it now with its own words, never post it again
-      await admin.from("ort_checks").update({ status: "failed", error: `DataForSEO refused this search: ${r.message} (${r.status})` }).eq("id", c.id);
+      const error = `DataForSEO refused this search: ${r.message} (${r.status})`;
+      if (c.attempt === 2) await failCheck(admin, c.id, error);   // a second look keeps the last good ranking
+      else await admin.from("ort_checks").update({ status: "failed", error }).eq("id", c.id);
       failed++;
     } else {
       await admin.from("ort_checks").update({ status: "pending", error: `${r.message} (${r.status})`, post_tries: Number(c.post_tries ?? 0) + 1 }).eq("id", c.id).eq("status", "posting");
@@ -248,7 +254,7 @@ export async function serpPost(admin: SupabaseClient, job: Job): Promise<Outcome
 /** The safety net under the pingback: a job that asks for the run's posted tasks (free) until the run closes. */
 async function ensurePoll(admin: SupabaseClient, runId: string, clientId: string, inSeconds = 45) {
   const slot = Math.floor(Date.now() / (inSeconds * 1000));
-  await enqueue(admin, [{ client_id: clientId, kind: "ort_serp_poll", payload: { run_id: runId }, idempotency_key: `ort-poll:${runId}:${slot}`, run_after: new Date(Date.now() + inSeconds * 1000).toISOString(), max_attempts: 2, timeout_seconds: 120 }]);
+  await enqueue(admin, [{ client_id: clientId, kind: "ort_serp_poll", payload: { run_id: runId }, idempotency_key: `ort-poll:${runId}:${slot}`, run_after: new Date(Date.now() + inSeconds * 1000).toISOString(), max_attempts: 2, timeout_seconds: 180 }]);
 }
 
 type OpenCheck = { id: string; engine: string; provider_task_id: string | null; status: string; updated_at: string; posted_at: string | null; polled_at: string | null; live_at: string | null; client_id: string };
@@ -262,8 +268,8 @@ export async function advanceRun(admin: SupabaseClient, runId: string, o: { getM
   const deadline = Date.now() + (o.budgetMs ?? 80_000);
   const { data: run } = await admin.from("ort_runs").select("id, client_id, tracker_id").eq("id", runId).maybeSingle();
   if (!run) return 0;
-  const { data: rows } = await admin.from("ort_checks").select("id, engine, provider_task_id, status, updated_at, posted_at, polled_at, live_at, client_id").eq("run_id", runId).in("status", ["posted", "posting"]).limit(5000);
-  const open = (rows ?? []) as OpenCheck[];
+  const { data: rows } = await pagedRows<OpenCheck>((a, b) => admin.from("ort_checks").select("id, engine, provider_task_id, status, updated_at, posted_at, polled_at, live_at, client_id").eq("run_id", runId).in("status", ["posted", "posting"]).order("id").range(a, b), 20_000);
+  const open = rows;
   if (!open.length) return 0;
   const p = provider();
   const now = Date.now();
@@ -272,9 +278,9 @@ export async function advanceRun(admin: SupabaseClient, runId: string, o: { getM
   const posted = open.filter((c) => c.status === "posted" && c.provider_task_id);
 
   // 1. free task_get, oldest-asked first
-  const due = posted.filter((c) => ageOf(c) > GET_AFTER_MS && !c.live_at && (!c.polled_at || now - new Date(c.polled_at).getTime() > GET_EVERY_MS))
-    .sort((a, b) => (a.polled_at ? new Date(a.polled_at).getTime() : 0) - (b.polled_at ? new Date(b.polled_at).getTime() : 0) || ageOf(b) - ageOf(a))
-    .slice(0, o.getMax ?? GET_MAX);
+  const eligible = posted.filter((c) => ageOf(c) > GET_AFTER_MS && !c.live_at && (!c.polled_at || now - new Date(c.polled_at).getTime() > GET_EVERY_MS))
+    .sort((a, b) => (a.polled_at ? new Date(a.polled_at).getTime() : 0) - (b.polled_at ? new Date(b.polled_at).getTime() : 0) || ageOf(b) - ageOf(a));
+  const due = eligible.slice(0, o.getMax ?? GET_MAX);
   await runPool(due, 5, () => Date.now() < deadline, async (c) => {
     let got: Fetched;
     try { got = await p.get(run.client_id, c.engine, c.provider_task_id!); }
@@ -287,7 +293,7 @@ export async function advanceRun(admin: SupabaseClient, runId: string, o: { getM
 
   // 2. backup: tasks_ready, only when checks are stuck in posting or more are due than one poll asks for
   const stale = open.filter((c) => c.status === "posting" && !c.provider_task_id && now - new Date(c.updated_at).getTime() > ADOPT_AFTER_MS);
-  const overflow = posted.filter((c) => ageOf(c) > GET_AFTER_MS && !due.includes(c));
+  const overflow = eligible.slice(due.length);
   const adopted = new Set<string>();
   if ((stale.length || overflow.length) && o.backup !== false) {
     const { data: tr } = await admin.from("ort_trackers").select("*").eq("id", run.tracker_id).maybeSingle();
@@ -368,7 +374,7 @@ export async function repairOrtRun(admin: SupabaseClient, runId: string): Promis
   const idle = (posting.count ?? 0) + (posted.count ?? 0);
   if (!idle) return 0;
   const { data: run } = await admin.from("ort_runs").select("client_id").eq("id", runId).maybeSingle();
-  if (run) await enqueue(admin, [{ client_id: run.client_id, kind: "ort_serp_poll", payload: { run_id: runId }, idempotency_key: `ort-poll:${runId}:repair:${Math.floor(Date.now() / 300_000)}`, max_attempts: 2, timeout_seconds: 120 }]);
+  if (run) await enqueue(admin, [{ client_id: run.client_id, kind: "ort_serp_poll", payload: { run_id: runId }, idempotency_key: `ort-poll:${runId}:repair:${Math.floor(Date.now() / 300_000)}`, max_attempts: 2, timeout_seconds: 180 }]);
   await advanceRun(admin, runId, { getMax: 10, liveMax: 0, budgetMs: 6_000, backup: false });
   return idle;
 }
@@ -546,6 +552,12 @@ async function afterGood(admin: SupabaseClient, checkId: string, c: { client_id:
   void checkId;
 }
 
+/** What a run cost: the sum of its checks (post, plus any live fallback), read past the 1,000-row cap. */
+export async function runCost(admin: SupabaseClient, runId: string): Promise<number> {
+  const { data } = await pagedRows<{ cost: number | null }>((a, b) => admin.from("ort_checks").select("cost").eq("run_id", runId).order("id").range(a, b));
+  return data.reduce((s, r) => s + Number(r.cost ?? 0), 0);
+}
+
 /** Closes a run when every check has a final status (ok, failed, carried). "No jobs left" is never the test. */
 export async function closeRunIfDone(admin: SupabaseClient, runId: string): Promise<boolean> {
   const { data: run } = await admin.from("ort_runs").select("id, status, tracker_id, client_id, checks_total").eq("id", runId).maybeSingle();
@@ -555,8 +567,7 @@ export async function closeRunIfDone(admin: SupabaseClient, runId: string): Prom
   if (!p) return false;
   await admin.from("ort_runs").update({ checks_done: p.final - p.failed, checks_failed: p.failed, checks_suspicious: p.suspicious }).eq("id", runId);
   if (p.pending > 0) return false;
-  const { data: costs } = await admin.from("ort_checks").select("cost").eq("run_id", runId);
-  const cost = (costs ?? []).reduce((s, r) => s + Number(r.cost ?? 0), 0);
+  const cost = await runCost(admin, runId);
   const allFailed = p.total > 0 && p.failed === p.total;
   await admin.from("ort_runs").update({ status: allFailed ? "failed" : "done", finished_at: new Date().toISOString(), cost, needs_attention: p.total > 0 && p.failed / p.total > 0.2, checks_done: p.final - p.failed, checks_failed: p.failed, checks_suspicious: p.suspicious }).eq("id", runId).in("status", ["queued", "running"]);
   await admin.from("ort_trackers").update({ last_run_at: new Date().toISOString() }).eq("id", run.tracker_id);
