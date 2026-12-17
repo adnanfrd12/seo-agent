@@ -30,7 +30,17 @@ export default async function ReportPage({ searchParams }: { searchParams: SP })
   const days = ([7, 30, 90, 180] as const).find((d) => String(d) === q.days) ?? 90;
   const tracker = trackers.find((t) => t.id === q.tracker)?.id ?? null;
   const engine = q.engine && ENGINE[q.engine] ? q.engine : null;
-  const engines: { key: string; connected: boolean; failing?: string }[] = ctx.engines.map((e) => ({ key: e.key, connected: e.connected && !e.off }));
+  const engines: { key: string; connected: boolean; ran: boolean; failing?: string }[] = ctx.engines.map((e) => ({ key: e.key, connected: e.connected && !e.off, ran: false }));
+  {
+    // Ran: the engine has at least one stored answer for this tracker (or any tracker of the client). One tiny read per engine.
+    const has = await Promise.all(engines.map(async (e) => {
+      let qy = ctx.admin.from("aiv_runs").select("id").eq("client_id", ctx.client.id).eq("engine", e.key);
+      if (tracker) qy = qy.eq("tracker_id", tracker);
+      const { data } = await qy.limit(1);
+      return !!data?.length;
+    }));
+    engines.forEach((e, i) => { e.ran = has[i]; });
+  }
   {
     // Failing: an engine whose last 5 answers failed for the same reason, or whose newest call was refused for its key, its model or its credit (nothing succeeds until a person acts)
     const { data: recent } = await ctx.admin.from("aiv_jobs").select("engine, status, last_error, finished_at").eq("client_id", ctx.client.id).eq("kind", "tracker_answer").in("status", ["done", "dead", "failed"]).not("finished_at", "is", null).order("finished_at", { ascending: false }).limit(400);
@@ -75,6 +85,14 @@ export default async function ReportPage({ searchParams }: { searchParams: SP })
   const meta = <>Tracker <b>{d.meta.trackerName}</b> · Engines <b>{d.meta.engines} of {d.meta.enginesTotal}</b> · Prompts <b>{d.meta.prompts}</b> · Snapshots <b>{d.meta.snapshots}</b> · Answers <b>{d.meta.answers.toLocaleString("en-US")}</b>{d.meta.notShown.prompts > 0 && <> · No Google AI answer for <b>{d.meta.notShown.prompts.toLocaleString("en-US")}</b> prompt{d.meta.notShown.prompts === 1 ? "" : "s"}</>}{latest && <> · Latest run <b>{latest.answers.toLocaleString("en-US")} of {latest.total.toLocaleString("en-US")}</b> expected{latest.failed > 0 && <> · <Link href="/ai-visibility/runs#history">{latest.failed.toLocaleString("en-US")} failed</Link></>}</>} · Updated <b>{d.meta.updated ?? "not yet"}</b></>;
 
   const eng = engine ? ctx.engines.find((e) => e.key === engine) : null;
+  const engRan = engine ? engines.find((e) => e.key === engine)?.ran : true;
+  if (eng && eng.connected && !eng.off && !engRan) {
+    const tn = trackers.find((x) => x.id === tracker)?.name;
+    return shell(<>{head(meta, d.options)}<div className="aiv-card" style={{ marginTop: 22, textAlign: "center", padding: "36px 16px" }}>
+      <h2 style={{ fontSize: 18 }}>No scan used {eng.name} yet</h2>
+      <p className="mute" style={{ margin: "6px auto 12px" }}>{tn ? <>The tracker <b>{tn}</b> has not run with {eng.name}. Add {eng.name} to the tracker&apos;s engines and run it to fill this view.</> : <>No tracker has run with {eng.name}. Add it to a tracker&apos;s engines and run it to fill this view.</>}</p>
+      <Link className="aiv-btn" href={`/ai-visibility${tracker ? `?tracker=${tracker}` : ""}`}>Show all engines</Link></div></>);
+  }
   if (eng && !(eng.connected && !eng.off)) {
     return shell(<>{head(meta, d.options)}<div className="aiv-card" style={{ marginTop: 22, textAlign: "center", padding: "36px 16px" }}>
       <h2 style={{ fontSize: 18 }}>{eng.name} is not connected</h2>

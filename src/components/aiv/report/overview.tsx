@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { ENGINE, engineColor, engineName } from "@/lib/aiv/engines";
 import type { Kpis } from "@/lib/aiv/metrics";
 import type { ReportData } from "@/lib/aiv/report";
-import { LineFig } from "../charts";
+import { BarsFig } from "../charts";
 import { Info } from "../info";
 import { StatCards, type Kpi } from "../stat-cards";
 import { Card, Delta, SourceLabel } from "../ui";
@@ -35,16 +35,17 @@ export function Overview({ d }: { d: ReportData }) {
   const def = KPI_DEF.find((k) => k.key === metric)!;
   const perBrand = PER_BRAND.has(metric);
 
-  const shown = perBrand ? d.seriesBrands.slice(0, top + 1) : d.seriesBrands.slice(0, 1);
-  const data = useMemo(() => d.days.map((day, i) => {
-    const row: Record<string, number | string | null> = { date: day };
+  // month to month: one group of bars per calendar month of the period, the brand first, then the competitors
+  const shown = perBrand ? d.monthBrands.slice(0, top + 1) : d.monthBrands.slice(0, 1);
+  const data = useMemo(() => d.months.map((month, i) => {
+    const row: Record<string, number | string | null> = { date: month };
     if (perBrand) shown.forEach((b) => { row[b.name] = b.series[metric]?.[i] ?? null; });
-    else row[d.meta.ownName] = d.seriesKpi[metric]?.[i] ?? null;
+    else row[d.meta.ownName] = d.monthKpi[metric]?.[i] ?? null;
     return row;
   }), [d, shown, metric, perBrand]);
   const lines = (perBrand ? shown : [{ name: d.meta.ownName, isOwn: true }]).map((b, i) => ({ key: b.name, label: b.name, color: BRAND_COLORS[i % BRAND_COLORS.length], me: b.isOwn }));
   const last = (name: string) => {
-    const s = perBrand ? shown.find((b) => b.name === name)?.series[metric] : d.seriesKpi[metric];
+    const s = perBrand ? shown.find((b) => b.name === name)?.series[metric] : d.monthKpi[metric];
     const v = [...(s ?? [])].reverse().find((x) => x != null);
     return v == null ? null : v;
   };
@@ -64,14 +65,14 @@ export function Overview({ d }: { d: ReportData }) {
     <>
       <StatCards items={items} selected={metric} onSelect={(k) => setMetric(k as keyof Kpis)} perRow={5} />
       <div className="aiv-g2" style={{ marginTop: 12 }}>
-        <Card title={<>Performance over time <Info term="smooth" /></>} helper={`${def.label} · 7-day average · hover the chart for daily values`}
+        <Card title={<>Month to month <Info term={def.term} /></>} helper={`${def.label} for each month of the period · hover a month for its values`}
           actions={<>
             <select className="aiv-dd" value={metric} onChange={(e) => setMetric(e.target.value as keyof Kpis)} aria-label="Metric">{KPI_DEF.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}</select>
             {perBrand && <select className="aiv-dd" value={top} onChange={(e) => setTop(Number(e.target.value))} aria-label="Competitors shown"><option value={3}>You + 3</option><option value={5}>You + 5</option><option value={10}>You + 10</option><option value={20}>You + 20</option></select>}
           </>}>
           <div className="aiv-cw">
-            <LineFig data={data} series={lines} unit={def.kind === "pct" ? "%" : ""} prefix={def.kind === "pos" ? "#" : ""} label={`${def.label} over time`} />
-            <div className="aiv-vl"><div className="aiv-src">Latest values</div>
+            <BarsFig data={data} series={lines} unit={def.kind === "pct" ? "%" : ""} prefix={def.kind === "pos" ? "#" : ""} label={`${def.label} month to month`} empty="No run this month" />
+            <div className="aiv-vl"><div className="aiv-src">Latest month</div>
               {lines.map((l) => <div key={l.key}><i style={{ background: l.color, width: 8, height: 8, borderRadius: "50%", flex: "none" }} /><span>{l.label}</span><b>{fmtK(def.kind, last(l.key))}</b></div>)}
             </div>
           </div>

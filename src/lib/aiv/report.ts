@@ -43,6 +43,10 @@ export interface ReportData {
   /** brand series for every KPI, then the top competitors for the metrics that have a per-brand value */
   seriesKpi: Record<string, (number | null)[]>;
   seriesBrands: { name: string; isOwn: boolean; series: Record<string, (number | null)[]> }[];
+  /** the same KPIs per calendar month of the period ("Sep 2026"), for the month to month chart; null for a month with no run */
+  months: string[];
+  monthKpi: Record<string, (number | null)[]>;
+  monthBrands: { name: string; isOwn: boolean; series: Record<string, (number | null)[]> }[];
   byEngine: Record<string, { engine: string; value: number | null }[]>;
   prompts: PromptRow[];
   brands: (BrandStat & { status: "you" | "confirmed" | "suggested" | "ignored" })[];
@@ -168,6 +172,27 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
     });
     return { name: s.name, isOwn: s.isOwn, series: out };
   });
+
+  // month to month: every KPI and every brand's value over all runs of each calendar month in the period
+  const monthKeys = [...new Set(days.map((d) => d.slice(0, 7)))];
+  const byMonthRuns = new Map<string, RunFull[]>();
+  for (const r of cur) { const m = r.run_at.slice(0, 7); const l = byMonthRuns.get(m) ?? []; l.push(r); byMonthRuns.set(m, l); }
+  const monthKpi: Record<string, (number | null)[]> = Object.fromEntries(keys.map((key) => [key, []]));
+  const monthStats = monthKeys.map((m) => {
+    const runs = byMonthRuns.get(m) ?? [];
+    const kk = runs.length ? kpis(runs, brands, cites) : null;
+    for (const key of keys) monthKpi[key].push(kk?.[key] == null ? null : Number(kk[key]));
+    return runs.length ? brandStats(runs, brands, cites, brand.brand_name) : null;
+  });
+  const monthBrands = stats.slice(0, 21).map((s) => {
+    const out: Record<string, (number | null)[]> = Object.fromEntries(PER_BRAND.map((m) => [m, []]));
+    monthStats.forEach((ms) => {
+      const st = ms ? ms.find((x) => (s.isOwn ? x.isOwn : x.name.toLowerCase() === s.name.toLowerCase())) : null;
+      for (const m of PER_BRAND) (out[m] as (number | null)[]).push(!ms ? null : m === "visibility" ? st?.visibility ?? 0 : m === "detection" ? st?.visibility ?? 0 : m === "top3" ? st?.top3 ?? 0 : m === "position" ? st?.position ?? null : m === "mentions" ? st?.mentions ?? 0 : st?.sov ?? 0);
+    });
+    return { name: s.name, isOwn: s.isOwn, series: out };
+  });
+  const months = monthKeys.map((m) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }));
 
   const engineKeys = [...new Set(cur.map((r) => r.engine))];
   const byEngine: ReportData["byEngine"] = {};
@@ -322,7 +347,7 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
       ownName: brand.brand_name, ownDomain,
       notShown: { prompts: new Set(shownNot.map((r) => r.prompt_id)).size, answers: shownNot.length, byEngine: notShownBy },
     },
-    options, days: days.map((d) => d.slice(5)), kpis: k, prev: pk, seriesKpi, seriesBrands, byEngine, prompts, brands: stats.map((b) => ({ ...b, status: statusOf(b) })), gaps: gapRows, bubbles, domains, urls, citationsByDay, topDomains,
+    options, days: days.map((d) => d.slice(5)), kpis: k, prev: pk, seriesKpi, seriesBrands, months, monthKpi, monthBrands, byEngine, prompts, brands: stats.map((b) => ({ ...b, status: statusOf(b) })), gaps: gapRows, bubbles, domains, urls, citationsByDay, topDomains,
     typeMix: [...typeCount].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count), citeTotals,
     sentiment: { byBrand: sentRows, split, positive: kws.filter((x) => x.tone === "positive").slice(0, 30), negative: kws.filter((x) => x.tone === "negative").slice(0, 30), byDay: sentimentByDay },
     fanouts: { ...fs, byPrompt, weekly: [...weekly].sort().map(([week, o]) => ({ week: week.slice(5), ...o })), table, probed: [...probed.values()].map((p) => ({ domain: p.domain, owned: !!ownDomain && registrableDomain(p.domain) === ownDomain, appearances: p.appearances, engines: [...p.engines] })).sort((a, b) => b.appearances - a.appearances).slice(0, 200) },
