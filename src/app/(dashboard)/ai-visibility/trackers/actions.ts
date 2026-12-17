@@ -105,7 +105,8 @@ export async function saveTrackerAction(raw: TrackerInput): Promise<R<{ id: stri
       if (!had) return { ok: false, error: "That tracker no longer exists." };
       // an unchanged schedule keeps its next slot; a changed one counts from now; Once clears it
       const before = scheduleOf(had, client.timezone || "UTC");
-      const same = JSON.stringify(before) === JSON.stringify(sched);
+      // a tracker saved before schedules had an hour keeps its slot when only the shown default hour came back
+      const same = JSON.stringify({ ...before, hour: before.hour ?? sched.hour }) === JSON.stringify(sched);
       const next = sched.kind === "once" ? null : same && had.next_run_at ? had.next_run_at : first?.toISOString() ?? null;
       const { error } = await admin.from("aiv_trackers").update({ ...row, next_run_at: next }).eq("id", id);
       if (error) throw error;

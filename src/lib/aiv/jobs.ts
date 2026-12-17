@@ -493,8 +493,11 @@ export async function tick(admin: SupabaseClient, deadline: number) {
     const { data: open } = await admin.from("aiv_snapshots").select("id").is("finished_at", null).limit(200);
     // paused: workers claim no jobs, but the sweep below still runs so time limits and Stop run keep working.
     // 30 seconds stay for the closing steps and the sweep.
-    const w = paused ? { ran: 0 } : await runWorker(admin, 0, { deadline: deadline - 30_000 });
-    const rejudged = paused ? null : await rejudgeBacklog(admin, deadline - 30_000).catch((e) => { log({ outcome: "rejudge_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
+    // the re-judge step runs beside the worker, so a busy queue never starves it (both stop before the closing steps)
+    const [w, rejudged] = paused ? [{ ran: 0 }, null] : await Promise.all([
+      runWorker(admin, 0, { deadline: deadline - 30_000 }),
+      rejudgeBacklog(admin, deadline - 30_000).catch((e) => { log({ outcome: "rejudge_failed", reason: e instanceof Error ? e.message : String(e) }); return null; }),
+    ]);
     await closeSnapshots(admin, (open ?? []).map((s) => s.id as string));
     await admin.from("ort_heartbeat").update({ last_worker_at: new Date().toISOString() }).eq("id", 1);
     const { sweepRuns } = await import("@/lib/runs/sweep"); // lazy: the sweep imports this file's closing step

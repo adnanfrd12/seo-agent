@@ -53,7 +53,7 @@ revoke all on function public.aiv_snapshot_cost(uuid) from public, anon;
 grant execute on function public.aiv_snapshot_cost(uuid) to authenticated, service_role;
 
 -- 5. the rate card: Anthropic's published prices (US dollars per 1,000 tokens; request_fee per web search, $10 per 1,000 searches).
--- Rows written by anything other than this seed are never overwritten. Other providers keep their flat fallback until a
+-- A row someone entered by hand (any other source) is never overwritten. Other providers keep their flat fallback until a
 -- price is confirmed: xAI and Perplexity report their own cost per call, DataForSEO returns the cost of each task.
 insert into public.aiv_rates (model, provider, input_per_1k, output_per_1k, cached_per_1k, request_fee, source, synced_at) values
   ('claude-sonnet-5-5', 'anthropic', 0.002,  0.010,  0.0001,  0.01, 'seed', now()),
@@ -62,4 +62,4 @@ insert into public.aiv_rates (model, provider, input_per_1k, output_per_1k, cach
 on conflict (model) do update set
   provider = excluded.provider, input_per_1k = excluded.input_per_1k, output_per_1k = excluded.output_per_1k,
   cached_per_1k = excluded.cached_per_1k, request_fee = excluded.request_fee, synced_at = now()
-where public.aiv_rates.source in ('seed', 'config');
+where public.aiv_rates.source = 'seed';

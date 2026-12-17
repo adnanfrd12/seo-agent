@@ -135,7 +135,6 @@ test("fanout stats and the week start", () => {
 
 import { classifyFailure, failsAtOnce, groupLine, plainFailure } from "@/lib/aiv/errors";
 import { scoreAnswer } from "@/lib/aiv/scoring";
-import { kpis, visibilityScore, type RunRow } from "@/lib/aiv/metrics";
 import { nextSlot, scheduleOf, type Schedule } from "@/lib/aiv/schedule";
 import { planRerun } from "@/lib/aiv/rerun-plan";
 import { staticConfig } from "@/lib/org/config";
