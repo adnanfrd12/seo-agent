@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { aiName, AI_SOURCES } from "@/lib/ga4x/model";
+import { pagedRows } from "@/lib/db/paged";
 import type { AivContext } from "./context";
 import { ENGINE } from "./engines";
 import { registrableDomain } from "./extract";
@@ -19,7 +20,7 @@ export interface PromptRow {
   sentiment: number | null; citations: number; perEngine: Record<string, number | null>; costPerRun: number; every: number | null;
   history: { engine: string; at: string; position: number | null; detected: boolean; cost: number }[];
   /** engines whose newest run of this prompt did not give an answer: failed (with the reason) or still waiting */
-  outcome?: Record<string, { status: "failed" | "waiting"; reason: string | null }>;
+  outcome?: Record<string, { status: "failed" | "waiting" | "not_shown"; reason: string | null }>;
 }
 export interface UrlRow { url: string; title: string | null; domain: string; prompts: number; brands: string[]; engines: string[]; names: boolean; links: boolean; citations: number }
 export interface TrafficRow { source: string; engine: string | null; sessions: number; users: number; engaged: number; keyEvents: number }
@@ -33,7 +34,9 @@ export interface PromptSearches {
 }
 
 export interface ReportData {
-  meta: { tracker: string | null; trackerName: string; engines: number; enginesTotal: number; prompts: number; snapshots: number; answers: number; updated: string | null; ownName: string; ownDomain: string | null };
+  meta: { tracker: string | null; trackerName: string; engines: number; enginesTotal: number; prompts: number; snapshots: number; answers: number; updated: string | null; ownName: string; ownDomain: string | null;
+    /** prompts where Google showed no AI answer (AI Overview or AI Mode) in this period: listed apart, never counted as "not named" */
+    notShown: { prompts: number; answers: number; byEngine: Record<string, number> } };
   options: FilterOptions;
   days: string[];
   kpis: Kpis; prev: Kpis;
@@ -57,10 +60,11 @@ const CHUNK = 250;
 async function inChunks<T>(admin: SupabaseClient, table: string, cols: string, ids: string[]): Promise<T[]> {
   const parts: string[][] = [];
   for (let i = 0; i < ids.length; i += CHUNK) parts.push(ids.slice(i, i + CHUNK));
+  // each chunk is read page by page: one run can carry dozens of citations, so 250 runs pass 1,000 rows easily
   const out = await Promise.all(parts.map(async (p) => {
-    const { data, error } = await admin.from(table).select(cols).in("run_id", p).limit(20000);
+    const { data, error } = await pagedRows<T>((from, to) => admin.from(table).select(cols).in("run_id", p).order("id").range(from, to) as unknown as PromiseLike<{ data: T[] | null; error: unknown }>, 200_000);
     if (error) throw error;
-    return (data ?? []) as T[];
+    return data;
   }));
   return out.flat();
 }
@@ -76,29 +80,35 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
   const tracker = trackers.find((t) => t.id === f.tracker) ?? null;
   const trafficP = loadTraffic(ctx, from, to, dayList(from, to));
 
-  // the prompt, list and region filters of the header: each narrows the set of prompts or trackers the runs may come from
-  let rq = admin.from("aiv_runs").select("id, prompt_id, tracker_id, engine, run_at, batch_id, detected, mention_count, position, in_top3, owned_citation, sentiment, sentiment_keywords, searched, cost")
-    .eq("brand_id", brand.id).is("error", null).gte("run_at", `${prevFrom}T00:00:00Z`).order("run_at", { ascending: false }).limit(20000);
-  if (tracker) rq = rq.eq("tracker_id", tracker.id);
-  if (f.engine) rq = rq.eq("engine", f.engine);
-  const [{ data: topicRows }, { data: tagRows }, { data: listRows }, { data: ptRows }, { data: liRows }, { data: trRows }, { data: compRows }, { data: runData, error: runErr }, { data: promptData }, { data: sn }] = await Promise.all([
+  // the prompt, list and region filters of the header: each narrows the set of prompts or trackers the runs may come from.
+  // Only answered rows count (not "not shown", never a stored error); every read pages past the 1,000-row cap.
+  type Q = PromiseLike<{ data: Record<string, unknown>[] | null; error: unknown }>;
+  const runQuery = (cols: string, outcome: "answered" | "not_shown") => (from: number, to: number) => {
+    let q = admin.from("aiv_runs").select(cols).eq("brand_id", brand.id).is("error", null).eq("outcome", outcome).gte("run_at", `${prevFrom}T00:00:00Z`);
+    if (tracker) q = q.eq("tracker_id", tracker.id);
+    if (f.engine) q = q.eq("engine", f.engine);
+    return q.order("run_at", { ascending: false }).order("id").range(from, to) as unknown as Q;
+  };
+  const all_ = <T,>(build: (from: number, to: number) => Q) => pagedRows(build as never, 200_000) as Promise<{ data: T[]; error: unknown }>;
+  const [{ data: topicRows }, { data: tagRows }, { data: listRows }, { data: ptRows }, { data: liRows }, { data: trRows }, { data: compRows }, { data: runData, error: runErr }, { data: promptData }, { count: snapCount }, { data: notShownRows }] = await Promise.all([
     admin.from("aiv_topics").select("id, name").eq("brand_id", brand.id).order("name"),
     admin.from("aiv_tags").select("id, name").eq("brand_id", brand.id).order("name"),
     admin.from("aiv_prompt_lists").select("id, name").eq("client_id", client.id).is("deleted_at", null).order("name"),
-    admin.from("aiv_prompt_tags").select("prompt_id, tag_id").eq("client_id", client.id).limit(20000),
-    admin.from("aiv_prompt_list_items").select("id, list_id").eq("client_id", client.id).limit(20000),
+    all_<{ prompt_id: string; tag_id: string }>((a, b) => admin.from("aiv_prompt_tags").select("prompt_id, tag_id").eq("client_id", client.id).order("prompt_id").order("tag_id").range(a, b) as unknown as Q),
+    all_<{ id: string; list_id: string }>((a, b) => admin.from("aiv_prompt_list_items").select("id, list_id").eq("client_id", client.id).order("id").range(a, b) as unknown as Q),
     admin.from("aiv_trackers").select("id, country, location").eq("brand_id", brand.id).is("deleted_at", null),
     admin.from("aiv_competitors").select("name, is_confirmed, is_ignored").eq("brand_id", brand.id).limit(5000),
-    rq,
-    admin.from("aiv_prompts").select("id, text, tracker_id, ai_volume, search_volume, topic_id, list_item_id").eq("brand_id", brand.id).is("deleted_at", null).limit(20000),
-    admin.from("aiv_snapshots").select("id, finished_at").eq("brand_id", brand.id).gte("started_at", `${from}T00:00:00Z`).limit(5000),
+    all_<Record<string, unknown>>(runQuery("id, prompt_id, tracker_id, engine, run_at, batch_id, detected, mention_count, position, in_top3, owned_citation, sentiment, sentiment_keywords, searched, cost", "answered")),
+    all_<{ id: string; text: string; tracker_id: string; ai_volume: number | null; search_volume: number | null; topic_id: string | null; list_item_id: string | null }>((a, b) => admin.from("aiv_prompts").select("id, text, tracker_id, ai_volume, search_volume, topic_id, list_item_id").eq("brand_id", brand.id).is("deleted_at", null).order("id").range(a, b) as unknown as Q),
+    admin.from("aiv_snapshots").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).gte("started_at", `${from}T00:00:00Z`),
+    all_<{ prompt_id: string; tracker_id: string; engine: string; run_at: string }>(runQuery("id, prompt_id, tracker_id, engine, run_at", "not_shown")),
   ]);
   if (runErr) throw runErr;
   const regionOf = (t: { country: string; location: string | null }) => t.location?.trim() || (new Intl.DisplayNames(["en"], { type: "region" }).of(t.country.toUpperCase()) ?? t.country);
   const regionByTracker = new Map((trRows ?? []).map((t) => [t.id, regionOf(t)]));
   const options: FilterOptions = { topics: topicRows ?? [], tags: tagRows ?? [], lists: listRows ?? [], regions: [...new Set(regionByTracker.values())].sort() };
   type RunFull = RunRow & { tracker_id: string; sentiment_keywords: { phrase: string; tone: string }[] };
-  const allRuns = (runData ?? []).map((r) => ({ ...r, cost: Number(r.cost) })) as RunFull[];
+  const allRuns = (runData ?? []).map((r) => ({ ...r, cost: Number(r.cost) })) as unknown as RunFull[];
   const allowed = (() => {
     if (!f.topic && !f.tag && !f.list) return null;
     const ok = new Set<string>();
@@ -117,6 +127,9 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
   const all = allRuns.filter(keep);
   const cur = all.filter((r) => r.run_at.slice(0, 10) >= from);
   const prevRuns = all.filter((r) => r.run_at.slice(0, 10) < from);
+  const shownNot = (notShownRows ?? []).filter((r) => keep(r) && r.run_at.slice(0, 10) >= from);
+  const notShownBy: Record<string, number> = {};
+  for (const r of shownNot) notShownBy[r.engine] = (notShownBy[r.engine] ?? 0) + 1;
 
   const ids = all.map((r) => r.id);
   const [brandsAll, citesAll, fansAll] = ids.length ? await Promise.all([
@@ -211,8 +224,8 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
     for (const x of snaps ?? []) if (!newest.has(x.tracker_id)) newest.set(x.tracker_id, x.id);
     const sids = [...newest.entries()].filter(([t]) => !tracker || t === tracker.id).map(([, id]) => id);
     const byId = new Map(prompts.map((p) => [p.id, p]));
-    for (let from0 = 0; sids.length && from0 < 10000; from0 += 1000) {
-      const { data: js } = await admin.from("aiv_jobs").select("engine, status, last_error, payload").in("snapshot_id", sids).eq("kind", "tracker_answer").in("status", ["queued", "running", "dead", "failed"]).range(from0, from0 + 999);
+    for (let from0 = 0; sids.length && from0 < 100_000; from0 += 1000) {
+      const { data: js } = await admin.from("aiv_jobs").select("engine, status, last_error, payload").in("snapshot_id", sids).eq("kind", "tracker_answer").in("status", ["queued", "running", "dead", "failed"]).order("id").range(from0, from0 + 999);
       for (const j of js ?? []) {
         const row = byId.get(String((j.payload as { prompt_id?: string })?.prompt_id));
         if (!row || !j.engine || row.perEngine[j.engine] != null) continue;
@@ -220,6 +233,15 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
         row.outcome = { ...(row.outcome ?? {}), [j.engine]: { status: waiting ? "waiting" : "failed", reason: waiting ? null : (j.last_error ?? "No reason was stored.").slice(0, 200) } };
       }
       if ((js?.length ?? 0) < 1000) break;
+    }
+  }
+  {
+    // Google showed no AI answer for this prompt: its own mark, never "not named"
+    const byId = new Map(prompts.map((p) => [p.id, p]));
+    for (const r of shownNot) {
+      const row = byId.get(r.prompt_id);
+      if (!row || row.perEngine[r.engine] != null || row.outcome?.[r.engine]) continue;
+      row.outcome = { ...(row.outcome ?? {}), [r.engine]: { status: "not_shown", reason: "Google showed no AI answer for this search." } };
     }
   }
   const runById = new Map(cur.map((r) => [r.id, r]));
@@ -296,8 +318,9 @@ export async function loadReport(ctx: AivContext, f: ReportFilters, trackers: { 
   return {
     meta: {
       tracker: tracker?.id ?? null, trackerName: tracker?.name ?? "All trackers", engines: tracker ? tracker.engines.length : ctx.engines.filter((e) => e.connected).length, enginesTotal: ctx.engines.length,
-      prompts: prompts.length, snapshots: (sn ?? []).length, answers: cur.length, updated: cur[0]?.run_at ? new Intl.DateTimeFormat("en-US", { timeZone: client.timezone || "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(cur[0].run_at)) : null,
+      prompts: prompts.length, snapshots: snapCount ?? 0, answers: cur.length, updated: cur[0]?.run_at ? new Intl.DateTimeFormat("en-US", { timeZone: client.timezone || "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(cur[0].run_at)) : null,
       ownName: brand.brand_name, ownDomain,
+      notShown: { prompts: new Set(shownNot.map((r) => r.prompt_id)).size, answers: shownNot.length, byEngine: notShownBy },
     },
     options, days: days.map((d) => d.slice(5)), kpis: k, prev: pk, seriesKpi, seriesBrands, byEngine, prompts, brands: stats.map((b) => ({ ...b, status: statusOf(b) })), gaps: gapRows, bubbles, domains, urls, citationsByDay, topDomains,
     typeMix: [...typeCount].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count), citeTotals,

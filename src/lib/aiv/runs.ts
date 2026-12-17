@@ -1,4 +1,5 @@
 import "server-only";
+import { pagedRows } from "@/lib/db/paged";
 import { when, type AivContext } from "./context";
 import { ENGINES } from "./engines";
 
@@ -17,14 +18,15 @@ export async function loadRuns(ctx: AivContext): Promise<RunsData> {
   const { admin, client, brand, cfg } = ctx;
   const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
   const [{ data: usage }, { data: snaps }, { data: trackers }, { data: conns }, { data: set }, { data: sw }, { data: clarity }, { data: unp }] = await Promise.all([
-    admin.from("aiv_usage").select("engine, purpose, cost").eq("client_id", client.id).gte("created_at", monthStart).limit(50000),
+    // every usage row of the month, page by page (one request returns at most 1,000 rows)
+    pagedRows<{ engine: string | null; purpose: string; cost: number }>((from, to) => admin.from("aiv_usage").select("id, engine, purpose, cost").eq("client_id", client.id).gte("created_at", monthStart).order("id").range(from, to) as unknown as PromiseLike<{ data: { engine: string | null; purpose: string; cost: number }[] | null; error: unknown }>, 500_000),
     admin.from("aiv_snapshots").select("id, tracker_id, trigger, started_at, finished_at, answers, failed, total, cost").eq("brand_id", brand.id).order("started_at", { ascending: false }).limit(50),
     admin.from("aiv_trackers").select("id, name, engines").eq("brand_id", brand.id),
     admin.from("integration_connections").select("provider, status, last_synced_at").eq("client_id", client.id),
     admin.from("aiv_settings").select("monthly_budget, paused").eq("client_id", client.id).maybeSingle(),
     admin.from("aiv_switches").select("key, enabled"),
     admin.from("clarity_behavior_metrics").select("client_id").eq("client_id", client.id).limit(1),
-    admin.from("aiv_usage").select("model").eq("client_id", client.id).eq("pricing_mode", "unpriced").gte("created_at", new Date(Date.now() - 30 * 864e5).toISOString()).limit(5000),
+    pagedRows<{ model: string | null }>((from, to) => admin.from("aiv_usage").select("id, model").eq("client_id", client.id).eq("pricing_mode", "unpriced").gte("created_at", new Date(Date.now() - 30 * 864e5).toISOString()).order("id").range(from, to) as unknown as PromiseLike<{ data: { model: string | null }[] | null; error: unknown }>, 100_000),
   ]);
 
   const spendE = new Map<string, { cost: number; calls: number }>(), spendF = new Map<string, { cost: number; calls: number }>();
