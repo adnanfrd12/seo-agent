@@ -25,3 +25,24 @@ export async function pagedRows<T>(build: (from: number, to: number) => PromiseL
   }
   return { data: out, error: null };
 }
+
+/**
+ * Reads rows whose column is in a long list. A filter like `.in("keyword_id", ids)` travels in the request address, and an
+ * address with more than a few hundred ids is refused ("Bad Request"), so the list goes out in chunks (200 by default, fewer
+ * for long text values), a few chunks at a time, each chunk read page by page. Rows come back in chunk order.
+ * `build(chunk, from, to)` must return the same query for the chunk with `.range(from, to)` applied (and a stable order).
+ */
+export async function pagedIn<T, V extends string | number = string>(values: V[], build: (chunk: V[], from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>, size = 200): Promise<{ data: T[]; error: unknown }> {
+  const uniq = [...new Set(values)];
+  const chunks: V[][] = [];
+  for (let i = 0; i < uniq.length; i += size) chunks.push(uniq.slice(i, i + size));
+  const out: T[] = [];
+  for (let i = 0; i < chunks.length; i += AT_ONCE) {
+    const res = await Promise.all(chunks.slice(i, i + AT_ONCE).map((c) => pagedRows<T>((a, b) => build(c, a, b))));
+    for (const r of res) {
+      if (r.error) return { data: out, error: r.error };
+      out.push(...r.data);
+    }
+  }
+  return { data: out, error: null };
+}

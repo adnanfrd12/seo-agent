@@ -1,4 +1,5 @@
 import "server-only";
+import { pagedIn, pagedRows } from "@/lib/db/paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { appUrl } from "@/lib/app-url";
 import { z } from "zod";
@@ -93,8 +94,10 @@ export async function trendingMarketJob(admin: SupabaseClient, job: Job): Promis
   if (!t || !t.trending_enabled || !t.location_code) return { cost: 0 };
   let { data: topics } = await admin.from("ort_trend_topics").select("topic").eq("tracker_id", t.id).order("position").limit(10);
   if (!topics?.length) {
-    const { data: kws } = await admin.from("ort_keywords").select("keyword").eq("tracker_id", t.id).is("removed_at", null).limit(2000);
-    const { data: vol } = await admin.from("ort_keyword_metrics").select("keyword, search_volume").eq("client_id", t.client_id).eq("language_code", t.language_code).in("keyword", (kws ?? []).map((k) => k.keyword as string)).order("search_volume", { ascending: false, nullsFirst: false }).limit(60);
+    const { data: kws } = await pagedRows<{ id: string; keyword: string }>((a, b) => admin.from("ort_keywords").select("id, keyword").eq("tracker_id", t.id).is("removed_at", null).order("id").range(a, b), 200_000);
+    // keywords go out in chunks of 100 (a long list in one request address is refused), then the 60 with the most searches are kept
+    const { data: volAll } = await pagedIn<{ id: string; keyword: string; search_volume: number | null }>((kws ?? []).map((k) => k.keyword as string), (c, a, b) => admin.from("ort_keyword_metrics").select("id, keyword, search_volume").eq("client_id", t.client_id).eq("language_code", t.language_code).in("keyword", c).order("id").range(a, b), 100);
+    const vol = [...volAll].sort((x, y) => (y.search_volume ?? -1) - (x.search_volume ?? -1)).slice(0, 60);
     const picked = [...new Set((vol ?? []).map((v) => shorten(String(v.keyword))))].slice(0, 10);
     if (picked.length) await admin.from("ort_trend_topics").upsert(picked.map((topic, i) => ({ client_id: t.client_id, tracker_id: t.id, topic, picked: "auto", position: i })), { onConflict: "tracker_id,topic" });
     topics = picked.map((topic) => ({ topic }));
@@ -116,7 +119,7 @@ export async function trendingMarketJob(admin: SupabaseClient, job: Job): Promis
       }
     } catch (e) { asBlocked(e); }
   }
-  const { data: have } = await admin.from("ort_keywords").select("keyword").eq("tracker_id", t.id).is("removed_at", null).limit(100000);
+  const { data: have } = await pagedRows<{ id: string; keyword: string }>((a, b) => admin.from("ort_keywords").select("id, keyword").eq("tracker_id", t.id).is("removed_at", null).order("id").range(a, b), 200_000);
   const mine = new Set((have ?? []).map((k) => k.keyword as string));
   const top = [...found.entries()].filter(([q]) => !mine.has(q)).sort((a, b) => b[1].growth - a[1].growth).slice(0, 50);
   let vols = new Map<string, number | null>();

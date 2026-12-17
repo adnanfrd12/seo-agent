@@ -1,5 +1,6 @@
 "use server";
 
+import { pagedIn } from "@/lib/db/paged";
 import { after } from "next/server";
 import { z } from "zod";
 import { enqueue } from "@/lib/aiv/queue";
@@ -167,14 +168,19 @@ export async function saveTrackerAction(raw: TrackerInput): Promise<R<{ id: stri
 
 async function upsertKeywords(ctx: OrtContext, trackerId: string, words: string[], origin: string, detail: string | null, self: boolean) {
   const clean = [...new Set(words.map(normKw).filter(Boolean))];
-  const { data: have } = await ctx.admin.from("ort_keywords").select("id, keyword, removed_at").eq("tracker_id", trackerId).in("keyword", clean);
+  // looked up 100 at a time: a long keyword list in one request address is refused, which would make every keyword look new
+  const { data: have, error: haveErr } = await pagedIn<{ id: string; keyword: string; removed_at: string | null }>(clean, (c, a, b) => ctx.admin.from("ort_keywords").select("id, keyword, removed_at").eq("tracker_id", trackerId).in("keyword", c).order("id").range(a, b), 100);
+  if (haveErr) throw new Error(`Couldn't read the tracker's keywords: ${(haveErr as { message?: string }).message ?? "unknown"}`);
   const by = new Map((have ?? []).map((k) => [k.keyword as string, k]));
   const fresh = clean.filter((k) => !by.has(k)).map((keyword) => ({ client_id: ctx.client.id, tracker_id: trackerId, keyword, self_tracked: self, origin, origin_detail: detail, added_by: ctx.user.id }));
-  for (let i = 0; i < fresh.length; i += 500) await ctx.admin.from("ort_keywords").insert(fresh.slice(i, i + 500));
+  for (let i = 0; i < fresh.length; i += 500) {
+    const { error } = await ctx.admin.from("ort_keywords").insert(fresh.slice(i, i + 500));
+    if (error) throw new Error(`Couldn't add the keywords: ${error.message}`);
+  }
   const revive = (have ?? []).filter((k) => k.removed_at).map((k) => k.id as string);
-  if (revive.length) await ctx.admin.from("ort_keywords").update({ removed_at: null, paused_at: null, self_tracked: self }).in("id", revive);
+  for (let i = 0; i < revive.length; i += 200) await ctx.admin.from("ort_keywords").update({ removed_at: null, paused_at: null, self_tracked: self }).in("id", revive.slice(i, i + 200));
   const tracked = (have ?? []).filter((k) => !k.removed_at).map((k) => k.id as string);
-  if (self && tracked.length) await ctx.admin.from("ort_keywords").update({ self_tracked: true }).in("id", tracked);
+  if (self) for (let i = 0; i < tracked.length; i += 200) await ctx.admin.from("ort_keywords").update({ self_tracked: true }).in("id", tracked.slice(i, i + 200));
   return { added: fresh.length + revive.length, existing: tracked.length };
 }
 
@@ -246,7 +252,8 @@ export async function addKeywordsAction(trackerId: string, words: string[], tags
   const list = words.map((w) => w.trim()).filter(Boolean).slice(0, 5000);
   if (!list.length) return { ok: false, error: "Type at least one keyword." };
   const r = await upsertKeywords(ctx, trackerId, list, "direct", null, t.self_enabled);
-  if (tags.length) await ctx.admin.from("ort_keywords").update({ tags }).eq("tracker_id", trackerId).in("keyword", list.map(normKw));
+  // in chunks of 100: a long keyword list in one request address is refused ("Bad Request")
+  if (tags.length) { const norm = list.map(normKw); for (let i = 0; i < norm.length; i += 100) await ctx.admin.from("ort_keywords").update({ tags }).eq("tracker_id", trackerId).in("keyword", norm.slice(i, i + 100)); }
   await enqueue(ctx.admin, [{ client_id: ctx.client.id, kind: "ort_keyword_metrics", payload: { tracker_id: trackerId }, idempotency_key: `ort-metrics:${trackerId}:${Date.now()}`, max_attempts: 2, timeout_seconds: 120 }]);
   kick(); revalidatePath(PATH);
   return { ok: true, ...r, message: `${r.added} added${r.existing ? `, ${r.existing} already tracked` : ""}. Their first check happens in the next run.` };

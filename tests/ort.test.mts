@@ -352,3 +352,18 @@ test("'wrong page' compares pages without www, case or a trailing slash", async 
   assert.ok(samePage("https://www.Site.com/services/", "https://site.com/services"));
   assert.ok(!samePage("https://site.com/a", "https://site.com/b"));
 });
+
+test("pagedIn: a long id list goes out in chunks of the given size, each read page by page, rows kept", async () => {
+  const { pagedIn } = await import("@/lib/db/paged");
+  const ids = Array.from({ length: 2178 }, (_, i) => `k${i}`);
+  const seen: number[] = [];
+  const out = await pagedIn<{ id: string }>(ids, async (chunk, from, to) => {
+    seen.push(chunk.length);
+    return { data: chunk.slice(from, to + 1).map((id) => ({ id })), error: null };
+  }, 200);
+  assert.ok(seen.every((n) => n <= 200));
+  assert.equal(out.data.length, 2178);
+  assert.equal(new Set(out.data.map((r) => r.id)).size, 2178);
+  const bad = await pagedIn<{ id: string }>(ids, async () => ({ data: null, error: { message: "Bad Request" } }));
+  assert.ok(bad.error);
+});

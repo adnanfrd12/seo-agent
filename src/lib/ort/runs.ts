@@ -5,7 +5,7 @@ import { budgetBlock, budgetOf } from "@/lib/aiv/pricing";
 import { enqueueWeeklyEmails } from "./jobs-more";
 import { Blocked, enqueue, type Job, type Outcome } from "@/lib/aiv/queue";
 import { appUrl } from "@/lib/app-url";
-import { pagedRows } from "@/lib/db/paged";
+import { pagedIn, pagedRows } from "@/lib/db/paged";
 import { ADOPT_AFTER_MS, GET_AFTER_MS, GET_EVERY_MS, GET_MAX, getOutcome, LIVE_AFTER_MS, LIVE_GIVE_UP_MS, LIVE_MAX, POST_TRIES, postedAt, postOutcome, REPOST_AFTER_MS, runPool } from "./collect-rules";
 import { checkPrice, DEFAULT_RATES, estimateRun, type Estimate, type Priority, type Rates } from "./prices";
 import { provider, type Fetched, type Posted, type PostTask } from "./provider";
@@ -53,11 +53,11 @@ export async function startRun(admin: SupabaseClient, trackerId: string, o: Star
   const pairs = (o.pairs?.length ? all.filter((a) => o.pairs!.some((b) => b.engine === a.engine && b.device === a.device)) : all);
   if (!pairs.length) throw new Blocked("No search engine is ticked for this run.");
   // paged: the API returns at most 1,000 rows a request, and a tracker can hold more keywords than that
-  const { data: kws } = await pagedRows<{ id: string }>((a, b) => {
-    let kq = admin.from("ort_keywords").select("id").eq("tracker_id", t.id).eq("self_tracked", true).is("removed_at", null).is("paused_at", null);
-    if (o.keywordIds?.length) kq = kq.in("id", o.keywordIds);
-    return kq.order("id").range(a, b);
-  });
+  // picked keywords go out 200 ids at a time: thousands of ids in one request address are refused ("Bad Request")
+  const kq = () => admin.from("ort_keywords").select("id").eq("tracker_id", t.id).eq("self_tracked", true).is("removed_at", null).is("paused_at", null);
+  const { data: kws } = o.keywordIds?.length
+    ? await pagedIn<{ id: string }>(o.keywordIds, (c, a, b) => kq().in("id", c).order("id").range(a, b))
+    : await pagedRows<{ id: string }>((a, b) => kq().order("id").range(a, b), 200_000);
   if (!kws?.length) throw new Blocked("This tracker has no keywords to check yet.");
 
   const est = await estimate(admin, t, pairs, kws.length);

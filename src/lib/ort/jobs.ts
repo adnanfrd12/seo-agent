@@ -1,4 +1,5 @@
 import "server-only";
+import { pagedIn, pagedRows } from "@/lib/db/paged";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { adsBatch } from "./words";
 import { DfsError, dfsPostAll } from "@/lib/dataforseo/client";
@@ -38,9 +39,10 @@ export async function keywordMetrics(admin: SupabaseClient, job: Job): Promise<O
   const trackerId = String(job.payload.tracker_id);
   const { data: t } = await admin.from("ort_trackers").select("id, client_id, location_code, language_code, location_name").eq("id", trackerId).maybeSingle();
   if (!t || !t.location_code) return { cost: 0 };
-  const { data: kws } = await admin.from("ort_keywords").select("keyword").eq("tracker_id", trackerId).is("removed_at", null).limit(20000);
+  const { data: kws } = await pagedRows<{ id: string; keyword: string }>((a, b) => admin.from("ort_keywords").select("id, keyword").eq("tracker_id", trackerId).is("removed_at", null).order("id").range(a, b), 200_000);
   const words = [...new Set((kws ?? []).map((k) => k.keyword as string))];
-  const { data: have } = await admin.from("ort_keyword_metrics").select("keyword, fetched_at").eq("client_id", t.client_id).eq("location_code", t.location_code).eq("language_code", t.language_code).in("keyword", words.slice(0, 5000));
+  // keywords go out in chunks of 100: a long list in one request address is refused ("Bad Request")
+  const { data: have } = await pagedIn<{ id: string; keyword: string; fetched_at: string }>(words.slice(0, 5000), (c, a, b) => admin.from("ort_keyword_metrics").select("id, keyword, fetched_at").eq("client_id", t.client_id).eq("location_code", t.location_code).eq("language_code", t.language_code).in("keyword", c).order("id").range(a, b), 100);
   const fresh = new Set((have ?? []).filter((h) => Date.now() - new Date(h.fetched_at).getTime() < 30 * 864e5).map((h) => h.keyword as string));
   const todo = words.filter((w) => !fresh.has(w)).slice(0, 1000);
   if (!todo.length) return { cost: 0 };
@@ -100,7 +102,7 @@ export async function importMerge(admin: SupabaseClient, job: Job): Promise<Outc
     const { data: top_ } = await admin.rpc("ort_top_imports", { p_tracker: t.id, p_source: source, p_top: top });
     const list = ((top_ ?? []) as { keyword: string }[]).map((r) => r.keyword);
     const flag = source === "gsc" ? "gsc_imported" : "bing_imported";
-    const { data: have } = await admin.from("ort_keywords").select("id, keyword, hidden_at, removed_at").eq("tracker_id", t.id).in("keyword", list.length ? list : ["\u0000"]);
+    const { data: have } = await pagedIn<{ id: string; keyword: string; hidden_at: string | null; removed_at: string | null }>(list.length ? list : ["\u0000"], (c, a, b) => admin.from("ort_keywords").select("id, keyword, hidden_at, removed_at").eq("tracker_id", t.id).in("keyword", c).order("id").range(a, b), 100);
     const by = new Map((have ?? []).map((k) => [k.keyword as string, k]));
     const first = !(await admin.from("ort_import_runs").select("id", { head: true, count: "exact" }).eq("tracker_id", t.id).eq("source", source)).count;
     const addNew = (first || t.import_auto_add || auto);

@@ -5,7 +5,7 @@ import { getSession } from "@/lib/analytics/client-context";
 import { budgetOf, type Budget } from "@/lib/aiv/pricing";
 import { dfsConfigured } from "@/lib/dataforseo/client";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { pagedRows } from "@/lib/db/paged";
+import { pagedIn, pagedRows } from "@/lib/db/paged";
 import { estimate, loadRates, trackerPairs, type Pair } from "./runs";
 import { nextRunAt, SCHEDULE_LABEL, type ScheduleFields } from "./schedule";
 
@@ -42,7 +42,7 @@ export async function loadTrackerRows(ctx: OrtContext): Promise<TrackerRow[]> {
   if (!ts?.length) return [];
   const ids = ts.map((t) => t.id);
   const [{ data: kws }, { data: runs }] = await Promise.all([
-    ctx.admin.from("ort_keywords").select("tracker_id, self_tracked, paused_at").in("tracker_id", ids).is("removed_at", null).limit(100000),
+    pagedRows<Row>((a, b) => ctx.admin.from("ort_keywords").select("id, tracker_id, self_tracked, paused_at").in("tracker_id", ids).is("removed_at", null).order("id").range(a, b), 200_000),
     ctx.admin.from("ort_runs").select("id, tracker_id, status, checks_total, checks_done, checks_failed").in("tracker_id", ids).in("status", ["queued", "running"]).neq("trigger", "recheck"),
   ]);
   const rates = await loadRates(ctx.admin);
@@ -76,14 +76,17 @@ export interface KwRow {
 
 /** The keyword list of one tracker with every figure the screen shows, read through the query layer (never summed in the browser). */
 export async function loadKeywordRows(ctx: OrtContext, t: Row, compareDays: number): Promise<KwRow[]> {
-  const { data: kws } = await ctx.admin.from("ort_keywords").select("*").eq("tracker_id", t.id).is("removed_at", null).is("hidden_at", null).limit(100000);
+  // paged: the API returns at most 1,000 rows a request, and a tracker can hold more keywords than that
+  const { data: kws, error: kwErr } = await pagedRows<Row>((a, b) => ctx.admin.from("ort_keywords").select("*").eq("tracker_id", t.id).is("removed_at", null).is("hidden_at", null).order("id").range(a, b), 200_000);
+  if (kwErr) throw new OrtLoadError(`The keywords could not be loaded (${(kwErr as { message?: string }).message ?? "the database did not answer"}). Reload the page to try again.`);
   if (!kws?.length) return [];
   const pairs = trackerPairs(t);
   const [perPair, gsc, bing, seriesRes, metrics, lastChecks] = await Promise.all([
     Promise.all(pairs.map((p) => t.self_enabled ? ctx.admin.rpc("ort_rank_rows", { p_tracker: t.id, p_engine: p.engine, p_device: p.device, p_compare: compareDays }) : Promise.resolve({ data: [] as Row[] }))),
     t.gsc_enabled ? ctx.admin.rpc("ort_import_rows", { p_tracker: t.id, p_source: "gsc", p_compare: compareDays }) : Promise.resolve({ data: [] as Row[] }),
     t.bing_enabled ? ctx.admin.rpc("ort_import_rows", { p_tracker: t.id, p_source: "bing", p_compare: compareDays }) : Promise.resolve({ data: [] as Row[] }),
-    ctx.admin.from("ort_keyword_series").select("keyword_id, series, first_position, best_position").in("keyword_id", kws.map((k) => k.id)).limit(200000),
+    // the ids go out in chunks: thousands of ids in one request address are refused ("Bad Request")
+    pagedIn<Row>(kws.map((k) => k.id as string), (ids, a, b) => ctx.admin.from("ort_keyword_series").select("id, keyword_id, series, first_position, best_position").in("keyword_id", ids).order("id").range(a, b)),
     // volumes of this tracker's place and language only (paged: the API returns at most 1,000 rows a request)
     t.location_code != null ? pagedRows<Row>((a, b) => ctx.admin.from("ort_keyword_metrics").select("keyword, search_volume, location_code").eq("client_id", t.client_id).eq("location_code", t.location_code).eq("language_code", t.language_code).order("keyword").range(a, b)) : Promise.resolve({ data: [] as Row[], error: null }),
     ctx.admin.from("ort_checks").select("keyword_id, engine, device, check_url, possibly_poisoned, status, checked_at").eq("tracker_id", t.id).in("status", ["carried"]).order("checked_at", { ascending: false }).limit(5000),
