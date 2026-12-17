@@ -9,7 +9,7 @@ import { ortContext, OrtSetupError, type OrtContext } from "@/lib/ort/data";
 import { kindKey } from "@/lib/ort/places";
 import { cancelRun, startRun } from "@/lib/ort/runs";
 import { stopRun } from "@/lib/runs/sweep";
-import { nextRunAt, type ScheduleFields } from "@/lib/ort/schedule";
+import { nextRunAt, validTimeZone, type ScheduleFields } from "@/lib/ort/schedule";
 import { Blocked } from "@/lib/aiv/queue";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -76,7 +76,7 @@ const Input = z.object({
   everyDays: z.union([z.literal(0), z.literal(1), z.literal(3), z.literal(7), z.literal(14), z.literal(30)]),
   weekday: z.number().int().min(0).max(6).nullable(), monthDay: z.number().int().min(1).max(31).nullable(),
   windowStart: z.string().regex(/^\d\d:\d\d$/).nullable(), windowEnd: z.string().regex(/^\d\d:\d\d$/).nullable(),
-  timezone: z.string().min(1).max(64),
+  timezone: z.string().min(1).max(64).refine(validTimeZone, "Choose a time zone from the list, such as America/New_York."),
   competitors: z.boolean(), ga: z.boolean(), trending: z.boolean(), emailWeekly: z.boolean(), emailTop10: z.boolean(),
   emailRecipients: z.array(z.string().email()).max(10),
   runNow: z.boolean(),
@@ -110,7 +110,15 @@ export async function saveTrackerAction(raw: TrackerInput): Promise<R<{ id: stri
 
   const existing = v.id ? (await ctx.admin.from("ort_trackers").select("*").eq("id", v.id).eq("client_id", ctx.client.id).is("deleted_at", null).maybeSingle()).data : null;
   if (v.id && !existing) return { ok: false, error: "That tracker no longer exists." };
-  if (existing?.settings_locked_at && v.locationCode !== existing.location_code) return { ok: false, error: "The place is locked after the first run. Duplicate the tracker to follow the same keywords from another place." };
+  if (existing?.settings_locked_at) {
+    // after the first run these settings are part of every stored ranking: changing them would break the history
+    const COPY = "Make a copy of this tracker to change this.";
+    if (v.locationCode !== existing.location_code) return { ok: false, error: `The place is locked after the first run. ${COPY}` };
+    if (v.depth !== Number(existing.depth)) return { ok: false, error: `How deep to read is locked after the first run. ${COPY}` };
+    if (v.languageCode !== existing.language_code) return { ok: false, error: `The language is locked after the first run. ${COPY}` };
+    const had = ((existing.engines ?? []) as { engine: string; device: string }[]);
+    if (existing.self_enabled && v.selfEnabled && had.some((h) => !v.engines.some((e) => e.engine === h.engine && e.device === h.device))) return { ok: false, error: `A search engine and device cannot be removed after the first run. ${COPY}` };
+  }
 
   const sched: ScheduleFields = {
     id: v.id ?? "new", schedule_every_days: v.selfEnabled ? v.everyDays : 0, schedule_weekday: v.weekday, schedule_month_day: v.monthDay, window_start: v.windowStart, window_end: v.windowEnd, timezone: v.timezone,
@@ -137,7 +145,11 @@ export async function saveTrackerAction(raw: TrackerInput): Promise<R<{ id: stri
     if (error || !data) { console.error(error); return { ok: false, error: error?.message?.includes("ort_trackers_") ? "Check the schedule and the sources." : "Couldn't save the tracker. Try again." }; }
     id = data.id;
   }
-  if (v.keywords.length) await upsertKeywords(ctx, id!, v.keywords, "direct", null, v.selfEnabled);
+  if (v.keywords.length) {
+    await upsertKeywords(ctx, id!, v.keywords, "direct", null, v.selfEnabled);
+    // monthly searches for the typed keywords (cached per keyword, place and language: only the missing ones are bought)
+    if (v.locationCode != null) { await enqueue(ctx.admin, [{ client_id: ctx.client.id, kind: "ort_keyword_metrics", payload: { tracker_id: id! }, idempotency_key: `ort-metrics:${id}:${Date.now()}`, max_attempts: 2, timeout_seconds: 120 }]); kick(); }
+  }
   let runId: string | undefined;
   if (v.runNow && v.selfEnabled) {
     try { const r = await startRun(ctx.admin, id!, { trigger: "manual", userId: ctx.user.id }); runId = r.runId; if (r.status === "blocked_by_budget") return { ok: true, id: id!, runId, message: `Saved. ${r.message}` }; kick(); }
