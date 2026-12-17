@@ -346,3 +346,9 @@ test("a window that crosses midnight is its full length, and its after-midnight 
   assert.ok(insideWindow(w, n), n.toISOString());
   assert.ok(n.getTime() >= Date.parse("2026-12-16T22:00:00Z") && n.getTime() < Date.parse("2026-12-17T02:00:00Z"), n.toISOString());
 });
+
+test("'wrong page' compares pages without www, case or a trailing slash", async () => {
+  const { samePage } = await import("../src/lib/ort/recs");
+  assert.ok(samePage("https://www.Site.com/services/", "https://site.com/services"));
+  assert.ok(!samePage("https://site.com/a", "https://site.com/b"));
+});

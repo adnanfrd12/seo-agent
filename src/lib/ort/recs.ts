@@ -18,6 +18,12 @@ export interface Rec { kind: Kind; priority: "high" | "medium" | "low"; gain: nu
 
 const curve = (c: number[], n: number) => c[Math.max(1, Math.min(20, Math.round(n))) - 1] / 100;
 
+/** Two URLs are the same page when host (without www, any case), path (without a trailing slash) and query match. */
+export function samePage(a: string, b: string): boolean {
+  const norm = (u: string) => { try { const x = new URL(/^https?:\/\//i.test(u) ? u : `https://${u}`); return `${x.hostname.toLowerCase().replace(/^www\./, "")}${x.pathname.replace(/\/+$/, "")}${x.search}`; } catch { return u.trim().toLowerCase(); } };
+  return norm(a) === norm(b);
+}
+
 export function recommend(i: RecInput, c: number[] = DEFAULT_CURVE, th: Thresholds = DEFAULT_THRESHOLDS): Rec | null {
   const p = i.pos == null ? null : Math.round(i.pos);
   if (p != null && p <= 3) return null;                                           // holding the top 3: no recommendation
@@ -28,7 +34,7 @@ export function recommend(i: RecInput, c: number[] = DEFAULT_CURVE, th: Threshol
   const done = (kind: Kind, gain: number | null, pending = false): Rec => ({ kind, gain, basis: gain == null ? null : basis, priority: gain == null ? "low" : gain >= th.priority_high ? "high" : gain >= th.priority_medium ? "medium" : "low", pending });
 
   const self = i.source === "self";
-  if (self && p != null && p >= 4 && i.targetUrl && i.rankedUrls.length >= 2 && i.rankedUrls.slice(-2).every((u) => u !== i.targetUrl)) return done("wrong_page", gainOf(curve(c, Math.max(1, p - 3)) - curve(c, p)));
+  if (self && p != null && p >= 4 && i.targetUrl && i.rankedUrls.length >= 2 && i.rankedUrls.slice(-2).every((u) => samePage(u, i.targetUrl!) === false)) return done("wrong_page", gainOf(curve(c, Math.max(1, p - 3)) - curve(c, p)));
   if (self && p != null && p >= 4 && i.switches30 >= 2) return done("two_pages", gainOf(curve(c, Math.max(1, p - 2)) - curve(c, p)));
   const dropped = !i.carried && i.old != null && (p == null || p - Math.round(i.old) >= th.drop_places);
   if (dropped) return done("dropped", gainOf(curve(c, Math.round(i.old!)) - (p == null ? 0 : curve(c, p))), self && i.nextAgrees !== true);
