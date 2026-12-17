@@ -79,10 +79,18 @@ export async function trendingSiteJob(admin: SupabaseClient, job: Job): Promise<
   if (!t || !t.trending_enabled) return { cost: 0 };
   for (const [source, on] of [["gsc", t.gsc_enabled], ["bing", t.bing_enabled]] as const) {
     if (!on) continue;
-    const { data } = await admin.rpc("ort_rising_imports", { p_tracker: t.id, p_source: source });
-    const rows = ((data ?? []) as { keyword: string; impressions: number; prev_impressions: number; clicks: number; avg_pos: number | null; growth: number | null }[]).slice(0, 20);
+    // every search of the last 28 days with at least 5 impressions (up to 1,000), each marked rising or not; the page filters them.
+    // Falls back to the older top-20 rising list while the new function is missing.
+    type SiteRow = { keyword: string; impressions: number; prev_impressions: number; clicks: number; avg_pos: number | null; growth: number | null; rising?: boolean };
+    let { data, error } = await admin.rpc("ort_site_searches", { p_tracker: t.id, p_source: source, p_min_impressions: 5, p_limit: 1000 });
+    if (error) ({ data, error } = await admin.rpc("ort_rising_imports", { p_tracker: t.id, p_source: source }));
+    if (error) throw new Error(`Couldn't read the ${source === "gsc" ? "Search Console" : "Bing"} searches: ${error.message}`);
+    const rows = ((data ?? []) as SiteRow[]).slice(0, 1000);
     await admin.from("ort_trending").delete().eq("tracker_id", t.id).eq("kind", "site").eq("source", source);
-    if (rows.length) await admin.from("ort_trending").insert(rows.map((r) => ({ client_id: t.client_id, tracker_id: t.id, kind: "site", keyword: r.keyword, source, growth_pct: r.growth, impressions: r.impressions, prev_impressions: r.prev_impressions, clicks: r.clicks, position: r.avg_pos })));
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error: ie } = await admin.from("ort_trending").insert(rows.slice(i, i + 500).map((r) => ({ client_id: t.client_id, tracker_id: t.id, kind: "site", keyword: r.keyword, source, growth_pct: r.growth, impressions: r.impressions, prev_impressions: r.prev_impressions, clicks: r.clicks, position: r.avg_pos, rising: r.rising ?? true })));
+      if (ie) throw new Error(`Couldn't store the searches: ${ie.message}`);
+    }
   }
   return { cost: 0 };
 }

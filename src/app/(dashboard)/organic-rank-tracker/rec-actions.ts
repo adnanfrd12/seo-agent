@@ -7,6 +7,8 @@ import { runWorker } from "@/lib/aiv/jobs";
 import { after } from "next/server";
 import { ortContext } from "@/lib/ort/data";
 import { pagesFor } from "@/lib/ort/jobs-more";
+import { addToLatestRun } from "@/lib/ort/runs";
+import { pagedIn } from "@/lib/db/paged";
 import { revalidatePath } from "@/lib/revalidate";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -113,25 +115,44 @@ export async function markRecAction(id: string, done: boolean): Promise<{ ok: tr
   } catch (e) { return fail(e); }
 }
 
-export async function addTrendingAction(trackerId: string, keywords: string[], origin: "trending" | "research"): Promise<{ ok: true; added: number } | Fail> {
+export type AddOrigin = "trending" | "research" | "search_console" | "bing";
+/**
+ * Adds searches to a tracker in bulk. origin says where they came from (shown as a tag in the keyword list). With checkNow,
+ * their rankings are checked straight away as part of the tracker's last run, so that run's list holds them too.
+ */
+export async function addTrendingAction(trackerId: string, keywords: string[], origin: AddOrigin, checkNow = false): Promise<{ ok: true; added: number; message: string } | Fail> {
   try {
     const ctx = await ortContext(); if (!ctx) return { ok: false, error: "No client selected." };
     if (!ctx.canEdit) return { ok: false, error: "Only owners and admins can add keywords." };
     const { data: t } = await ctx.admin.from("ort_trackers").select("id, self_enabled").eq("id", trackerId).eq("client_id", ctx.client.id).is("deleted_at", null).maybeSingle();
     if (!t) return { ok: false, error: "That tracker no longer exists." };
-    const words = [...new Set(keywords.map((k) => k.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean))].slice(0, 500);
+    const words = [...new Set(keywords.map((k) => k.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean))].slice(0, 2000);
     if (!words.length) return { ok: false, error: "Pick at least one keyword." };
     if (!t.self_enabled) await ctx.admin.from("ort_trackers").update({ self_enabled: true }).eq("id", t.id);
-    const { data: have } = await ctx.admin.from("ort_keywords").select("id, keyword, removed_at").eq("tracker_id", t.id).in("keyword", words);
-    const by = new Map((have ?? []).map((h) => [h.keyword as string, h]));
+    // looked up 100 at a time: a long keyword list in one request address is refused ("Bad Request")
+    const { data: have, error: he } = await pagedIn<{ id: string; keyword: string; removed_at: string | null }>(words, (c, a, b) => ctx.admin.from("ort_keywords").select("id, keyword, removed_at").eq("tracker_id", t.id).in("keyword", c).order("id").range(a, b), 100);
+    if (he) return { ok: false, error: "Couldn't read the tracker's keywords. Try again." };
+    const by = new Map(have.map((h) => [h.keyword, h]));
     const fresh = words.filter((w) => !by.has(w));
-    for (let i = 0; i < fresh.length; i += 500) await ctx.admin.from("ort_keywords").insert(fresh.slice(i, i + 500).map((keyword) => ({ client_id: ctx.client.id, tracker_id: t.id, keyword, self_tracked: true, origin, added_by: ctx.user.id })));
-    const back = (have ?? []).map((h) => h.id as string);
-    if (back.length) await ctx.admin.from("ort_keywords").update({ self_tracked: true, removed_at: null, hidden_at: null }).in("id", back);
+    const ids: string[] = [];
+    for (let i = 0; i < fresh.length; i += 500) {
+      const { data: ins, error } = await ctx.admin.from("ort_keywords").insert(fresh.slice(i, i + 500).map((keyword) => ({ client_id: ctx.client.id, tracker_id: t.id, keyword, self_tracked: true, origin, added_by: ctx.user.id }))).select("id");
+      if (error) return { ok: false, error: `Couldn't add the keywords: ${error.message}` };
+      ids.push(...(ins ?? []).map((r) => r.id as string));
+    }
+    const back = have.map((h) => h.id);
+    for (let i = 0; i < back.length; i += 200) await ctx.admin.from("ort_keywords").update({ self_tracked: true, removed_at: null, hidden_at: null }).in("id", back.slice(i, i + 200));
+    ids.push(...back);
     await enqueue(ctx.admin, [{ client_id: ctx.client.id, kind: "ort_keyword_metrics", payload: { tracker_id: t.id }, idempotency_key: `ort-metrics:${t.id}:${Date.now()}`, max_attempts: 2, timeout_seconds: 120 }]);
+    let note = "They are checked on the next run and show \"first check pending\" until then.";
+    if (checkNow) {
+      try { const r = await addToLatestRun(ctx.admin, t.id, ids); if (r.message) note = r.message; }
+      catch (e) { note = `Not checked now: ${e instanceof Error ? e.message : "try Check now in the keyword list"}.`; }
+    }
     kick();
     revalidatePath(`/organic-rank-tracker/${trackerId}`); revalidatePath("/organic-rank-tracker");
-    return { ok: true, added: fresh.length };
+    const n = fresh.length, re = back.length;
+    return { ok: true, added: n, message: `${n.toLocaleString("en-US")} keyword${n === 1 ? "" : "s"} added${re ? `, ${re} already in the tracker` : ""}. ${note}` };
   } catch (e) { return fail(e); }
 }
 
@@ -152,5 +173,27 @@ export async function refreshTrendingAction(trackerId: string): Promise<{ ok: tr
     ]);
     kick();
     return { ok: true, message: "Refreshing. The new searches appear here in a minute." };
+  } catch (e) { return fail(e); }
+}
+
+/** Hides searches from the trending list of one tracker, or brings them back. Hidden searches stay hidden after each daily import. */
+export async function hideSearchesAction(trackerId: string, keywords: string[], hide: boolean): Promise<{ ok: true; message: string } | Fail> {
+  try {
+    const ctx = await ortContext(); if (!ctx) return { ok: false, error: "No client selected." };
+    if (!ctx.canEdit) return { ok: false, error: "Only owners and admins can change this list." };
+    const { data: t } = await ctx.admin.from("ort_trackers").select("id").eq("id", trackerId).eq("client_id", ctx.client.id).is("deleted_at", null).maybeSingle();
+    if (!t) return { ok: false, error: "That tracker no longer exists." };
+    const words = [...new Set(keywords.map((k) => k.trim().toLowerCase()).filter(Boolean))].slice(0, 5000);
+    if (!words.length) return { ok: false, error: "Pick at least one search." };
+    for (let i = 0; i < words.length; i += 100) {
+      const part = words.slice(i, i + 100);
+      const { error } = hide
+        ? await ctx.admin.from("ort_trending_hidden").upsert(part.map((keyword) => ({ client_id: ctx.client.id, tracker_id: t.id, keyword, hidden_by: ctx.user.id })), { onConflict: "tracker_id,keyword", ignoreDuplicates: true })
+        : await ctx.admin.from("ort_trending_hidden").delete().eq("tracker_id", t.id).in("keyword", part);
+      if (error) return { ok: false, error: `Couldn't save it: ${error.message}` };
+    }
+    revalidatePath(`/organic-rank-tracker/${trackerId}`);
+    const n = words.length;
+    return { ok: true, message: hide ? `${n.toLocaleString("en-US")} search${n === 1 ? "" : "es"} hidden. Use Show hidden to bring them back.` : `${n.toLocaleString("en-US")} search${n === 1 ? "" : "es"} back in the list.` };
   } catch (e) { return fail(e); }
 }

@@ -88,6 +88,50 @@ export async function startRun(admin: SupabaseClient, trackerId: string, o: Star
   return { runId: run.id, status: "queued", estimated: est.total, checks: rows.length, reused: false };
 }
 
+/**
+ * Checks newly added keywords as part of the tracker's latest run, so the run's list holds them too. A run still going takes
+ * them in; a finished run is opened again for them (its counts, cost and close step update when they are in). Keywords the run
+ * already holds are skipped. With no run yet, nothing is checked now: the first run takes every keyword.
+ */
+export async function addToLatestRun(admin: SupabaseClient, trackerId: string, keywordIds: string[]): Promise<{ runId: string | null; checks: number; message: string }> {
+  const { data: t } = await admin.from("ort_trackers").select("*").eq("id", trackerId).is("deleted_at", null).maybeSingle();
+  if (!t) throw new Blocked("That tracker no longer exists.");
+  if (!t.self_enabled || !keywordIds.length) return { runId: null, checks: 0, message: "" };
+  const { data: run } = await admin.from("ort_runs").select("id, status, engines, checks_total, ending_cause").eq("tracker_id", t.id).neq("trigger", "recheck")
+    .in("status", ["queued", "running", "done", "failed"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (!run) return { runId: null, checks: 0, message: "They are checked in the first run." };
+  if (run.ending_cause) return { runId: null, checks: 0, message: "The last run is being stopped, so they are checked in the next run." };
+  const pairs = ((run.engines as Pair[] | null)?.length ? (run.engines as Pair[]) : trackerPairs(t));
+  // only keywords the tracker checks itself, not paused, that the run does not hold yet
+  const { data: kws } = await pagedIn<{ id: string }>(keywordIds, (c, a, b) => admin.from("ort_keywords").select("id").eq("tracker_id", t.id).eq("self_tracked", true).is("removed_at", null).is("paused_at", null).in("id", c).order("id").range(a, b));
+  const { data: held } = await pagedIn<{ id: string; keyword_id: string }>(kws.map((k) => k.id), (c, a, b) => admin.from("ort_checks").select("id, keyword_id").eq("run_id", run.id).in("keyword_id", c).order("id").range(a, b));
+  const have = new Set(held.map((h) => h.keyword_id));
+  const todo = kws.filter((k) => !have.has(k.id));
+  if (!todo.length) return { runId: run.id, checks: 0, message: "The last run already holds them." };
+  const est = await estimate(admin, t, pairs, todo.length);
+  const block = budgetBlock(await budgetOf(admin, t.client_id), est.total);
+  if (block) return { runId: null, checks: 0, message: `Not checked now: ${block}` };
+  const rows = todo.flatMap((k) => pairs.map((p) => ({ client_id: t.client_id, run_id: run.id, tracker_id: t.id, keyword_id: k.id, engine: p.engine, device: p.device, status: "pending", attempt: 1 })));
+  let added = 0;
+  for (let i = 0; i < rows.length; i += 1000) {
+    const { data: ins, error } = await admin.from("ort_checks").upsert(rows.slice(i, i + 1000), { onConflict: "run_id,keyword_id,engine,device,attempt", ignoreDuplicates: true }).select("id");
+    if (error) throw new Error(`Couldn't add the checks to the last run: ${error.message}`);
+    added += ins?.length ?? 0;
+  }
+  if (!added) return { runId: run.id, checks: 0, message: "The last run already holds them." };
+  const total = Number(run.checks_total ?? 0) + added;
+  if (run.status === "done" || run.status === "failed") {
+    // open the finished run again: running, with a fresh time limit; it closes again when the new checks are in
+    const { reopenRun } = await import("@/lib/runs/sweep");   // loaded here: the sweep module imports this one
+    await reopenRun(admin, "ort", run.id, { status: "running", checks_total: total, error: null });
+  } else {
+    await admin.from("ort_runs").update({ checks_total: total }).eq("id", run.id);
+  }
+  await queuePosts(admin, run.id, t, t.priority as Priority);
+  const cost = est.total >= 0.1 ? `$${est.total.toFixed(2)}` : `$${est.total.toFixed(3)}`;
+  return { runId: run.id, checks: added, message: `${added.toLocaleString("en-US")} check${added === 1 ? "" : "s"} added to the last run, about ${cost}.` };
+}
+
 /** One serp_post job per search engine and batch of 100 pending checks of a run. The key names the first check of the batch, so a later batch (a second look) never collides with an earlier one. */
 async function queuePosts(admin: SupabaseClient, runId: string, t: Tracker, priority: Priority, attempt = 1, retrySlot?: number) {
   const { data: pend } = await pagedRows<{ id: string; engine: string }>((a, b) => admin.from("ort_checks").select("id, engine").eq("run_id", runId).eq("status", "pending").eq("attempt", attempt).order("id").range(a, b));

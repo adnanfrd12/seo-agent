@@ -114,3 +114,21 @@ test("switching client keeps the page, drops the old client's item and filters",
   assert.equal(samePageForClient("/all-clients"), "/overview");
   assert.equal(samePageForClient("/"), "/overview");
 });
+
+test("keyword filters: contains, leave out, rising, position, clicks, hidden", async () => {
+  const { filterSearches } = await import("@/lib/ort/search-filter");
+  const base: import("@/lib/ort/search-filter").SearchFilter = { has: "", not: "", source: "all", show: "all", posMin: "", posMax: "", clicksMin: "", imprMin: "", hidden: false };
+  const row = (keyword: string, o: Partial<{ source: string; rising: boolean; hidden: boolean; position: number | null; clicks: number; impressions: number }> = {}) =>
+    ({ keyword, source: "gsc", rising: false, hidden: false, position: 10, clicks: 0, impressions: 30, ...o });
+  const rows = [row("kitchen cabinet refacing lorain", { rising: true, position: 25.5 }), row("10x10 kitchen", { position: 5.2, clicks: 3 }), row("cabinet refacing cost", { source: "bing", position: null }), row("amish cabinets", { hidden: true })];
+  const names = (f: Partial<typeof base>, tracked = new Set<string>()) => filterSearches(rows, { ...base, ...f }, tracked).map((r) => r.keyword);
+  assert.deepEqual(names({ has: "refacing" }), ["kitchen cabinet refacing lorain", "cabinet refacing cost"]);
+  assert.deepEqual(names({ has: "refacing, 10x10" }).length, 3);
+  assert.deepEqual(names({ not: "refacing" }), ["10x10 kitchen"]);
+  assert.deepEqual(names({ show: "rising" }), ["kitchen cabinet refacing lorain"]);
+  assert.deepEqual(names({ posMax: "10" }), ["10x10 kitchen"]);
+  assert.deepEqual(names({ clicksMin: "1" }), ["10x10 kitchen"]);
+  assert.deepEqual(names({ source: "bing" }), ["cabinet refacing cost"]);
+  assert.deepEqual(names({ hidden: true }), ["amish cabinets"]);
+  assert.deepEqual(names({ show: "new" }, new Set(["10x10 kitchen"])).includes("10x10 kitchen"), false);
+});

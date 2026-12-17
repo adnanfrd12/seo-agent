@@ -1,5 +1,7 @@
 "use server";
 
+import { pagedRows } from "@/lib/db/paged";
+
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { budgetBlock, budgetOf, recordUsage } from "@/lib/aiv/pricing";
@@ -147,7 +149,8 @@ export async function pickerDataAction(words: string[]): Promise<{ ok: true; tra
     const list = words.map((w) => w.trim().toLowerCase()).filter(Boolean);
     const out: PickerTracker[] = [];
     for (const t of ts ?? []) {
-      const { data: kws } = await ctx.admin.from("ort_keywords").select("keyword, self_tracked, paused_at").eq("tracker_id", t.id).is("removed_at", null).limit(100000);
+      // paged: one request returns at most 1,000 rows, which undercounted big trackers
+      const { data: kws } = await pagedRows<{ keyword: string; self_tracked: boolean; paused_at: string | null }>((a, z) => ctx.admin.from("ort_keywords").select("id, keyword, self_tracked, paused_at").eq("tracker_id", t.id).is("removed_at", null).order("id").range(a, z), 200_000);
       const live = (kws ?? []).filter((k) => k.self_tracked && !k.paused_at);
       const have = new Set((kws ?? []).map((k) => k.keyword as string));
       const holds = list.filter((w) => have.has(w)).length, fresh = list.length - holds;

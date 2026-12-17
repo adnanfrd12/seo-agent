@@ -16,7 +16,9 @@ import "./ort.css";
 
 export interface TableTracker { id: string; domain: string; placeName: string | null; countryCode: string | null; language: string; compare: number; checkCost: number; canEdit: boolean; readOnly?: boolean; gscOn: boolean; bingOn: boolean; gaOn: boolean; selfOn: boolean; timezone: string; depth: number }
 type Col = { key: string; label: string; metric?: string; num?: boolean; hidden?: boolean; fixed?: boolean; value: (r: KwRow) => string | number | null; cell?: (r: KwRow) => React.ReactNode };
-const ORIGIN: Record<string, string> = { direct: "Typed in", research: "Keyword research", search_console: "Search Console", bing: "Bing Webmaster", competitor: "Competitor", trending: "Trending", import: "Import" };
+const ORIGIN: Record<string, string> = { direct: "Added by you", research: "Keyword research", search_console: "Search Console", bing: "Bing Webmaster", competitor: "Competitor", trending: "Google Trends", import: "Import" };
+const ORIGIN_TONE: Record<string, string> = { direct: "", search_console: "ok", bing: "ok", research: "warn", trending: "warn" };
+const posOf = (r: KwRow) => r.series[0]?.pos ?? r.gscPos ?? r.bingPos ?? null;
 const cmpLabel = (d: number) => (d === 1 ? "yesterday" : `${d} days ago`);
 
 function Chg({ now, old, imported }: { now: number | null; old: number | null; imported: boolean }) {
@@ -34,6 +36,9 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
   const toast = useToast();
   const [busy, start] = useTransition();
   const [q, setQ] = useState("");
+  const [origin, setOrigin] = useState("all");
+  const [pos, setPos] = useState({ min: "", max: "", clicks: "" });
+  const [checkNow, setCheckNow] = useState(true);
   const [edit, setEdit] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -72,6 +77,7 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
     { key: "vol", label: "Monthly searches", metric: "vol", num: true, value: (r) => r.volume, cell: (r) => (r.volume != null ? <span title={`Monthly searches in ${r.volumePlace ?? "the tracker's place"}. Source: DataForSEO`}>{r.volume.toLocaleString("en-US")}</span> : <span className="mute">-</span>) },
     { key: "page", label: "Page that ranks", value: (r) => r.page, cell: (r) => (r.page ? <a className="aiv-lk" href={r.page} target="_blank" rel="noreferrer" title={r.page}>{r.page.replace(/^https?:\/\/(www\.)?/, "").slice(0, 38)}</a> : <span className="mute">-</span>) },
     ...(rec ? [{ key: "next", label: "Next step", value: (r: KwRow) => rec[r.id] ?? null, cell: (r: KwRow) => (rec[r.id] ? <span>{rec[r.id]}</span> : <span className="mute">-</span>) } as Col] : []),
+    { key: "origin", label: "Added from", value: (r) => ORIGIN[r.origin] ?? r.origin, cell: (r) => <span className={`aiv-tg ${ORIGIN_TONE[r.origin] ?? ""}`}>{ORIGIN[r.origin] ?? r.origin}</span> },
     { key: "tags", label: "Tags", value: (r) => r.tags.join(", "), cell: (r) => (r.tags.length ? r.tags.map((x) => <span key={x} className="aiv-tg" style={{ marginRight: 4 }}>{x}</span>) : <span className="mute">-</span>) },
     { key: "source", label: "Source", value: (r) => [r.selfTracked && "Checked by us", r.gsc && "Search Console", r.bing && "Bing"].filter(Boolean).join(", "), cell: (r) => <span title={ORIGIN[r.origin] ?? r.origin}>{[r.selfTracked && "Checked by us", r.gsc && "Search Console", r.bing && "Bing"].filter(Boolean).join(", ") || ORIGIN[r.origin]}</span> },
   ], [seriesCols.length, t.compare, t.gscOn, t.bingOn, rec]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -83,7 +89,19 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
 
   const needle = q.trim().toLowerCase();
   const sorted = useMemo(() => {
-    const f = needle ? rows.filter((r) => r.keyword.includes(needle) || r.tags.some((x) => x.toLowerCase().includes(needle))) : rows;
+    // words split by commas match any of them; position and clicks limits drop keywords with no figure
+    const parts = needle.split(",").map((x) => x.trim()).filter(Boolean);
+    const lo = pos.min ? Number(pos.min) : null, hi = pos.max ? Number(pos.max) : null, cl = pos.clicks ? Number(pos.clicks) : null;
+    const f = rows.filter((r) => {
+      if (parts.length && !parts.some((p) => r.keyword.includes(p) || r.tags.some((x) => x.toLowerCase().includes(p)))) return false;
+      if (origin !== "all" && r.origin !== origin) return false;
+      const p = posOf(r);
+      if ((lo != null || hi != null) && p == null) return false;
+      if (lo != null && p! < lo) return false;
+      if (hi != null && p! > hi) return false;
+      if (cl != null && (r.clicks ?? 0) < cl) return false;
+      return true;
+    });
     const col = sort ? cols.find((c) => c.key === sort.key) : null;
     const base = [...f];
     base.sort((a, b) => {
@@ -95,7 +113,7 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
       return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * m;
     });
     return base;
-  }, [rows, needle, sort, cols]);
+  }, [rows, needle, sort, cols, origin, pos]);
   const page = sorted.slice(0, shown);
 
   const measure = useCallback(() => { const el = scroller.current; if (!el) return; setArrows((a) => ({ left: el.scrollLeft > 8 && a.left !== false ? true : el.scrollLeft > 8, right: el.scrollWidth - el.clientWidth - el.scrollLeft > 8 })); }, []);
@@ -122,12 +140,19 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
       <div className="aiv-tb">
         <label style={{ position: "relative", display: "inline-flex" }}>
           <Search className="size-3.5" style={{ position: "absolute", left: 9, top: 10, color: "var(--a-faint)" }} aria-hidden />
-          <input className="aiv-in" style={{ paddingLeft: 28 }} type="search" placeholder="Search keywords" aria-label="Search keywords" value={q} onChange={(e) => { setQ(e.target.value); setShown(50); }} />
+          <input className="aiv-in" style={{ paddingLeft: 28 }} type="search" placeholder="Search keywords, e.g. refacing" aria-label="Search keywords" value={q} onChange={(e) => { setQ(e.target.value); setShown(50); }} />
         </label>
+        <select className="aiv-dd" aria-label="Added from" value={origin} onChange={(e) => { setOrigin(e.target.value); setShown(50); }}>
+          <option value="all">Added from: all</option>
+          {[...new Set(rows.map((r) => r.origin))].map((o) => <option key={o} value={o}>{ORIGIN[o] ?? o}</option>)}
+        </select>
+        <label style={{ display: "inline-flex", gap: 4, alignItems: "center", fontSize: 12 }}>Position<input className="aiv-in" style={{ width: 50 }} inputMode="decimal" aria-label="Position from" value={pos.min} onChange={(e) => { setPos((p) => ({ ...p, min: e.target.value.replace(/[^\d.]/g, "") })); setShown(50); }} />to<input className="aiv-in" style={{ width: 50 }} inputMode="decimal" aria-label="Position to" value={pos.max} onChange={(e) => { setPos((p) => ({ ...p, max: e.target.value.replace(/[^\d.]/g, "") })); setShown(50); }} /></label>
+        {t.gscOn && <label style={{ display: "inline-flex", gap: 4, alignItems: "center", fontSize: 12 }}>Clicks at least<input className="aiv-in" style={{ width: 50 }} inputMode="numeric" aria-label="Clicks at least" value={pos.clicks} onChange={(e) => { setPos((p) => ({ ...p, clicks: e.target.value.replace(/[^\d]/g, "") })); setShown(50); }} /></label>}
+        {(q || origin !== "all" || pos.min || pos.max || pos.clicks) && <button type="button" className="aiv-btn sm" onClick={() => { setQ(""); setOrigin("all"); setPos({ min: "", max: "", clicks: "" }); setShown(50); }}>Clear filters</button>}
         {t.canEdit && !edit && <button type="button" className="aiv-btn sm" onClick={() => setEdit(true)}>Edit keywords</button>}
         {edit && <>
           <button type="button" className="aiv-btn sm pri" onClick={() => setAdd(true)}>Add keywords</button>
-          <button type="button" className="aiv-btn sm" onClick={() => setPicked(new Set(page.map((r) => r.id)))}>Tick all shown</button>
+          <button type="button" className="aiv-btn sm" onClick={() => setPicked(new Set(sorted.map((r) => r.id)))}>Tick all {sorted.length.toLocaleString("en-US")} matching</button>
           <button type="button" className="aiv-btn sm" onClick={() => { setEdit(false); setPicked(new Set()); }}>Done editing</button>
         </>}
         <span className="sp">
@@ -146,7 +171,8 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
           <b>{picked.size} ticked</b>
           <button type="button" className="aiv-btn sm" disabled={busy} onClick={() => act(() => keywordsActionBulk(t.id, ids, "pause"), () => setPicked(new Set()))}>Pause</button>
           <button type="button" className="aiv-btn sm" disabled={busy} onClick={() => act(() => keywordsActionBulk(t.id, ids, "resume"), () => setPicked(new Set()))}>Resume</button>
-          <button type="button" className="aiv-btn sm" disabled={busy} onClick={() => act(() => keywordsActionBulk(t.id, ids, "remove"), () => setPicked(new Set()))}>Remove</button>
+          <button type="button" className="aiv-btn sm" disabled={busy} onClick={() => { if (ids.length < 20 || window.confirm(`Remove ${ids.length.toLocaleString("en-US")} keywords from this tracker? Their history is kept for 30 days.`)) act(() => keywordsActionBulk(t.id, ids, "remove"), () => setPicked(new Set())); }}>Remove</button>
+          <button type="button" className="aiv-btn sm" onClick={() => setPicked(new Set())}>Clear ticks</button>
           {t.selfOn && <button type="button" className="aiv-btn sm" disabled={busy} onClick={() => act(() => checkNowAction(t.id, ids), () => setPicked(new Set()))}>Check now <small>{usd(estimate.perKeyword * picked.size)}</small></button>}
           <button type="button" className="aiv-btn sm" disabled={busy} onClick={() => { const tag = window.prompt("Tag to add to the ticked keywords"); if (tag?.trim()) act(() => keywordsActionBulk(t.id, ids, "tag", tag.trim()), () => setPicked(new Set())); }}>Add tag</button>
         </div>)}
@@ -156,7 +182,7 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
         <div className="ort-scroll" ref={scroller}>
           <table>
             <thead><tr>
-              {edit && <th style={{ width: 32, minWidth: 32, maxWidth: 32 }}><input type="checkbox" className="aiv-cb" aria-label="Tick all keywords shown" checked={page.length > 0 && page.every((r) => picked.has(r.id))} onChange={(e) => setPicked(e.target.checked ? new Set(page.map((r) => r.id)) : new Set())} /></th>}
+              {edit && <th style={{ width: 32, minWidth: 32, maxWidth: 32 }}><input type="checkbox" className="aiv-cb" aria-label="Tick all matching keywords" checked={sorted.length > 0 && sorted.every((r) => picked.has(r.id))} onChange={(e) => setPicked(e.target.checked ? new Set(sorted.map((r) => r.id)) : new Set())} /></th>}
               {visible.map((c) => <th key={c.key} className={c.num ? "n" : undefined} aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"} tabIndex={0}
                 onClick={() => setSort((s) => (s?.key === c.key ? { key: c.key, dir: s.dir === "asc" ? "desc" : "asc" } : { key: c.key, dir: c.key === "keyword" || c.key === "page" ? "asc" : "asc" }))}
                 onKeyDown={(e) => { if (e.key === "Enter") setSort((s) => (s?.key === c.key ? { key: c.key, dir: s.dir === "asc" ? "desc" : "asc" } : { key: c.key, dir: "asc" })); }}>{c.label}{c.metric && <OInfo metric={c.metric} />}</th>)}
@@ -192,9 +218,10 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
       </div>}
       <Dialog open={add} onClose={() => setAdd(false)} title="Add keywords"
         actions={<><button type="button" className="aiv-btn" onClick={() => setAdd(false)}>Cancel</button>
-          <button type="button" className="aiv-btn pri" disabled={busy || !newWords.length} onClick={() => act(() => addKeywordsAction(t.id, newWords), () => { setAdd(false); setAddText(""); })}>Add {fresh.length || ""} keyword{fresh.length === 1 ? "" : "s"}</button></>}>
+          <button type="button" className="aiv-btn pri" disabled={busy || !newWords.length} onClick={() => act(() => addKeywordsAction(t.id, newWords, [], checkNow && t.selfOn), () => { setAdd(false); setAddText(""); })}>Add {fresh.length || ""} keyword{fresh.length === 1 ? "" : "s"}</button></>}>
         <textarea className="aiv-in" style={{ width: "100%", minHeight: 120, padding: 8 }} value={addText} onChange={(e) => setAddText(e.target.value)} placeholder="One keyword per line" aria-label="Keywords to add, one per line" />
-        <p className="aiv-hp">{newWords.length ? <>{fresh.length} new{newWords.length - fresh.length ? `, ${newWords.length - fresh.length} already tracked` : ""}. A run goes from <b>{usd(estimate.perKeyword * rows.filter((r) => r.selfTracked && !r.paused).length)}</b> to <b>{usd(estimate.perKeyword * (rows.filter((r) => r.selfTracked && !r.paused).length + fresh.length))}</b>. Looking up their monthly searches costs about <b>{usd(estimate.volumeCall + fresh.length * 0.00012)}</b> once. No ranking check is charged until the next run.</> : "Type or paste one keyword per line."}</p>
+        <p className="aiv-hp">{newWords.length ? <>{fresh.length} new{newWords.length - fresh.length ? `, ${newWords.length - fresh.length} already tracked` : ""}. A run goes from <b>{usd(estimate.perKeyword * rows.filter((r) => r.selfTracked && !r.paused).length)}</b> to <b>{usd(estimate.perKeyword * (rows.filter((r) => r.selfTracked && !r.paused).length + fresh.length))}</b>. Looking up their monthly searches costs about <b>{usd(estimate.volumeCall + fresh.length * 0.00012)}</b> once. {checkNow && t.selfOn ? <>Checking them now costs about <b>{usd(estimate.perKeyword * fresh.length)}</b>.</> : "No ranking check is charged until the next run."}</> : "Type or paste one keyword per line."}</p>
+        {t.selfOn && <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13 }}><input type="checkbox" className="aiv-cb" checked={checkNow} onChange={(e) => setCheckNow(e.target.checked)} /><span><b>Check their rankings now, as part of the last run</b><br /><small className="mute">The last run&apos;s list then holds them too. Untick to wait for the next run.</small></span></label>}
       </Dialog>
     </div>
   );

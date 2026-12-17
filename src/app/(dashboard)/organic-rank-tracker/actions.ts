@@ -8,7 +8,7 @@ import { runWorker } from "@/lib/aiv/jobs";
 import { revalidatePath } from "@/lib/revalidate";
 import { ortContext, OrtSetupError, type OrtContext } from "@/lib/ort/data";
 import { kindKey } from "@/lib/ort/places";
-import { advanceRun, cancelRun, runCost, startRun } from "@/lib/ort/runs";
+import { addToLatestRun, advanceRun, cancelRun, runCost, startRun } from "@/lib/ort/runs";
 import { LIVE_AFTER_MS, LIVE_GIVE_UP_MS } from "@/lib/ort/collect-rules";
 import { stopRun } from "@/lib/runs/sweep";
 import { nextRunAt, validTimeZone, type ScheduleFields } from "@/lib/ort/schedule";
@@ -246,7 +246,7 @@ async function ownTracker(ctx: OrtContext, id: string) {
   const { data } = await ctx.admin.from("ort_trackers").select("id, self_enabled, depth, priority, resolve_poisoned, recheck_poisoned, engines").eq("id", id).eq("client_id", ctx.client.id).is("deleted_at", null).maybeSingle();
   return data;
 }
-export async function addKeywordsAction(trackerId: string, words: string[], tags: string[] = []): Promise<R<{ added: number; existing: number; message: string }>> {
+export async function addKeywordsAction(trackerId: string, words: string[], tags: string[] = [], checkNow = false): Promise<R<{ added: number; existing: number; message: string }>> {
   const ctx = await editor(); if (isFail(ctx)) return ctx;
   const t = await ownTracker(ctx, trackerId); if (!t) return { ok: false, error: "That tracker no longer exists." };
   const list = words.map((w) => w.trim()).filter(Boolean).slice(0, 5000);
@@ -255,23 +255,41 @@ export async function addKeywordsAction(trackerId: string, words: string[], tags
   // in chunks of 100: a long keyword list in one request address is refused ("Bad Request")
   if (tags.length) { const norm = list.map(normKw); for (let i = 0; i < norm.length; i += 100) await ctx.admin.from("ort_keywords").update({ tags }).eq("tracker_id", trackerId).in("keyword", norm.slice(i, i + 100)); }
   await enqueue(ctx.admin, [{ client_id: ctx.client.id, kind: "ort_keyword_metrics", payload: { tracker_id: trackerId }, idempotency_key: `ort-metrics:${trackerId}:${Date.now()}`, max_attempts: 2, timeout_seconds: 120 }]);
+  let note = "Their first check happens in the next run.";
+  if (checkNow && t.self_enabled) {
+    try {
+      const { data: got } = await pagedIn<{ id: string }>([...new Set(list.map(normKw))], (c, a, b) => ctx.admin.from("ort_keywords").select("id").eq("tracker_id", trackerId).in("keyword", c).order("id").range(a, b), 100);
+      const res = await addToLatestRun(ctx.admin, trackerId, got.map((k) => k.id));
+      if (res.message) note = res.message;
+    } catch (e) { note = `Not checked now: ${e instanceof Error ? e.message : "use Check now"}.`; }
+  }
   kick(); revalidatePath(PATH);
-  return { ok: true, ...r, message: `${r.added} added${r.existing ? `, ${r.existing} already tracked` : ""}. Their first check happens in the next run.` };
+  return { ok: true, ...r, message: `${r.added} added${r.existing ? `, ${r.existing} already tracked` : ""}. ${note}` };
 }
 export async function keywordsActionBulk(trackerId: string, ids: string[], op: "pause" | "resume" | "remove" | "tag", tag?: string): Promise<R<{ message: string }>> {
   const ctx = await editor(); if (isFail(ctx)) return ctx;
   const t = await ownTracker(ctx, trackerId); if (!t) return { ok: false, error: "That tracker no longer exists." };
   if (!ids.length) return { ok: false, error: "Tick at least one keyword." };
   const now = new Date().toISOString();
-  if (op === "pause") await ctx.admin.from("ort_keywords").update({ paused_at: now, paused_by: ctx.user.id }).eq("tracker_id", trackerId).in("id", ids);
-  else if (op === "resume") await ctx.admin.from("ort_keywords").update({ paused_at: null, paused_by: null }).eq("tracker_id", trackerId).in("id", ids);
-  else if (op === "remove") await ctx.admin.from("ort_keywords").update({ removed_at: now }).eq("tracker_id", trackerId).in("id", ids);
-  else if (op === "tag" && tag) {
-    const { data } = await ctx.admin.from("ort_keywords").select("id, tags").eq("tracker_id", trackerId).in("id", ids);
-    for (const k of data ?? []) if (!(k.tags ?? []).includes(tag)) await ctx.admin.from("ort_keywords").update({ tags: [...(k.tags ?? []), tag] }).eq("id", k.id);
+  // 100 ids per request: a long id list in one request address is refused ("Bad Request")
+  const uniq = [...new Set(ids)];
+  for (let i = 0; i < uniq.length; i += 100) {
+    const part = uniq.slice(i, i + 100);
+    let error: { message: string } | null = null;
+    if (op === "pause") ({ error } = await ctx.admin.from("ort_keywords").update({ paused_at: now, paused_by: ctx.user.id }).eq("tracker_id", trackerId).in("id", part));
+    else if (op === "resume") ({ error } = await ctx.admin.from("ort_keywords").update({ paused_at: null, paused_by: null }).eq("tracker_id", trackerId).in("id", part));
+    else if (op === "remove") ({ error } = await ctx.admin.from("ort_keywords").update({ removed_at: now }).eq("tracker_id", trackerId).in("id", part));
+    else if (op === "tag" && tag) {
+      const { data, error: re } = await ctx.admin.from("ort_keywords").select("id, tags").eq("tracker_id", trackerId).in("id", part);
+      error = re;
+      const need = (data ?? []).filter((k) => !((k.tags as string[] | null) ?? []).includes(tag));
+      await Promise.all(need.map((k) => ctx.admin.from("ort_keywords").update({ tags: [...((k.tags as string[] | null) ?? []), tag] }).eq("id", k.id)));
+    }
+    if (error) return { ok: false, error: `Stopped after ${i.toLocaleString("en-US")} keywords: ${error.message}` };
   }
   revalidatePath(PATH);
-  return { ok: true, message: { pause: "Paused. A paused keyword costs nothing.", resume: "Resumed.", remove: "Removed. Its history is kept for 30 days.", tag: "Tag added." }[op] };
+  const n = uniq.length.toLocaleString("en-US");
+  return { ok: true, message: { pause: `${n} paused. A paused keyword costs nothing.`, resume: `${n} resumed.`, remove: `${n} removed. Their history is kept for 30 days.`, tag: `Tag added to ${n}.` }[op] };
 }
 
 /* ---------------------------------------------------------------- competitors */
