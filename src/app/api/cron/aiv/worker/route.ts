@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { closeSnapshots, runWorker } from "@/lib/aiv/jobs";
 import { cronAuthorized } from "@/lib/aiv/secret";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -16,7 +16,13 @@ export async function POST(request: NextRequest) {
   const snapshot = request.nextUrl.searchParams.get("snapshot");
   const snapshotId = snapshot && /^[0-9a-f-]{36}$/i.test(snapshot) ? snapshot : undefined;
   const admin = createAdminClient();
-  const out = await runWorker(admin, 0, { snapshotId, deadline });
-  if (snapshotId) await closeSnapshots(admin, [snapshotId]);
-  return NextResponse.json(out);
+  // answer at once and work after the answer, so the caller letting go never cuts a paid call off
+  after(async () => {
+    try {
+      const out = await runWorker(admin, 0, { snapshotId, deadline });
+      if (snapshotId) await closeSnapshots(admin, [snapshotId]);
+      console.log(JSON.stringify({ at: "aiv-worker", out }));
+    } catch (e) { console.error("[aiv-worker]", e instanceof Error ? e.message : e); }
+  });
+  return NextResponse.json({ accepted: true }, { status: 202 });
 }
