@@ -4,27 +4,37 @@ import { assertBudget, recordSpend } from "@/lib/dataforseo/budget";
 import { dfsPost } from "@/lib/dataforseo/client";
 import { localIdentity, type Identity } from "@/lib/dataforseo/local";
 import { arr, num, obj, str, type Ctx } from "@/lib/dataforseo/research";
+import { coordinate, zoomFor } from "@/lib/rank-tracker/shared";
 import { estimate, gridPoints, metrics, NOT_FOUND, SCAN_WORKERS, type Ranks, type ScanView } from "./shared";
 
 /**
  * Geo-Grid Scans (server): one Google local search (DataForSEO Local Finder, top 20) per grid point around the client's
  * Business Profile, stored with the top 20 businesses at every point so any of them can be viewed later for free.
  */
-export interface TopEntry { title: string; cid: string | null; rank: number; address?: string | null; rating?: number | null; reviews?: number | null }
+export interface TopEntry { title: string; cid: string | null; place_id?: string | null; rank: number; address?: string | null; rating?: number | null; reviews?: number | null }
 export interface ScanPoint { row: number; col: number; lat: number; lng: number; rank: number | null; top: TopEntry[] }
-export interface Target { name: string; cid: string | null }
+export interface Target { name: string; cid: string | null; placeId?: string | null }
 
 const CONCURRENCY = SCAN_WORKERS;
 /** stop starting searches after this (the page action and the cron have 300 s) */
 const TIME_LIMIT_MS = 230_000;
-/** the simulated searcher's location accuracy around each point, meters (DataForSEO minimum is 199.9) */
-const SEARCHER_RADIUS_M = 200;
-
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-/** Rank of a business in one point's results: by Maps CID, else by name. */
+/**
+ * Rank of a business in one point's results. A business with a Google ID is matched by that ID only (CID, then Place
+ * ID): another location of the same brand is never counted as it. Only a competitor typed by name, with no ID known,
+ * is matched by its name.
+ */
 export function rankIn(top: TopEntry[], t: Target): number | null {
-  const hit = (t.cid && top.find((e) => e.cid === t.cid)) || top.find((e) => norm(e.title) === norm(t.name));
+  if (t.cid || t.placeId) {
+    const hit = (t.cid ? top.find((e) => e.cid === t.cid) : undefined) ?? (t.placeId ? top.find((e) => e.place_id === t.placeId) : undefined);
+    return hit ? hit.rank : null;
+  }
+  const hit = t.name ? top.find((e) => norm(e.title) === norm(t.name)) : undefined;
   return hit ? hit.rank : null;
+}
+/** Whether a result is the client's own listing: by its Google IDs only, never by name or website. */
+export function isListing(item: Record<string, unknown>, me: { cid: string | null; placeId: string | null }): boolean {
+  return !!((me.cid && str(item.cid) === me.cid) || (me.placeId && str(item.place_id) === me.placeId));
 }
 export function ranksFor(points: ScanPoint[], size: number, t: Target): Ranks {
   const out: Ranks = Array.from({ length: size }, () => Array<number | null>(size).fill(null));
@@ -64,13 +74,16 @@ export async function runScan(ctx: Ctx, input: {
   const keyword = input.keyword.trim().slice(0, 120);
   if (!keyword) throw new ScanError("Enter a keyword.");
   const self = !input.target;
-  const target: Target = input.target ?? { name: me.name, cid: me.cid };
+  if (self && !me.cid && !me.placeId) throw new ScanError("The business's Google listing ID isn't known, so its rank can't be matched exactly. Reconnect Google Business Profile, then scan again.");
+  const target: Target = input.target ?? { name: me.name, cid: me.cid, placeId: me.placeId };
   const pts = gridPoints(me.lat, me.lng, input.size, input.radiusMiles);
+  // Local Finder takes "latitude,longitude,zoom" (4z-18z): the zoom at which every point's map still reaches the business
+  const zoom = zoomFor(pts, { lat: me.lat, lng: me.lng }, "finder");
   await assertBudget(ctx.admin, ctx.clientId, estimate(input.size), ctx.source);
 
   let cost = 0, failed = 0;
   const points: ScanPoint[] = [];
-  const isMe = (i: Record<string, unknown>) => (me.cid && str(i.cid) === me.cid) || (me.placeId && str(i.place_id) === me.placeId) || (me.domain && (str(i.domain) ?? "").replace(/^www\./, "") === me.domain);
+  const isMe = (i: Record<string, unknown>) => isListing(i, me);
   const started = Date.now();
   let next = 0, skipped = 0;
   // a pool of workers: each takes the next point as soon as its last search returns (Local Finder calls take
@@ -83,7 +96,7 @@ export async function runScan(ctx: Ctx, input: {
       try {
         // Local Finder (Google's full "more places" list) for a searcher standing at the point: always the top 20.
         // (Maps search with a zoom only lists what fits in its map window: 0-5 results per point at 15z.)
-        r = await dfsPost(ctx.clientId, "/serp/google/local_finder/live/advanced", { keyword, location_coordinate: `${p.lat},${p.lng},${SEARCHER_RADIUS_M}`, language_code: "en", depth: 20 });
+        r = await dfsPost(ctx.clientId, "/serp/google/local_finder/live/advanced", { keyword, location_coordinate: coordinate("finder", p.lat, p.lng, zoom), language_code: "en", depth: 20 });
       } catch { failed++; }
       cost += r?.cost ?? 0;
       // organic listings only: sponsored ones (is_paid) take positions in the list but aren't map rankings,
@@ -93,6 +106,7 @@ export async function runScan(ctx: Ctx, input: {
         title: String(x.title ?? ""),
         // the client's own listing is tagged with its CID even when DataForSEO matched it by place id or website
         cid: str(x.cid) ?? (self && isMe(x) ? me.cid : null),
+        place_id: str(x.place_id),
         rank: k + 1,
         address: str(x.address) ?? addressOf(x.description),
         rating: num(obj(x.rating).value),

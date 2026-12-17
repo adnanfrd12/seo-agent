@@ -60,3 +60,35 @@ test("organic results only, and the address read from a Local Finder description
   assert.equal(addressOf("Open 24 hours"), null);
   assert.equal(addressOf(null), null);
 });
+
+test("Local Finder coordinates: \"latitude,longitude,zoom\" with a zoom that reaches the business from every point", async () => {
+  const { coordinate, zoomFor, distanceM } = await import("@/lib/rank-tracker/shared");
+  const COORD = /^-?\d+(\.\d+)?,-?\d+(\.\d+)?,\d{1,2}z$/;
+  for (const [size, miles] of [[5, 1], [9, 5], [13, 10], [13, 25]] as const) {
+    const pts = gridPoints(29.76, -95.37, size, miles);
+    const z = zoomFor(pts, { lat: 29.76, lng: -95.37 }, "finder");
+    assert.ok(z >= 4 && z <= 18);
+    const far = Math.max(...pts.map((p) => distanceM(p, { lat: 29.76, lng: -95.37 })));
+    if (z > 4) assert.ok((156543.03392 * Math.cos((29.76 * Math.PI) / 180) / 2 ** z) * 300 >= far, `${size}x${size} ${miles} mi at ${z}z`);
+    for (const p of pts) assert.match(coordinate("finder", p.lat, p.lng, z), COORD);
+  }
+});
+
+test("the business is matched by its Google ID only: another location with the same name is not the client", async () => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL ??= "https://example.supabase.co";
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??= "x";
+  process.env.SUPABASE_SERVICE_ROLE_KEY ??= "x";
+  const { isListing, rankIn } = await import("@/lib/geogrid/run");
+  const top = [
+    { title: "Acme Roofing", cid: "111", place_id: "P1", rank: 1 },
+    { title: "Acme Roofing", cid: "222", place_id: "P2", rank: 2 },
+  ];
+  assert.equal(rankIn(top, { name: "Acme Roofing", cid: "222" }), 2);
+  assert.equal(rankIn(top, { name: "Acme Roofing", cid: "999" }), null, "same name, another CID: not found");
+  assert.equal(rankIn(top, { name: "Acme Roofing", cid: null, placeId: "P2" }), 2);
+  // a competitor typed by name only (no ID known) is matched by its name
+  assert.equal(rankIn(top, { name: "acme roofing", cid: null }), 1);
+  const me = { cid: "222", placeId: null };
+  assert.equal(isListing({ cid: "222" }, me), true);
+  assert.equal(isListing({ cid: "111", domain: "acmeroofing.com", title: "Acme Roofing" }, me), false, "same website, another CID: not the client");
+});
