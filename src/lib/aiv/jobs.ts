@@ -435,9 +435,10 @@ export async function closeNeverStarted(admin: SupabaseClient) {
 export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: { concurrency?: number; snapshotId?: string; deadline?: number } = {}) {
   const worker = `w-${randomUUID().slice(0, 8)}`;
   // with an absolute deadline (the routes and the tick pass the end of their own function) a job is claimed only when the
-  // slowest answer can still finish; older callers pass a budget and keep the old rule (claim until 70% of it is used)
+  // slowest answer can still finish;
   const deadline = opts.deadline ?? Date.now() + budgetMs;
-  const stopAt = opts.deadline ? opts.deadline - CLAIM_MARGIN_MS : Date.now() + budgetMs * 0.7;
+  // without one (older callers such as the organic tracker's kicks) the same margin applies inside the budget, capped at 60% of it
+  const stopAt = opts.deadline ? opts.deadline - CLAIM_MARGIN_MS : deadline - Math.min(CLAIM_MARGIN_MS, budgetMs * 0.6);
   const touched: string[] = [];
   let ran = 0;
   while (Date.now() < stopAt) {

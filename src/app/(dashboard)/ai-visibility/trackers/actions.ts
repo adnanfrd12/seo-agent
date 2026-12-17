@@ -1,15 +1,16 @@
 "use server";
 
-import { after } from "next/server";
 import { z } from "zod";
 import { revalidatePath } from "@/lib/revalidate";
 import { aivContext, SetupError, type AivContext } from "@/lib/aiv/context";
 import { stopRun } from "@/lib/runs/sweep";
-import { closeSnapshots, openSnapshot, runWorker } from "@/lib/aiv/jobs";
+import { closeSnapshots, openSnapshot } from "@/lib/aiv/jobs";
+import { kickWorker } from "@/lib/aiv/kick";
 import { budgetBlock } from "@/lib/aiv/pricing";
+import { applyRerun, previewRerun } from "@/lib/aiv/rerun";
+import { nextSlot, scheduleOf, validTz, type Schedule } from "@/lib/aiv/schedule";
 import { costOf } from "@/lib/aiv/trackers";
 import { ENGINE, usd } from "@/lib/aiv/engines";
-import { createAdminClient } from "@/lib/supabase/admin";
 
 type Fail = { ok: false; error: string };
 type R<T = object> = ({ ok: true } & T) | Fail;
@@ -36,12 +37,17 @@ function fail(e: unknown): Fail {
 }
 const isFail = (x: unknown): x is Fail => !!x && typeof x === "object" && (x as Fail).ok === false;
 
-/** Drains the queue for this run in the background of the request, so the run starts at once (the clock picks up the rest). */
+/**
+ * Starts a worker for this run on the worker route (its own 300 second limit), so the run starts at once without running paid
+ * calls inside this page's request. At most one start per run every 30 seconds from one server; the every-minute tick does the rest.
+ */
+const lastKick = new Map<string, number>();
 function kick(snapshotId: string) {
-  after(async () => {
-    const admin = createAdminClient();
-    await runWorker(admin, 250_000, { snapshotId }).catch((e) => console.error("aiv-kick", e instanceof Error ? e.message : e));
-  });
+  const last = lastKick.get(snapshotId) ?? 0;
+  if (Date.now() - last < 30_000) return;
+  lastKick.set(snapshotId, Date.now());
+  if (lastKick.size > 500) lastKick.clear();
+  kickWorker({ snapshotId });
 }
 
 /* ------------------------------------------------------------------ save */
@@ -55,7 +61,16 @@ const Input = z.object({
   location: z.string().trim().max(120),
   language: z.string().trim().min(2).max(8),
   engines: z.array(z.string()).max(20),
+  /** kept for older screens: every N days, or null for Once (used when `schedule` is missing) */
   days: z.number().int().min(1).max(30).nullable(),
+  schedule: z.object({
+    kind: z.enum(["once", "days", "weekly", "monthly"]),
+    everyDays: z.number().int().min(1).max(90).nullable(),
+    weekday: z.number().int().min(0).max(6).nullable(),
+    dayOfMonth: z.number().int().min(1).max(31).nullable(),
+    hour: z.number().int().min(0).max(23).nullable(),
+    tz: z.string().trim().max(64),
+  }).optional(),
   runNow: z.boolean(),
 });
 export type TrackerInput = z.infer<typeof Input>;
@@ -74,20 +89,28 @@ export async function saveTrackerAction(raw: TrackerInput): Promise<R<{ id: stri
   if (!engines.length) return { ok: false, error: "Tick at least one engine." };
   const { admin, client, brand, user } = ctx;
   try {
+    const sched = scheduleFromInput(v, client.timezone || "UTC");
+    if (sched.kind === "days" && !sched.everyDays) return { ok: false, error: "Pick how many days between runs." };
+    if (sched.kind === "weekly" && sched.weekday == null) return { ok: false, error: "Pick the day of the week." };
+    if (sched.kind === "monthly" && !sched.dayOfMonth) return { ok: false, error: "Pick the day of the month." };
     const row = {
       client_id: client.id, brand_id: brand.id, name: v.name || null, brand_variants: dedupe(v.names), country: v.country.toUpperCase(), location: v.location || null,
-      language: v.language.toLowerCase(), engines, rerun_every_days: v.days,
+      language: v.language.toLowerCase(), engines, ...scheduleColumns(sched),
     };
     let id = v.id;
+    // the first slot of the schedule after now, in the tracker's time zone (a run started now by "Run once now" never moves it)
+    const first = nextSlot(sched, new Date(), sched.kind === "days" ? new Date() : null);
     if (id) {
-      const { data: had } = await admin.from("aiv_trackers").select("id, rerun_every_days, next_run_at").eq("id", id).eq("brand_id", brand.id).is("deleted_at", null).maybeSingle();
+      const { data: had } = await admin.from("aiv_trackers").select(`id, next_run_at, ${SCHED}`).eq("id", id).eq("brand_id", brand.id).is("deleted_at", null).maybeSingle();
       if (!had) return { ok: false, error: "That tracker no longer exists." };
-      // a changed interval counts from now; Once clears the schedule
-      const next = v.days == null ? null : had.rerun_every_days === v.days && had.next_run_at ? had.next_run_at : new Date(Date.now() + v.days * 864e5).toISOString();
+      // an unchanged schedule keeps its next slot; a changed one counts from now; Once clears it
+      const before = scheduleOf(had, client.timezone || "UTC");
+      const same = JSON.stringify(before) === JSON.stringify(sched);
+      const next = sched.kind === "once" ? null : same && had.next_run_at ? had.next_run_at : first?.toISOString() ?? null;
       const { error } = await admin.from("aiv_trackers").update({ ...row, next_run_at: next }).eq("id", id);
       if (error) throw error;
     } else {
-      const next = v.days == null || v.runNow ? null : new Date(Date.now() + v.days * 864e5).toISOString();
+      const next = sched.kind === "once" ? null : first?.toISOString() ?? null;
       const { data, error } = await admin.from("aiv_trackers").insert({ ...row, next_run_at: next, created_by: user?.id ?? null }).select("id").single();
       if (error || !data) throw error ?? new Error("Couldn't save the tracker.");
       id = data.id as string;
@@ -104,6 +127,26 @@ export async function saveTrackerAction(raw: TrackerInput): Promise<R<{ id: stri
   } catch (e) {
     return fail(e);
   }
+}
+
+const SCHED = "rerun_every_days, schedule_kind, schedule_weekday, schedule_day_of_month, run_hour, schedule_tz";
+
+/** The schedule a form sent; older screens send only `days` (every N days, or Once). */
+function scheduleFromInput(v: TrackerInput, clientTz: string): Schedule {
+  const tz = validTz(v.schedule?.tz) ?? validTz(clientTz) ?? "UTC";
+  if (!v.schedule) return v.days ? { kind: "days", everyDays: v.days, weekday: null, dayOfMonth: null, hour: 9, tz } : { kind: "once", everyDays: null, weekday: null, dayOfMonth: null, hour: null, tz };
+  const s = v.schedule;
+  return {
+    kind: s.kind, everyDays: s.kind === "days" ? s.everyDays : null, weekday: s.kind === "weekly" ? s.weekday : null,
+    dayOfMonth: s.kind === "monthly" ? s.dayOfMonth : null, hour: s.kind === "once" ? null : s.hour ?? 9, tz,
+  };
+}
+/** The columns a schedule is stored in. rerun_every_days stays filled for every-N-days and weekly (7), so older code still runs them. */
+function scheduleColumns(s: Schedule) {
+  return {
+    schedule_kind: s.kind, rerun_every_days: s.kind === "days" ? s.everyDays : s.kind === "weekly" ? 7 : null,
+    schedule_weekday: s.weekday, schedule_day_of_month: s.dayOfMonth, run_hour: s.hour, schedule_tz: s.tz,
+  };
 }
 
 /** Makes the tracker's active prompts exactly `texts`: new lines are added (or restored), removed lines are archived. */
@@ -241,12 +284,13 @@ export async function cancelRunAction(snapshotId: string): Promise<R<{ message: 
 export async function toggleTrackerAction(trackerId: string): Promise<R<{ message: string; status: "active" | "paused" }>> {
   if (!uuid.safeParse(trackerId).success) return { ok: false, error: "Unknown tracker." };
   const ctx = await editor(); if (isFail(ctx)) return ctx;
-  const { data: t } = await ctx.admin.from("aiv_trackers").select("status, rerun_every_days, next_run_at").eq("id", trackerId).eq("brand_id", ctx.brand.id).is("deleted_at", null).maybeSingle();
+  const { data: t } = await ctx.admin.from("aiv_trackers").select(`status, next_run_at, ${SCHED}`).eq("id", trackerId).eq("brand_id", ctx.brand.id).is("deleted_at", null).maybeSingle();
   if (!t) return { ok: false, error: "That tracker no longer exists." };
   const status = t.status === "active" ? "paused" : "active";
-  // resuming a scheduled tracker whose run time passed while paused runs it at the next tick
+  // resuming a scheduled tracker with no next slot sets the next one (a slot missed while paused runs at the next tick)
   const patch: Record<string, unknown> = { status };
-  if (status === "active" && t.rerun_every_days && !t.next_run_at) patch.next_run_at = new Date().toISOString();
+  const sched = scheduleOf(t, ctx.client.timezone || "UTC");
+  if (status === "active" && sched.kind !== "once" && !t.next_run_at) patch.next_run_at = nextSlot(sched, new Date(), new Date())?.toISOString() ?? null;
   const { error } = await ctx.admin.from("aiv_trackers").update(patch).eq("id", trackerId);
   if (error) return fail(error);
   revalidatePath(PATH);
@@ -257,7 +301,7 @@ export async function duplicateTrackerAction(trackerId: string): Promise<R<{ id:
   if (!uuid.safeParse(trackerId).success) return { ok: false, error: "Unknown tracker." };
   const ctx = await editor(); if (isFail(ctx)) return ctx;
   const { admin, brand, user, client } = ctx;
-  const { data: t } = await admin.from("aiv_trackers").select("name, brand_variants, country, location, language, engines, rerun_every_days").eq("id", trackerId).eq("brand_id", brand.id).is("deleted_at", null).maybeSingle();
+  const { data: t } = await admin.from("aiv_trackers").select(`name, brand_variants, country, location, language, engines, ${SCHED}`).eq("id", trackerId).eq("brand_id", brand.id).is("deleted_at", null).maybeSingle();
   if (!t) return { ok: false, error: "That tracker no longer exists." };
   // a copy starts paused, so it never runs (or costs) before someone reviews it
   const { data: made, error } = await admin.from("aiv_trackers").insert({ ...t, name: `${t.name || "Tracker"} (copy)`, client_id: client.id, brand_id: brand.id, status: "paused", next_run_at: null, created_by: user?.id ?? null }).select("id").single();
@@ -290,24 +334,49 @@ export async function deleteTrackerAction(trackerId: string): Promise<R<{ messag
 export async function retryFailedAction(snapshotId: string): Promise<R<{ message: string }>> {
   if (!uuid.safeParse(snapshotId).success) return { ok: false, error: "Unknown run." };
   const ctx = await editor(); if (isFail(ctx)) return ctx;
-  const { admin, client } = ctx;
   try {
-    const { data: snap } = await admin.from("aiv_snapshots").select("id").eq("id", snapshotId).eq("client_id", client.id).maybeSingle();
-    if (!snap) return { ok: false, error: "That run no longer exists." };
-    const { data: bad } = await admin.from("aiv_jobs").select("id, engine, last_error").eq("snapshot_id", snapshotId).eq("kind", "tracker_answer").in("status", ["dead", "failed"]).limit(5000);
-    const ids = (bad ?? []).filter((j) => !/^Stopped by /.test(j.last_error ?? "")).map((j) => j.id as string);
-    if (!ids.length) return { ok: false, error: "No failed answers to retry in this run." };
-    const price = (bad ?? []).filter((j) => ids.includes(j.id as string)).reduce((s, j) => s + (ctx.engines.find((e) => e.key === j.engine)?.price ?? 0), 0);
-    const block = budgetBlock(ctx.budget, price);
-    if (block) return { ok: false, error: block };
-    const now = new Date().toISOString();
-    for (let i = 0; i < ids.length; i += 500) {
-      await admin.from("aiv_jobs").update({ status: "queued", attempts: 0, run_after: now, last_error: null, finished_at: null }).in("id", ids.slice(i, i + 500));
-    }
-    await admin.from("aiv_snapshots").update({ finished_at: null }).eq("id", snapshotId);
+    const { data: js } = await ctx.admin.from("aiv_jobs").select("engine").eq("snapshot_id", snapshotId).eq("kind", "tracker_answer").in("status", ["dead", "failed"]).limit(1000);
+    const engines = [...new Set((js ?? []).map((j) => j.engine as string).filter(Boolean))];
+    if (!engines.length) return { ok: false, error: "No failed answers to retry in this run." };
+    const r = await applyRerun(ctx, snapshotId, engines, "failed");
+    if (!r.ok) return r;
     kick(snapshotId);
-    revalidatePath(PATH);
-    return { ok: true, message: `${ids.length.toLocaleString("en-US")} failed answer${ids.length === 1 ? "" : "s"} queued again, about ${usd(price)}.` };
+    revalidatePath(PATH); revalidatePath("/ai-visibility");
+    return { ok: true, message: r.message };
+  } catch (e) { return fail(e); }
+}
+
+/* ------------------------------------------------------------------ rerun by engine */
+
+const RerunInput = z.object({ snapshotId: uuid, engines: z.array(z.string().max(40)).min(1).max(20), mode: z.enum(["failed", "all"]) });
+
+/** What a rerun would ask again and its price; nothing changes. */
+export async function rerunPreviewAction(raw: { snapshotId: string; engines: string[]; mode: "failed" | "all" }): Promise<R<{ answers: number; cost: number; perEngine: { engine: string; name: string; answers: number }[]; skipped: { engine: string; reason: string }[]; costText: string }>> {
+  const p = RerunInput.safeParse(raw);
+  if (!p.success) return { ok: false, error: "Pick at least one engine." };
+  const ctx = await editor(); if (isFail(ctx)) return ctx;
+  try {
+    const r = await previewRerun(ctx, p.data.snapshotId, p.data.engines, p.data.mode);
+    if (!r.ok) return r;
+    return { ok: true, answers: r.answers, cost: r.cost, perEngine: r.perEngine, skipped: r.skipped.map((x) => ({ engine: ENGINE[x.engine]?.name ?? x.engine, reason: x.reason })), costText: usd(r.cost) };
+  } catch (e) { return fail(e); }
+}
+
+/**
+ * Rerun on the same run: the picked engines' answers go back in the queue (only the failed and missing ones, or all of them),
+ * the run reopens with a fresh time limit and a worker starts. The report fills in as answers come back.
+ */
+export async function rerunAction(raw: { snapshotId: string; engines: string[]; mode: "failed" | "all" }): Promise<R<{ message: string }>> {
+  const p = RerunInput.safeParse(raw);
+  if (!p.success) return { ok: false, error: "Pick at least one engine." };
+  const ctx = await editor(); if (isFail(ctx)) return ctx;
+  try {
+    const r = await applyRerun(ctx, p.data.snapshotId, p.data.engines, p.data.mode);
+    if (!r.ok) return r;
+    lastKick.delete(p.data.snapshotId);
+    kick(p.data.snapshotId);
+    revalidatePath(PATH); revalidatePath("/ai-visibility");
+    return { ok: true, message: r.message };
   } catch (e) { return fail(e); }
 }
 

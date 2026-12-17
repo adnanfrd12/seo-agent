@@ -4,7 +4,12 @@ import { runScore, weightsFor } from "./engines";
  * The report's numbers (brief section 5), as pure functions over the stored rows. The page loads the rows once
  * for the filters in force and every section reads from the same results, so the numbers always agree.
  */
-export interface RunRow { id: string; prompt_id: string; engine: string; run_at: string; batch_id: string; detected: boolean; mention_count: number; position: number | null; in_top3: boolean; owned_citation: boolean; sentiment: "positive" | "neutral" | "negative" | null; searched: boolean; cost: number }
+export interface RunRow { id: string; prompt_id: string; engine: string; run_at: string; batch_id: string; detected: boolean; mention_count: number; position: number | null; in_top3: boolean; owned_citation: boolean; sentiment: "positive" | "neutral" | "negative" | null; searched: boolean; cost: number;
+  /** answered (the default), not_shown (Google showed no AI answer) or failed: only answered rows are in any denominator */
+  outcome?: "answered" | "not_shown" | "failed" }
+
+/** The rows every number counts: answered ones. A "not shown" Google search or a failed answer is never "brand not named". */
+export const counted = <T extends { outcome?: string | null }>(runs: T[]): T[] => runs.filter((r) => (r.outcome ?? "answered") === "answered");
 export interface BrandRow { run_id: string; brand_name: string; domain: string | null; position: number; mention_count: number; is_own: boolean; sentiment: "positive" | "neutral" | "negative" | null }
 export interface CiteRow { run_id: string; url: string; canonical_url: string; domain: string; title: string | null; is_owned: boolean; near_brand_mention: boolean }
 export interface FanRow { run_id: string; query: string; probed_domain: string | null }
@@ -18,7 +23,8 @@ export interface Kpis {
 }
 
 /** Visibility score: each engine's average run score, weighted by the engine weights renormalised over the engines present. */
-export function visibilityScore(runs: RunRow[], weights?: Record<string, number>): number {
+export function visibilityScore(all: RunRow[], weights?: Record<string, number>): number {
+  const runs = counted(all);
   if (!runs.length) return 0;
   const by = new Map<string, number[]>();
   for (const r of runs) { const l = by.get(r.engine) ?? []; l.push(runScore(r.detected ? r.position : null)); by.set(r.engine, l); }
@@ -29,7 +35,8 @@ export function visibilityScore(runs: RunRow[], weights?: Record<string, number>
 }
 
 /** All ten KPIs for a set of runs; `latest` is the most recent snapshot's runs (batch) for "Latest position". */
-export function kpis(runs: RunRow[], brands: BrandRow[], cites: CiteRow[], weights?: Record<string, number>): Kpis {
+export function kpis(all: RunRow[], brands: BrandRow[], cites: CiteRow[], weights?: Record<string, number>): Kpis {
+  const runs = counted(all);
   const ids = new Set(runs.map((r) => r.id));
   const bs = brands.filter((b) => ids.has(b.run_id));
   const detected = runs.filter((r) => r.detected);
@@ -78,7 +85,8 @@ export function dayList(from: string, to: string): string[] {
 export interface BrandStat { name: string; domain: string | null; isOwn: boolean; mentions: number; runs: number; visibility: number; top3: number; position: number | null; latest: number | null; sov: number; citations: number; sentiment: number | null }
 
 /** Per brand: the share of runs naming it, how high, mentions and share of voice, over the same runs as the KPIs. */
-export function brandStats(runs: RunRow[], brands: BrandRow[], cites: CiteRow[], ownName: string): BrandStat[] {
+export function brandStats(all: RunRow[], brands: BrandRow[], cites: CiteRow[], ownName: string): BrandStat[] {
+  const runs = counted(all);
   const ids = new Set(runs.map((r) => r.id));
   const total = runs.length;
   const allMentions = brands.filter((b) => ids.has(b.run_id)).reduce((s, b) => s + b.mention_count, 0);
