@@ -14,7 +14,7 @@ import { OInfo } from "./oinfo";
 import { RankChart, Trend } from "./rank-chart";
 import "./ort.css";
 
-export interface TableTracker { id: string; domain: string; placeName: string | null; countryCode: string | null; language: string; compare: number; checkCost: number; canEdit: boolean; readOnly?: boolean; gscOn: boolean; bingOn: boolean; gaOn: boolean; selfOn: boolean; timezone: string }
+export interface TableTracker { id: string; domain: string; placeName: string | null; countryCode: string | null; language: string; compare: number; checkCost: number; canEdit: boolean; readOnly?: boolean; gscOn: boolean; bingOn: boolean; gaOn: boolean; selfOn: boolean; timezone: string; depth: number }
 type Col = { key: string; label: string; metric?: string; num?: boolean; hidden?: boolean; fixed?: boolean; value: (r: KwRow) => string | number | null; cell?: (r: KwRow) => React.ReactNode };
 const ORIGIN: Record<string, string> = { direct: "Typed in", research: "Keyword research", search_console: "Search Console", bing: "Bing Webmaster", competitor: "Competitor", trending: "Trending", import: "Import" };
 const cmpLabel = (d: number) => (d === 1 ? "yesterday" : `${d} days ago`);
@@ -54,7 +54,7 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
       if (!c) return null;
       if (c.status === "carried") return <span title={`Google served a wrong page. The last good ranking from ${shortDate(c.at, t.timezone) ?? "an earlier check"} is kept.`}>{fmtPos(c.pos) ?? "-"} <small className="aiv-tg warn">Possibly poisoned</small></span>;
       if (c.pos != null) return <b>{fmtPos(c.pos)}</b>;
-      if (c.at) return <span className="mute">not in top 20</span>;
+      if (c.at) return <span className="mute">not in top {c.depth ?? t.depth}</span>;
       return r.pending ? <span className="mute">first check pending</span> : <span className="mute">-</span>;
     } }));
   const cols: Col[] = useMemo(() => [

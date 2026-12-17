@@ -5,10 +5,13 @@ import { getSession } from "@/lib/analytics/client-context";
 import { budgetOf, type Budget } from "@/lib/aiv/pricing";
 import { dfsConfigured } from "@/lib/dataforseo/client";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { pagedRows } from "@/lib/db/paged";
 import { estimate, loadRates, trackerPairs, type Pair } from "./runs";
 import { nextRunAt, SCHEDULE_LABEL, type ScheduleFields } from "./schedule";
 
 export class OrtSetupError extends Error {}
+/** The rankings of a tracker could not be read (a query failed or timed out): shown on screen, never as "first check pending". */
+export class OrtLoadError extends Error {}
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** Everything an Organic Rank Tracker screen needs: who, which client, the admin client, DataForSEO connection and the budget. */
@@ -62,7 +65,7 @@ export async function loadTrackerRows(ctx: OrtContext): Promise<TrackerRow[]> {
   return out;
 }
 
-export interface SeriesCell { key: string; label: string; pos: number | null; at: string | null; old: number | null; oldAt: string | null; status: string | null; url: string | null }
+export interface SeriesCell { key: string; label: string; pos: number | null; at: string | null; old: number | null; oldAt: string | null; status: string | null; url: string | null; /** how deep the latest check read (its "not in top N") */ depth: number | null }
 export interface KwRow {
   id: string; keyword: string; tags: string[]; origin: string; originDetail: string | null; selfTracked: boolean; gsc: boolean; bing: boolean; paused: boolean; targetUrl: string | null;
   series: SeriesCell[]; start: number | null; best: number | null; trend: [string, number | null][];
@@ -81,9 +84,15 @@ export async function loadKeywordRows(ctx: OrtContext, t: Row, compareDays: numb
     t.gsc_enabled ? ctx.admin.rpc("ort_import_rows", { p_tracker: t.id, p_source: "gsc", p_compare: compareDays }) : Promise.resolve({ data: [] as Row[] }),
     t.bing_enabled ? ctx.admin.rpc("ort_import_rows", { p_tracker: t.id, p_source: "bing", p_compare: compareDays }) : Promise.resolve({ data: [] as Row[] }),
     ctx.admin.from("ort_keyword_series").select("keyword_id, series, first_position, best_position").in("keyword_id", kws.map((k) => k.id)).limit(200000),
-    ctx.admin.from("ort_keyword_metrics").select("keyword, search_volume, location_code").eq("client_id", t.client_id).eq("language_code", t.language_code).limit(100000),
+    // volumes of this tracker's place and language only (paged: the API returns at most 1,000 rows a request)
+    t.location_code != null ? pagedRows<Row>((a, b) => ctx.admin.from("ort_keyword_metrics").select("keyword, search_volume, location_code").eq("client_id", t.client_id).eq("location_code", t.location_code).eq("language_code", t.language_code).order("keyword").range(a, b)) : Promise.resolve({ data: [] as Row[], error: null }),
     ctx.admin.from("ort_checks").select("keyword_id, engine, device, check_url, possibly_poisoned, status, checked_at").eq("tracker_id", t.id).in("status", ["carried"]).order("checked_at", { ascending: false }).limit(5000),
   ]);
+  const failed = [...perPair, gsc, bing, seriesRes, metrics, lastChecks].map((r) => (r as { error?: { message?: string } | null }).error).find(Boolean);
+  if (failed) {
+    console.error("ort-load-rows", t.id, failed.message);
+    throw new OrtLoadError(`The rankings could not be loaded (${failed.message ?? "the database did not answer"}). Reload the page to try again.`);
+  }
   const gscBy = new Map<string, Row>((gsc.data ?? []).map((r: Row) => [r.keyword_id, r]));
   const bingBy = new Map<string, Row>((bing.data ?? []).map((r: Row) => [r.keyword_id, r]));
   const serBy = new Map<string, Row[]>();
@@ -95,7 +104,7 @@ export async function loadKeywordRows(ctx: OrtContext, t: Row, compareDays: numb
   return kws.map((k): KwRow => {
     const cells: SeriesCell[] = rankBy.map(({ p, rows }) => {
       const r = rows.get(k.id);
-      return { key: `${p.engine}:${p.device}`, label: pairLabel(p), pos: r?.new_pos ?? null, at: r?.new_at ?? null, old: r?.old_pos ?? null, oldAt: r?.old_at ?? null, status: r?.new_status ?? null, url: r?.new_url ?? null };
+      return { key: `${p.engine}:${p.device}`, label: pairLabel(p), pos: r?.new_pos ?? null, at: r?.new_at ?? null, old: r?.old_pos ?? null, oldAt: r?.old_at ?? null, status: r?.new_status ?? null, url: r?.new_url ?? null, depth: r?.new_depth != null ? Number(r.new_depth) : t.depth != null ? Number(t.depth) : null };
     });
     const primary = rankBy[0]?.rows.get(k.id);
     const ser = serBy.get(k.id) ?? [];
