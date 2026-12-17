@@ -421,3 +421,24 @@ test("retry: a run started 7 hours ago and ended at the time limit stays open af
   assert.ok(tasks.every((t) => t.status === "pending"), "no point was ended");
   assert.ok(!log.some((l) => l.table === "rt_tasks" && l.values?.status === "failed"));
 });
+
+test("SEO Utils snapshot: keywords, points, ranks, businesses and date are read", async () => {
+  const { parseSeoUtils, parseGenerated, gridOf, markerRank } = await import("@/lib/rank-tracker/seo-utils");
+  const mk = (lat: number, lng: number, r: string) => ({ lat, lng, html: `<div class="rounded-full">\n ${r}\n </div>` });
+  const cfg = (ms: unknown[]) => JSON.stringify({ centerLat: 41.4, centerLng: -81.8, markers: ms }).replace(/"/g, "&quot;");
+  const html = `<h1>Local Search Grid Report</h1><p>RTA - Money</p><p>Generated: Dec 2, 2026 at 10:03:04 PM </p><p>Comparison Date: Nov 4, 2026</p>
+    <h2>Keyword: rta cabinets cleveland</h2><div data-map-config="${cfg([mk(41.41, -81.81, "1"), mk(41.41, -81.79, "3"), mk(41.39, -81.81, "21+"), mk(41.39, -81.79, "2")])}"></div>
+    <h3>Top Performing Business for Keyword "rta cabinets cleveland"</h3><table><tbody><tr><td>1</td><td>RTA Cabinets Ohio</td><td>1.0</td><td>100.0%</td><td><div><p>4.9</p></div><p>143 reviews</p></td><td>—</td><td>71</td><td>—</td></tr></tbody></table>
+    <h2>Keyword: cabinets cleveland</h2><div data-map-config="${cfg([mk(41.41, -81.81, "4"), mk(41.41, -81.79, "5"), mk(41.39, -81.81, "6"), mk(41.39, -81.79, "7")])}"></div>`;
+  const s = parseSeoUtils(html);
+  assert.equal(s.keywords.length, 2);
+  assert.equal(s.keywords[0].keyword, "rta cabinets cleveland");
+  assert.deepEqual(s.keywords[0].points.map((p) => p.rank), [1, 3, null, 2]);
+  assert.deepEqual(s.keywords[0].businesses[0], { name: "RTA Cabinets Ohio", avgRank: 1, solv: 100, rating: 4.9, reviews: 143, photos: 71 });
+  assert.equal(s.keywords[1].businesses.length, 0);
+  assert.equal(s.generatedText, "Dec 2, 2026 at 10:03:04 PM");
+  assert.equal(parseGenerated(s.generatedText)?.getFullYear(), 2026);
+  assert.deepEqual(gridOf(s.keywords[0].points.map((p) => p)), [{ row: 0, col: 0 }, { row: 0, col: 1 }, { row: 1, col: 0 }, { row: 1, col: 1 }]);
+  assert.equal(markerRank("<div>21+</div>"), null);
+  assert.equal(markerRank("<div>E</div>"), undefined);
+});

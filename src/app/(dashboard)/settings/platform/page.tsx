@@ -22,7 +22,7 @@ async function all<T>(admin: SupabaseClient, table: string, cols: string, open =
   }
 }
 
-type OrgRow = { id: string; name: string; created_at: string; enabled_pages: string[] | null };
+type OrgRow = { id: string; name: string; created_at: string; enabled_pages: string[] | null; allow_run_dates?: boolean | null };
 type MemberRow = { organization_id: string; role: string; status: string };
 type ClientRow = { organization_id: string; archived_at: string | null };
 type InviteRow = { id: string; organization_id: string; email: string; role: string; expires_at: string };
@@ -34,7 +34,7 @@ function summarize(orgs: OrgRow[], members: MemberRow[], clients: ClientRow[], i
     const m = members.filter((x) => x.organization_id === o.id && x.status === "active");
     const c = clients.filter((x) => x.organization_id === o.id);
     return {
-      id: o.id, name: o.name, createdAt: o.created_at, enabledPages: o.enabled_pages ?? null,
+      id: o.id, name: o.name, createdAt: o.created_at, enabledPages: o.enabled_pages ?? null, allowRunDates: !!o.allow_run_dates,
       members: m.length, owners: m.filter((x) => x.role === "owner").length,
       clients: c.filter((x) => !x.archived_at).length, archived: c.filter((x) => x.archived_at).length,
       ownerInvites: invites.filter((i) => i.organization_id === o.id && i.role === "owner")
@@ -50,7 +50,7 @@ export default async function PlatformPage() {
   if (!(await isPlatformAdmin(admin, user.id))) return <Note>Only platform administrators can open this page.</Note>;
 
   const [orgs, members, clients, invites] = await Promise.all([
-    all<OrgRow>(admin, "organizations", "id, name, created_at, enabled_pages"),
+    all<OrgRow>(admin, "organizations", "id, name, created_at, enabled_pages, allow_run_dates"),
     all<MemberRow>(admin, "organization_members", "organization_id, role, status"),
     all<ClientRow>(admin, "clients", "organization_id, archived_at"),
     all<InviteRow>(admin, "organization_invitations", "id, organization_id, email, role, expires_at", true),

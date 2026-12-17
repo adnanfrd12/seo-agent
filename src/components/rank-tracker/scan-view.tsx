@@ -13,6 +13,7 @@ import { gridGif, gridPng, LineChart } from "./charts";
 import { GMap, type MapDot } from "./gmap";
 import { DotLegend, PointMap } from "./point-map";
 import { KeywordPicker } from "./keyword-picker";
+import { ImportSnapshots, RunDateDialog } from "./import-snapshots";
 import { KeywordChooser } from "./progress";
 import { CompetitorsTab, HistoryTab, KeywordsTab, OverviewTab, SpotTab } from "./scan-tabs";
 import { Delta, downloadCsv, Menu, MenuItem, RunProgress, useDates } from "./ui";
@@ -41,7 +42,9 @@ function withRunData(base: Detail, more: RunData | null): Detail {
   };
 }
 
-export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEdit: boolean; apiKey: string | null; scans: { id: string; name: string }[] }) {
+export function ScanView({ d: base, canEdit, apiKey, scans, allowRunDates = false }: { d: Detail; canEdit: boolean; apiKey: string | null; scans: { id: string; name: string }[]; allowRunDates?: boolean }) {
+  const [importing, setImporting] = useState(false);
+  const [dateRun, setDateRun] = useState<{ id: string; at: string } | null>(null);
   const { fmtDate, fmtShort, fmtZoned, fmtTime } = useDates();
   const router = useRouter();
   // the first screen has the latest run of each keyword; the older runs' grids and ranks load right after
@@ -285,6 +288,8 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
   return (
     <SourceScope src="dfs" kind="api">
       <div className="space-y-4">
+        {canEdit && !lbm && <ImportSnapshots scanId={s.id} open={importing} onClose={() => setImporting(false)} allowDates={allowRunDates} />}
+        {allowRunDates && <RunDateDialog run={dateRun} onClose={() => setDateRun(null)} />}
         {msg && <p className={cn("rounded-lg px-3 py-2 text-sm", msg.ok ? "bg-positive-soft text-positive" : "bg-negative-soft text-negative")}>{msg.text}</p>}
         {s.last_start_error && !lbm && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">The scheduled run didn&apos;t start{s.last_start_error_at ? ` (${fmtDate(s.last_start_error_at, true)})` : ""}: {s.last_start_error}</p>}
         {active && (
@@ -335,6 +340,8 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
               {(close) => <>
                 {canEdit && !lbm && <MenuItem onClick={() => { close(); router.push(`/rank-tracker/${s.id}/edit`); }}><Settings2 className="size-3.5" />Edit config</MenuItem>}
                 <MenuItem onClick={() => { close(); setTab("keywords"); }}><ListChecks className="size-3.5" />Manage keywords</MenuItem>
+                {canEdit && !lbm && <MenuItem onClick={() => { close(); setImporting(true); }}><Download className="size-3.5" />Import SEO Utils snapshots</MenuItem>}
+                {canEdit && !lbm && allowRunDates && run && <MenuItem onClick={() => { close(); setDateRun({ id: run.id, at: run.at }); }}><CalendarDays className="size-3.5" />Change this run&apos;s date</MenuItem>}
                 <MenuItem onClick={() => { close(); setTab("history"); setHmode("month"); }}><Eye className="size-3.5" />Progress view</MenuItem>
                 {canEdit && <MenuItem onClick={() => { close(); act(() => duplicateScanAction(s.id)); }}><Copy className="size-3.5" />Duplicate as a new scan</MenuItem>}
                 {canEdit && <MenuItem danger onClick={() => { close(); setConfirmDel(true); }}><Trash2 className="size-3.5" />Delete scan</MenuItem>}
@@ -647,6 +654,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
                                 <p className="text-[10.5px] leading-tight text-secondary">Avg: {x?.agr?.toFixed(2) ?? "—"}</p>
                               </button>
                               <input type="checkbox" checked={on} disabled={!on && picked.length >= 4} onChange={(e) => setPicked(e.target.checked ? [...picked, r.id] : picked.filter((p) => p !== r.id))} aria-label={`Select the run of ${fmtDate(r.at, true)} to compare`} className="absolute right-1.5 top-1.5 size-3.5 rounded-sm bg-surface accent-[var(--accent)]" />
+                              {canEdit && allowRunDates && <button type="button" onClick={() => setDateRun({ id: r.id, at: r.at })} title="Change this run's date" aria-label={`Change the date of the run of ${fmtDate(r.at, true)}`} className="absolute bottom-9 right-1.5 grid size-5 place-items-center rounded-md border border-border bg-surface/95 text-secondary opacity-0 shadow-sm transition-opacity hover:text-accent focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"><CalendarDays className="size-3.5" /></button>}
                               {canEdit && <button type="button" onClick={() => setDelKw({ runId: r.id, at: r.at })} title="Delete this keyword's run" aria-label={`Delete the run of ${fmtDate(r.at, true)}`} className="absolute left-1.5 top-1.5 grid size-5 place-items-center rounded-md border border-border bg-surface/95 text-secondary opacity-0 shadow-sm transition-opacity hover:text-negative focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"><Trash2 className="size-3.5" /></button>}
                             </div>
                           );

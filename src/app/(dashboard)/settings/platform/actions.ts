@@ -152,3 +152,15 @@ export async function deleteOrganization(orgId: string, confirmName: string): Pr
     return { ok: true, message: `${org.name} and its ${clients?.length ?? 0} client${clients?.length === 1 ? "" : "s"} were deleted.` };
   });
 }
+
+/** GMB Rank Tracker: may this organization's owners and admins change the date and time of runs? Off unless switched on here. */
+export async function saveRunDates(orgId: string, on: boolean): Promise<PlatformResult> {
+  return run(async () => {
+    if (!z.uuid().safeParse(orgId).success) return { ok: false, error: "Unknown organization." };
+    const { admin, userId } = await requirePlatformAdmin();
+    const { error } = await admin.from("organizations").update({ allow_run_dates: !!on }).eq("id", orgId);
+    if (error) return { ok: false, error: "Couldn't save it. Try again." };
+    await audit(admin, orgId, userId, "organization.run_dates", null, { on: !!on });
+    return { ok: true, message: on ? "Run dates can be changed in GMB Rank Tracker." : "Run dates can no longer be changed." };
+  });
+}

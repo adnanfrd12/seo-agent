@@ -481,7 +481,16 @@ export async function competitorsAction(runId: string, keywordId: string, list: 
     db.from("rt_tasks").select("point_idx, status, top").eq("run_id", runId).eq("keyword_id", keywordId).eq("list", list).limit(1000),
   ]);
   if (!run) return { ok: false, error: "Run not found." };
-  const cfg = run.config as RunConfig;
+  const cfg = run.config as RunConfig & { import?: { source: string; businesses?: Record<string, { name: string; avgRank: number | null; solv: number | null; rating: number | null; reviews: number | null }[]> } };
+  // an SEO Utils snapshot gives each keyword's top businesses with their average rank and SoLV, not their rank at each point
+  const imported = cfg.import?.source === "seo_utils" ? cfg.import.businesses?.[keywordId] : undefined;
+  if (imported?.length) {
+    const me0 = normName(cfg.business.name);
+    return { ok: true, searched: cfg.points.length, rows: imported.map((b, i) => ({
+      key: `su-${i}`, name: b.name, isYou: normName(b.name) === me0, address: null, rating: b.rating, reviews: b.reviews, category: null, phone: null, hours: null, domain: null, url: null,
+      distanceM: null, points: b.solv != null ? Math.round((b.solv / 100) * cfg.points.length) : 0, agr: b.avgRank, atgr: b.avgRank ?? NOT_FOUND, solv: b.solv ?? 0, best: b.avgRank != null ? Math.max(1, Math.floor(b.avgRank)) : NOT_FOUND, ranks: [],
+    })) };
+  }
   const order = cfg.points.map((p) => p.idx);
   const done = (tasks ?? []).filter((t) => t.status === "done");
   const me = cfg.business;

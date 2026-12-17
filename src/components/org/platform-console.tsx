@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, LayoutGrid, Loader2, Plus, RefreshCw, Trash2, UserPlus } from "lucide-react";
-import { addOwner, createOrganization, deleteOrganization, inviteOwner, resendOwnerInvite, saveEnabledPages } from "@/app/(dashboard)/settings/platform/actions";
+import { addOwner, createOrganization, deleteOrganization, inviteOwner, resendOwnerInvite, saveEnabledPages, saveRunDates } from "@/app/(dashboard)/settings/platform/actions";
 import { Dialog, DialogBody, DialogFooter, dialogBtn } from "@/components/dashboard/dialog";
 import { cn } from "@/lib/utils";
 import { Section } from "./section";
@@ -13,7 +13,7 @@ import { CopyLink, Status, type ActionResult } from "./ui";
 
 export interface PlatformOrg {
   id: string; name: string; createdAt: string; members: number; owners: number; clients: number; archived: number;
-  enabledPages: string[] | null; ownerInvites: { id: string; email: string; expiresAt: string; expired: boolean }[];
+  enabledPages: string[] | null; allowRunDates: boolean; ownerInvites: { id: string; email: string; expiresAt: string; expired: boolean }[];
 }
 export interface PageGroupOption { group: string; sections: { label: string; pages: { href: string; label: string }[] }[] }
 
@@ -108,6 +108,10 @@ export function PlatformConsole({ orgs, options }: { orgs: PlatformOrg[]; option
                 <span className={cn(pill, o.enabledPages ? "bg-series-soft text-series" : "bg-surface-muted text-secondary")}>
                   {o.enabledPages ? `${o.enabledPages.length} of ${total} pages` : "All pages"}
                 </span>
+                <label className="inline-flex items-center gap-1.5 text-xs text-secondary" title="Lets this organization's owners and admins change the date and time of GMB Rank Tracker runs, for example of imported SEO Utils snapshots">
+                  <input type="checkbox" checked={o.allowRunDates} disabled={busy !== null} onChange={(e) => run(`dates:${o.id}`, () => saveRunDates(o.id, e.target.checked), () => {})} />
+                  Change run dates
+                </label>
                 <button type="button" className={btn.secondary} disabled={busy !== null} onClick={() => { setPagesFor(o); setResult(null); }}>
                   <LayoutGrid className="size-4" aria-hidden /> Page access
                 </button>
