@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Building2, Check, ChevronsUpDown, LayoutGrid, Loader2, Plus } from "lucide-react";
 import { createAndSwitchClient, setActiveClient } from "@/app/(dashboard)/client-actions";
+import { samePageForClient } from "@/lib/nav/same-page";
 import { cn } from "@/lib/utils";
 
 interface Item { id: string; name: string; role: string }
@@ -21,7 +22,8 @@ export function ClientSwitcher({ clients, activeId, lastSyncedAt }: {
   const [pending, start] = useTransition();
   const root = useRef<HTMLDivElement>(null);
   // on the All clients page no single client is open
-  const all = usePathname() === "/all-clients";
+  const pathname = usePathname();
+  const all = pathname === "/all-clients";
   const active = all ? null : clients.find((c) => c.id === activeId) ?? clients[0];
 
   useEffect(() => {
@@ -39,8 +41,9 @@ export function ClientSwitcher({ clients, activeId, lastSyncedAt }: {
       const r = await fn();
       if (!r.ok) return setError(r.error ?? "Something went wrong.");
       setOpen(false); setCreating(false); setName("");
-      // land on the overview: query params (property/site/filters) belong to the old client
-      router.push("/overview");
+      // stay on the same page for the new client; one item of the old client (a tracker, a location) goes up to its list,
+      // and query params (property/site/filters) are dropped because they belong to the old client
+      router.push(samePageForClient(pathname));
       router.refresh();
     });
 

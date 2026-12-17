@@ -102,3 +102,15 @@ test("AI output schemas convert to structured-output JSON schemas", () => {
   assert.equal(ok.success, true);
   assert.equal(schemas.recommendationSchema.safeParse({ title: "missing fields" }).success, false);
 });
+
+test("switching client keeps the page, drops the old client's item and filters", async () => {
+  const { samePageForClient } = await import("@/lib/nav/same-page");
+  assert.equal(samePageForClient("/organic-rank-tracker"), "/organic-rank-tracker");
+  assert.equal(samePageForClient("/organic-rank-tracker/503fdcc6-ab9d-4db2-9cfe-28bfe9a3306f"), "/organic-rank-tracker");
+  assert.equal(samePageForClient("/ai-visibility/trackers/abc/edit"), "/ai-visibility/trackers");
+  assert.equal(samePageForClient("/ai-visibility/trackers/new"), "/ai-visibility/trackers/new");
+  assert.equal(samePageForClient("/ai-visibility?tracker=x&engine=claude"), "/ai-visibility");
+  assert.equal(samePageForClient("/settings/organization/clients"), "/settings/organization/clients");
+  assert.equal(samePageForClient("/all-clients"), "/overview");
+  assert.equal(samePageForClient("/"), "/overview");
+});
