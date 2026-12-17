@@ -95,7 +95,8 @@ export function answerJob(t: { client_id: string; brand_id: string; tracker_id: 
   return {
     client_id: t.client_id, brand_id: t.brand_id, kind: "tracker_answer", tracker_id: t.tracker_id, snapshot_id: snapshotId, engine,
     payload: { prompt_id: promptId, batch_id: batch, ...(extra?.payload ?? {}) }, idempotency_key: `answer:${promptId}:${engine}:${batch}${extra ? `:${extra.key}` : ""}`,
-    timeout_seconds: 150, max_attempts: 3,
+    // Google AI Overview and AI Mode get 5 tries: DataForSEO's "Internal SE Server Error" (40101) comes and goes
+    timeout_seconds: 150, max_attempts: engine === "aio" || engine === "aim" ? 5 : 3,
   };
 }
 
@@ -431,7 +432,21 @@ export async function closeNeverStarted(admin: SupabaseClient) {
   return closed;
 }
 
-/** One worker call: claim, run a few at a time, and claim again while at least CLAIM_MARGIN_MS remain before the deadline. */
+/** Answer slots one worker call keeps busy. The per-engine limits in aiv_claim_jobs bound what runs at once across all workers. */
+export const WORKER_SLOTS = 10;
+
+/** True while any job waits in the queue or comes due within a minute (a retry pause, or one held back by an engine's limit). */
+async function anyQueued(admin: SupabaseClient): Promise<boolean> {
+  const { count } = await admin.from("aiv_jobs").select("id", { count: "exact", head: true })
+    .eq("status", "queued").lte("run_after", new Date(Date.now() + 60_000).toISOString());
+  return (count ?? 0) > 0;
+}
+
+/**
+ * One worker call. Each slot claims one job, runs it and claims the next, so a fast answer never waits for a slow one in the same
+ * batch. A slot that finds nothing to claim stops, except the first, which waits for jobs held back by a retry pause or an engine's
+ * limit while any are queued. Claiming stops CLAIM_MARGIN_MS before the deadline, so every claimed job can finish.
+ */
 export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: { concurrency?: number; snapshotId?: string; deadline?: number } = {}) {
   const worker = `w-${randomUUID().slice(0, 8)}`;
   // with an absolute deadline (the routes and the tick pass the end of their own function) a job is claimed only when the
@@ -439,19 +454,29 @@ export async function runWorker(admin: SupabaseClient, budgetMs: number, opts: {
   const deadline = opts.deadline ?? Date.now() + budgetMs;
   // without one (older callers such as the organic tracker's kicks) the same margin applies inside the budget, capped at 60% of it
   const stopAt = opts.deadline ? opts.deadline - CLAIM_MARGIN_MS : deadline - Math.min(CLAIM_MARGIN_MS, budgetMs * 0.6);
-  const touched: string[] = [];
+  const touched = new Set<string>();
   let ran = 0;
-  while (Date.now() < stopAt) {
-    const { data, error } = await admin.rpc("aiv_claim_jobs", { p_worker: worker, p_limit: opts.concurrency ?? 6 });
-    if (error) { log({ worker, outcome: "claim_failed", reason: error.message }); break; }
-    const jobs = (data ?? []) as Job[];
-    if (!jobs.length) break;
-    await Promise.all(jobs.map((j) => runOne(admin, j, deadline)));
-    ran += jobs.length;
-    touched.push(...jobs.map((j) => j.snapshot_id).filter((x): x is string => !!x));
-  }
-  if (opts.snapshotId) touched.push(opts.snapshotId);
-  await closeSnapshots(admin, touched);
+  let failedClaim = false;
+  const slot = async (lead: boolean) => {
+    while (Date.now() < stopAt && !failedClaim) {
+      const { data, error } = await admin.rpc("aiv_claim_jobs", { p_worker: worker, p_limit: 1 });
+      if (error) { failedClaim = true; log({ worker, outcome: "claim_failed", reason: error.message }); return; }
+      const job = ((data ?? []) as Job[])[0];
+      if (!job) {
+        if (!lead || !(await anyQueued(admin))) return;
+        const wait = Math.min(5_000, stopAt - Date.now());
+        if (wait <= 0) return;
+        await new Promise((r) => setTimeout(r, wait));
+        continue;
+      }
+      await runOne(admin, job, deadline);
+      ran++;
+      if (job.snapshot_id) touched.add(job.snapshot_id);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, opts.concurrency ?? WORKER_SLOTS) }, (_, i) => slot(i === 0)));
+  if (opts.snapshotId) touched.add(opts.snapshotId);
+  await closeSnapshots(admin, [...touched]);
   await admin.from("ort_heartbeat").update({ last_worker_at: new Date().toISOString() }).eq("id", 1).then(() => undefined, () => undefined);
   return { ran, worker };
 }
@@ -481,6 +506,7 @@ export async function tick(admin: SupabaseClient, deadline: number) {
   if (deadline < 1e11) deadline = Date.now() + deadline;
   const lease = await takeLease(admin);
   if (!lease.held) return { skipped: "another tick is running" };
+  let released = false;
   try {
     const { data: hb } = await admin.from("ort_heartbeat").select("background_paused").eq("id", 1).maybeSingle();
     const paused = !!hb?.background_paused;
@@ -492,19 +518,23 @@ export async function tick(admin: SupabaseClient, deadline: number) {
     const ort = await tickOrt(admin).catch((e) => { log({ outcome: "ort_tick_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
     const { data: open } = await admin.from("aiv_snapshots").select("id").is("finished_at", null).limit(200);
     // paused: workers claim no jobs, but the sweep below still runs so time limits and Stop run keep working.
-    // 30 seconds stay for the closing steps and the sweep.
-    // the re-judge step runs beside the worker, so a busy queue never starves it (both stop before the closing steps)
-    const [w, rejudged] = paused ? [{ ran: 0 }, null] : await Promise.all([
-      runWorker(admin, 0, { deadline: deadline - 30_000 }),
-      rejudgeBacklog(admin, deadline - 30_000).catch((e) => { log({ outcome: "rejudge_failed", reason: e instanceof Error ? e.message : String(e) }); return null; }),
-    ]);
+    // 30 seconds stay for the closing steps. The worker starts at once; the re-judge step and the sweep run beside it
+    // under the lease, then the lease is released while the worker goes on, so the next minute's tick can start its own
+    // worker and the queue never waits for this one's slowest answer.
+    const work = paused ? Promise.resolve({ ran: 0, worker: "" }) : runWorker(admin, 0, { deadline: deadline - 30_000 })
+      .catch((e) => { log({ outcome: "worker_failed", reason: e instanceof Error ? e.message : String(e) }); return { ran: 0, worker: "" }; });
+    const rejudged = paused ? null : await rejudgeBacklog(admin, Math.min(deadline - 30_000, Date.now() + 120_000))
+      .catch((e) => { log({ outcome: "rejudge_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
     await closeSnapshots(admin, (open ?? []).map((s) => s.id as string));
     await admin.from("ort_heartbeat").update({ last_worker_at: new Date().toISOString() }).eq("id", 1);
     const { sweepRuns } = await import("@/lib/runs/sweep"); // lazy: the sweep imports this file's closing step
-    const sweep = await sweepRuns(admin, Math.max(5_000, Math.min(20_000, deadline - Date.now() - 5_000))).catch((e) => { log({ outcome: "sweep_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
+    const sweep = await sweepRuns(admin, 20_000).catch((e) => { log({ outcome: "sweep_failed", reason: e instanceof Error ? e.message : String(e) }); return null; });
+    await releaseLease(admin, lease.mine);
+    released = true;
+    const w = await work;
     return { requeued, overdue, opened, scheduled, ort, ran: w.ran, rejudged, sweep, paused };
   } finally {
-    await releaseLease(admin, lease.mine);
+    if (!released) await releaseLease(admin, lease.mine);
   }
 }
 
