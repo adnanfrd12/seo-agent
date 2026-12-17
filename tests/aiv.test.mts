@@ -286,3 +286,17 @@ test("rerun picks the right jobs for the chosen engines", () => {
   assert.ok(!all.requeue.some((r) => r.id === "j4"), "an answer still waiting is never asked twice");
   assert.equal(all.kept, 1);
 });
+
+test("brand check: neutral keywords and over-long lists are trimmed after parsing, not refused", async () => {
+  const { tidy } = await import("@/lib/aiv/judge");
+  const kw = (tone: "positive" | "neutral" | "negative", i: number) => ({ phrase: `phrase ${i}`, tone });
+  const out = tidy({ brands: [
+    { name: " Acme ", domain: "", sentiment: "neutral", keywords: [kw("neutral", 0), ...Array.from({ length: 7 }, (_, i) => kw(i % 2 ? "negative" : "positive", i + 1))] },
+    ...Array.from({ length: 45 }, (_, i) => ({ name: `B${i}`, domain: null, sentiment: "positive" as const, keywords: [] })),
+  ] });
+  assert.equal(out.brands.length, 40);
+  assert.equal(out.brands[0].name, "Acme");
+  assert.equal(out.brands[0].domain, null);
+  assert.equal(out.brands[0].keywords.length, 5);
+  assert.ok(out.brands[0].keywords.every((k) => k.tone !== ("neutral" as string)));
+});

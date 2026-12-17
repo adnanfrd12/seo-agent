@@ -219,9 +219,11 @@ export function validateTopics(picked: { pillar: string; topics: string[] }[]): 
   return out;
 }
 
-const topicSchema = z.object({ pillars: z.array(z.object({ pillar: z.string(), topics: z.array(z.string()).max(5) })).max(10) });
-const scoreSchema = z.object({ sentiment: z.enum(["positive", "neutral", "negative"]), score: z.number().min(-10).max(10), rationale: z.string().max(600) });
-const summarySchema = z.object({ bullets: z.array(z.string().max(300)).max(3), notes: z.array(z.object({ pillar: z.string(), note: z.string().max(300) })).max(8) });
+// no item or length limits in what the model is asked to return (an answer that breaks one fails to parse and is lost);
+// the limits are applied after parsing where each answer is used
+const topicSchema = z.object({ pillars: z.array(z.object({ pillar: z.string(), topics: z.array(z.string()) })) });
+const scoreSchema = z.object({ sentiment: z.enum(["positive", "neutral", "negative"]), score: z.number(), rationale: z.string() });
+const summarySchema = z.object({ bullets: z.array(z.string()), notes: z.array(z.object({ pillar: z.string(), note: z.string() })) });
 
 async function claude<T extends z.ZodTypeAny>(cfg: OrgConfig, schema: T, system: string, user: string, maxTokens = 1500): Promise<{ out: z.infer<T>; cost: number; usage: { input: number; output: number; cached: number } }> {
   const res = await anthropic(cfg).beta.messages.parse({
@@ -250,7 +252,7 @@ export async function reputationStep(admin: SupabaseClient, job: Job): Promise<O
     try {
       const list = PILLARS.map((p) => `${p}: ${TAXONOMY[p].map((t) => t.topic).join("; ")}`).join("\n");
       const r = await claude(cfg, topicSchema, fill(TEMPLATES.topics.body, vars), `Business: ${vars.brand} (${vars.domain}), ${vars.industry}.\n\nPillars and their topics:\n${list}`);
-      topics = validateTopics(r.out.pillars); cost = r.cost;
+      topics = validateTopics(r.out.pillars.slice(0, 10)); cost = r.cost;
       await recordUsage(admin, { clientId: job.client_id, brandId: run.brand_id, provider: "anthropic", model: JUDGE_MODEL, engine: null, purpose: "research", jobId: job.id, usage: r.usage, cost, mode: "split" });
     } catch (e) {
       if (!isLast) throw e;
@@ -297,7 +299,7 @@ export async function reputationStep(admin: SupabaseClient, job: Job): Promise<O
       const r = await claude(cfg, scoreSchema, fill(TEMPLATES.evaluation.body, { ...vars, topic, pillar: String(c.pillar) }), `<answer>\n${String(c.answer).slice(0, 8000)}\n</answer>`, 600);
       cost = r.cost;
       await recordUsage(admin, { clientId: job.client_id, brandId: run.brand_id, provider: "anthropic", model: JUDGE_MODEL, engine, purpose: "sentiment", jobId: job.id, usage: r.usage, cost, mode: "split" });
-      await admin.from("aiv_reputation_cells").update({ score: Math.max(-10, Math.min(10, r.out.score)), sentiment: r.out.sentiment, rationale: r.out.rationale, template_hash: hash(TEMPLATES.evaluation.body) }).eq("id", c.id);
+      await admin.from("aiv_reputation_cells").update({ score: Math.max(-10, Math.min(10, r.out.score)), sentiment: r.out.sentiment, rationale: r.out.rationale.slice(0, 600), template_hash: hash(TEMPLATES.evaluation.body) }).eq("id", c.id);
     } catch (e) {
       if (!isLast) throw e;
       await admin.from("aiv_reputation_cells").update({ has_data: false, error: `scoring: ${(e instanceof Error ? e.message : String(e)).slice(0, 250)}` }).eq("id", c.id);
@@ -351,7 +353,7 @@ async function finalize(admin: SupabaseClient, job: Job, runId: string, vars: Re
   try {
     const lines = r.pillars.map((p) => `${p.pillar}: ${p.score ?? "no data"} — ${(cells ?? []).filter((c) => c.pillar === p.pillar && c.rationale).slice(0, 6).map((c) => c.rationale).join(" | ")}`).join("\n");
     const s = await claude(cfg, summarySchema, TEMPLATES.summary.body, `Business: ${vars.brand}. Overall ${r.overall ?? "no data"} of 100 (50 neutral).\n${lines}`, 1200);
-    summary = s.out; cost = s.cost;
+    summary = { bullets: s.out.bullets.slice(0, 3).map((b) => b.slice(0, 300)), notes: s.out.notes.slice(0, 8).map((n) => ({ pillar: n.pillar, note: n.note.slice(0, 300) })) }; cost = s.cost;
     await recordUsage(admin, { clientId: job.client_id, brandId: run?.brand_id as string, provider: "anthropic", model: JUDGE_MODEL, engine: null, purpose: "research", jobId: job.id, usage: s.usage, cost, mode: "split" });
   } catch { /* the numbers stand without the written summary */ }
   const pillars = r.pillars.map((p) => ({ ...p, note: summary.notes.find((n) => n.pillar.toLowerCase() === p.pillar.toLowerCase())?.note ?? null }));
