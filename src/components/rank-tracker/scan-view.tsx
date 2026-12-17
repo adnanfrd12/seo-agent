@@ -7,7 +7,7 @@ import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Column
 import { addKeywordsAction, cancelRunAction, competitorsAction, deleteKeywordRunAction, deleteRunsAction, retryErrorsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, runDataAction, spotAction, syncLbmAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote, SourceScope } from "@/components/dashboard/source";
 import type { Detail, ResultInfo, RunData, RunInfo } from "@/lib/rank-tracker/load";
-import { distanceM, dotColor, dotText, fmtDist, freqLabel, LISTS, mapsHereUrl, pointDelta, pointMetrics, searchHereUrl, searchZoom, trendChange, trendPoints, type List, type Unit } from "@/lib/rank-tracker/shared";
+import { distanceM, dotColor, dotText, estimateCost, fmtDist, freqLabel, LISTS, mapsHereUrl, pointDelta, pointMetrics, runZoom, searchHereUrl, trendChange, trendPoints, type List, type Unit } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
 import { gridGif, gridPng, LineChart } from "./charts";
 import { GMap, type MapDot } from "./gmap";
@@ -107,12 +107,12 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
   const narrow = useSyncExternalStore((cb) => { const q = matchMedia("(max-width: 639px)"); q.addEventListener("change", cb); return () => q.removeEventListener("change", cb); }, () => matchMedia("(max-width: 639px)").matches, () => false);
   const [picked, setPicked] = useState<string[]>([]);
 
-  // the open run, if any: poll it (which also moves it on)
+  // the open run, if any: poll its progress (reads only: the pingback and the tick move it on)
   const active = d.runs.find((r) => ["queued", "running"].includes(r.status)) ?? null;
   const [live, setLive] = useState<{ status: string; done: number; failed: number; total: number } | null>(null);
   useEffect(() => {
     if (!active) return;
-    // one check at a time (each one also moves the run on), then a short pause: checks never pile up behind each other
+    // one check at a time, then a short pause: checks never pile up behind each other
     let alive = true, t: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       const r = await progressAction([s.id]).catch(() => null);
@@ -263,6 +263,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
     <SourceScope src="dfs" kind="api">
       <div className="space-y-4">
         {msg && <p className={cn("rounded-lg px-3 py-2 text-sm", msg.ok ? "bg-positive-soft text-positive" : "bg-negative-soft text-negative")}>{msg.text}</p>}
+        {s.last_start_error && !lbm && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">The scheduled run didn&apos;t start{s.last_start_error_at ? ` (${fmtDate(s.last_start_error_at, true)})` : ""}: {s.last_start_error}</p>}
         {active && (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
             <RunProgress status={live?.status ?? active.status} done={live?.done ?? active.done} failed={live?.failed ?? active.failed} total={live?.total ?? active.total} />
@@ -326,7 +327,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
               </div>
             )}
             {chooseRun && <KeywordChooser keywords={d.keywords} title="Run keywords" desc="Choose the keywords to search in this run. Keywords you leave out are not searched and cost nothing. To leave a keyword out of every future run, pause it in Keywords."
-              initial={d.keywords.filter((k) => k.tracking).map((k) => k.id)} max={1000} confirm="Run selected" note={(n) => (pts.length ? `${n} keyword${n === 1 ? "" : "s"} × ${pts.length} points × ${s.lists.length} list${s.lists.length === 1 ? "" : "s"} ≈ $${(n * pts.length * 0.0006 * s.lists.length).toFixed(2)}` : null)}
+              initial={d.keywords.filter((k) => k.tracking).map((k) => k.id)} max={1000} confirm="Run selected" note={(n) => (pts.length ? `${n} keyword${n === 1 ? "" : "s"} × ${pts.length} points × ${s.lists.length} list${s.lists.length === 1 ? "" : "s"} ≈ $${estimateCost(pts.length, n, s.lists, s.priority).cost.toFixed(2)}` : null)}
               onClose={() => setChooseRun(false)} onConfirm={(ids) => { setChooseRun(false); runNow({ keywordIds: ids }); }} />}
           </div>
         </div>
@@ -488,8 +489,8 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
             )}
             {list === "maps" && cur && !showing && (
               <p className="mb-2 rounded-lg border border-border bg-surface px-3 py-2 text-[12px] text-secondary">
-                Google Maps lists only the businesses inside the visible map area at each point ({searchZoom("maps", cfg?.zoom ?? 14)}z), so points far from the business often show 20+ even where it ranks well in search.
-                Local Finder (Google&apos;s &quot;More places&quot; list, what tools like SEO Utils read) is closer to what searchers see.{d.results.some((r) => r.list === "finder" && r.keywordId === kw) ? <button type="button" onClick={() => { setList("finder"); setRunId(null); setCmpId(undefined); }} className="ml-1 font-medium text-accent">Show Local Finder</button> : canEdit && !lbm && kw ? <button type="button" disabled={busy || !!active} onClick={() => runNow({ keywordIds: [kw], lists: ["finder"], ask: true })} className="ml-1 font-medium text-accent disabled:opacity-40">Run this keyword in Local Finder</button> : null}
+                Google Maps lists only the businesses inside the map area around each point ({runZoom(cfg, "maps")}z).
+                Local Finder ranks like a normal Google search: its top 3 is the local pack.{d.results.some((r) => r.list === "finder" && r.keywordId === kw) ? <button type="button" onClick={() => { setList("finder"); setRunId(null); setCmpId(undefined); }} className="ml-1 font-medium text-accent">Show Local Finder</button> : canEdit && !lbm && kw ? <button type="button" disabled={busy || !!active} onClick={() => runNow({ keywordIds: [kw], lists: ["finder"], ask: true })} className="ml-1 font-medium text-accent disabled:opacity-40">Run this keyword in Local Finder</button> : null}
               </p>
             )}
             <div className={cn("@container relative h-[min(64vh,600px)] min-h-[400px] overflow-hidden border border-border bg-surface", doneRuns.length ? "rounded-t-xl" : "rounded-xl")}>
@@ -510,7 +511,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
                 </div>
               )}
               {menu && pts[menu.i] && (() => {
-                const p = pts[menu.i], zoom = searchZoom(list, cfg?.zoom ?? 14);
+                const p = pts[menu.i], zoom = runZoom(cfg, list);
                 const copy = (text: string, what: string) => navigator.clipboard?.writeText(text).then(() => setMsg({ ok: true, text: `${what} copied.` }), () => setMsg({ ok: false, text }));
                 const item = "block w-full px-3 py-1.5 text-left text-[13px] hover:bg-surface-muted disabled:opacity-40";
                 return (
@@ -540,7 +541,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
                 <div className="absolute bottom-2 left-2 z-10 hidden sm:flex max-w-[calc(100%-5rem)] @5xl:max-w-[calc(100%-30rem)] flex-wrap items-stretch divide-x divide-hairline rounded-lg border border-border bg-surface/95 text-[11px] shadow-sm backdrop-blur">
                   <Info label="Created" value={run ? fmtZoned(run.at, tz) : "—"} />
                   <Info label="Google region" value={region} />
-                  <Info label="List" value={list === "pack" ? listLabel : `${listLabel}, ${searchZoom(list, cfg.zoom)}z`} />
+                  <Info label="List" value={list === "pack" ? listLabel : `${listLabel}, ${runZoom(cfg, list)}z`} />
                   <Info label="Grid" value={`${cfg.size}×${cfg.size}, ${fmtDist(cfg.spacingM, unit)}`} />
                   <Info label="AGR" value={m?.agr?.toFixed(2) ?? "—"} />
                   <Info label="ATGR" value={m?.atgr?.toFixed(2) ?? "—"} />
@@ -553,7 +554,7 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
                 <div className="grid grid-cols-3 sm:hidden flex-wrap items-stretch divide-x divide-y divide-hairline rounded-lg border border-border bg-surface text-[11px]">
                 <Info label="Created" value={run ? fmtZoned(run.at, tz) : "—"} />
                 <Info label="Google region" value={region} />
-                <Info label="List" value={list === "pack" ? listLabel : `${listLabel}, ${searchZoom(list, cfg.zoom)}z`} />
+                <Info label="List" value={list === "pack" ? listLabel : `${listLabel}, ${runZoom(cfg, list)}z`} />
                 <Info label="Grid" value={`${cfg.size}×${cfg.size}, ${fmtDist(cfg.spacingM, unit)}`} />
                 <Info label="AGR" value={m?.agr?.toFixed(2) ?? "—"} />
                 <Info label="ATGR" value={m?.atgr?.toFixed(2) ?? "—"} />

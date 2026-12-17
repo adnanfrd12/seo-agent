@@ -18,8 +18,8 @@ export const GRID_SIZES = [3, 5, 7, 9, 11, 13, 15, 17, 19, 21] as const;
 export const MAX_POINTS = 441;
 export const MAX_KEYWORDS = 200;
 export const LISTS: { id: List; label: string; short: string; help: string }[] = [
-  { id: "finder", label: "Local Finder", short: "Finder", help: "Google's \"More places\" list behind the local pack, top 20: what searchers see and what tools like SEO Utils track. Recommended." },
-  { id: "maps", label: "Google Maps", short: "Maps", help: "The Google Maps app's list. It only lists businesses inside the visible map area, so points far from the business often show 20+." },
+  { id: "finder", label: "Local Finder", short: "Finder", help: "Google's \"More places\" list behind the local pack, top 20. It ranks like a normal Google search: its top 3 is the local pack. Recommended." },
+  { id: "maps", label: "Google Maps", short: "Maps", help: "The Google Maps app's list, read 100 deep. It only lists businesses inside the map area around each point." },
   { id: "pack", label: "Local Pack", short: "Pack", help: "The three businesses on the Google Search results page. Shows if you're in the pack at each point." },
 ];
 export const FREQS: { id: Freq; label: string }[] = [
@@ -30,18 +30,55 @@ export const freqLabel = (f: Freq | undefined) => FREQS.find((x) => x.id === f)?
 
 /**
  * DataForSEO SERP API prices per search (Standard queue), from dataforseo.com/pricing (Dec 2026): $0.0006 per SERP,
- * Priority queue x2. A Maps SERP holds up to 100 results; Local Finder and Organic (Local Pack) SERPs hold 10, so the
+ * Priority queue x2. A Maps SERP is billed per 100 results; Local Finder and Organic (Local Pack) SERPs per 10, so the
  * Local Finder top 20 is two SERPs. Estimates only: every run records the cost DataForSEO actually reports.
  */
 export const PRICE_PER_SERP = 0.0006;
 export const PRIORITY_X: Record<Priority, number> = { normal: 1, high: 2 };
-export const DEPTH: Record<List, number> = { maps: 20, pack: 10, finder: 20 };
-/** New scans search at this zoom; every run of a scan uses the scan's one zoom, so runs stay comparable. */
-export const DEFAULT_ZOOM = 14;
-/** The zoom sent with each search: Local Finder takes 12z-16z, Maps 12z-17z (DataForSEO's own defaults, 9z and 17z, are too wide / too tight). */
-export const searchZoom = (list: List, zoom: number) => Math.round(Math.min(list === "finder" ? 16 : 17, Math.max(12, zoom || DEFAULT_ZOOM)));
+/** Results read per search. Maps reads 100 (the same price as 20), so a rank past 20 is still the real rank. */
+export const DEPTH: Record<List, number> = { maps: 100, pack: 10, finder: 20 };
+/** How many of a search's listings are stored with the point (the point popup and the competitor table). */
+export const TOP_KEPT = 20;
 export const SERPS: Record<List, number> = { maps: 1, pack: 1, finder: 2 };
 export const pricePerCheck = (list: List, p: Priority) => PRICE_PER_SERP * SERPS[list] * PRIORITY_X[p];
+/** Local Finder first: it ranks like a normal Google search (its top 3 is the local pack). */
+export const LIST_ORDER: List[] = ["finder", "maps", "pack"];
+export const mainList = (lists: List[] | null | undefined): List => LIST_ORDER.find((l) => lists?.includes(l)) ?? "finder";
+
+/* ------------------------------------------------------------------ zoom */
+/** DataForSEO's zoom range per list ("latitude,longitude,zoom"): Maps 3z-21z, Local Finder 4z-18z. */
+export const ZOOM_RANGE: Record<Exclude<List, "pack">, [number, number]> = { maps: [3, 21], finder: [4, 18] };
+/** Half the width of the map window DataForSEO searches, in screen pixels. */
+const WINDOW_PX = 300;
+/** A grid of one point (or every point on the business) still needs a window: at least this many meters. */
+const MIN_REACH_M = 250;
+/**
+ * The zoom for one list, worked out from the grid: the widest zoom-in at which the map window around every enabled
+ * point still reaches the business. d = the largest distance from an enabled point to the business;
+ * z = floor(log2(156543.03392 * cos(lat) * 300 / d)), clamped to the list's range. A fixed zoom (the old 12z floor)
+ * left the outer points of a wide grid with the business outside the window: a false "20+".
+ */
+export function zoomFor(points: { lat: number; lng: number; on?: boolean }[], center: { lat: number; lng: number }, list: List): number {
+  const r = ZOOM_RANGE[list === "maps" ? "maps" : "finder"];
+  const d = Math.max(MIN_REACH_M, ...points.filter((p) => p.on !== false).map((p) => distanceM(p, center)));
+  const z = Math.floor(Math.log2((156543.03392 * Math.cos((center.lat * Math.PI) / 180) * WINDOW_PX) / d));
+  return Math.min(r[1], Math.max(r[0], Number.isFinite(z) ? z : r[0]));
+}
+/** The zoom of every list a run searches (the Local Pack is a Google Search: it takes a radius, not a zoom). */
+export function zoomsFor(points: { lat: number; lng: number; on?: boolean }[], center: { lat: number; lng: number }): Record<"maps" | "finder", number> {
+  return { maps: zoomFor(points, center, "maps"), finder: zoomFor(points, center, "finder") };
+}
+/** Runs made before the zoom was worked out from the grid used one zoom per scan, 12z-16z (Finder) or 12z-17z (Maps). */
+const legacyZoom = (list: List, zoom: number) => Math.round(Math.min(list === "finder" ? 16 : 17, Math.max(12, zoom || 14)));
+/** The zoom a run searched (or searches) one list at: the run's own saved zoom, or the old rule for older runs. */
+export function runZoom(cfg: { zoom?: number | null; zooms?: Partial<Record<List, number>> | null } | null | undefined, list: List): number {
+  const z = cfg?.zooms?.[list];
+  return typeof z === "number" && z > 0 ? z : legacyZoom(list, Number(cfg?.zoom ?? 14));
+}
+/** The "latitude,longitude,zoom" (Maps, Local Finder) or "latitude,longitude,radius" (Google Search) of one search. */
+export function coordinate(list: List, lat: number, lng: number, zoom: number): string {
+  return list === "pack" ? `${lat},${lng},200` : `${lat},${lng},${Math.round(zoom)}z`;
+}
 /** above this estimate a run asks for confirmation */
 export const CONFIRM_ABOVE = 1;
 
@@ -274,11 +311,13 @@ export function pointDelta(a: { lat: number; lng: number }[], ra: (number | null
   return rb.map((now, i) => {
     const was = ra[i];
     if (was === -1 || now === -1 || was === undefined || now === undefined) return null;
-    return (was ?? NOT_FOUND) - (now ?? NOT_FOUND);
+    // a Maps rank past 20 reads as "20+", the same as not found
+    const cap = (r: number | null) => (r == null || r > 20 ? NOT_FOUND : r);
+    return cap(was) - cap(now);
   });
 }
 
-/** Normalised business name for matching when there is no id */
+/** Normalised business name: never used to decide a match, only to flag a possible duplicate listing (near miss). */
 export const normName = (s: string) => s.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(/\b(llc|inc|ltd|co|the)\b/g, " ").replace(/\s+/g, " ").trim();
 
 /* ------------------------------------------------------------------ retries */
@@ -306,6 +345,11 @@ export function retryState(prevAttempts: number, code: number | null, rand: numb
   const attempts = prevAttempts + 1;
   if (failAction(code) !== "retry" || attempts >= MAX_ATTEMPTS) return { status: "failed", attempts, nextAt: null };
   return { status: "pending", attempts, nextAt: new Date(nowMs + backoffMs(attempts, rand)).toISOString() };
+}
+/** How a closed run reads: failed when more than half of its searches failed (or none answered), partial with any failure. */
+export function runOutcome(done: number, failed: number): "complete" | "partial" | "failed" {
+  if (done === 0 || failed > (done + failed) / 2) return "failed";
+  return failed > 0 ? "partial" : "complete";
 }
 /** The rank a finished search puts in the results: -1 for an error point (left out of every average). */
 export const resultRank = (t: { status: string; rank: number | null } | undefined) => (!t || t.status !== "done" ? -1 : t.rank ?? null);

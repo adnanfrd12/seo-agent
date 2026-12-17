@@ -6,7 +6,7 @@ import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Columns2, Downlo
 import { competitorsAction, deleteRunsAction, retryErrorsAction, runNoteAction, updateKeywordsAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote } from "@/components/dashboard/source";
 import type { ResultInfo } from "@/lib/rank-tracker/load";
-import { dotColor, dotText, fmtDist, LISTS, mapsHereUrl, pointDelta, searchHereUrl, searchZoom, type Unit } from "@/lib/rank-tracker/shared";
+import { dotColor, dotText, fmtDist, LISTS, mapsHereUrl, pointDelta, runZoom, searchHereUrl, type Unit } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
 import { gridPng, LineChart } from "./charts";
 import { PointMap } from "./point-map";
@@ -298,7 +298,7 @@ export function SpotTab({ c, spot }: { c: ViewCtx; spot: Spot | null }) {
         </div>
         <div className={card}>
           <div className="flex items-center gap-3"><span className="grid size-12 place-items-center rounded-full text-base font-semibold" style={{ background: dotColor(rank).bg, color: dotColor(rank).text, boxShadow: dotColor(rank).ring ? `inset 0 0 0 2px ${dotColor(rank).ring}` : undefined }}>{dotText(rank)}</span>
-            <div><p className="text-sm font-semibold">{rank == null ? (spot?.errorCode === 40102 ? "No results at this point" : "Not in the top 20") : rank === -1 ? "Error: this point has no answer" : `Rank ${rank}`}</p>{was !== undefined && <p className="text-xs text-secondary">Was {dotText(was)} on {fmtShort(c.cmp!.at)}</p>}</div></div>
+            <div><p className="text-sm font-semibold">{rank == null ? (spot?.errorCode === 40102 ? "No results at this point" : "Not in the top 20") : rank === -1 ? "Error: this point has no answer" : rank > 20 ? `Rank ${rank}, past the top 20` : `Rank ${rank}`}</p>{was !== undefined && <p className="text-xs text-secondary">Was {dotText(was)} on {fmtShort(c.cmp!.at)}</p>}</div></div>
           {rank === -1 && spot && spot.status !== "failed" && (
             <div className="mt-3 rounded-md bg-warn-soft px-2.5 py-2 text-xs">
               <p className="font-medium text-warn">{spot.status === "done" ? `The answer is stored (${spot.rank == null ? "not in the top 20" : `rank ${spot.rank}`}), but this map was made before it was read.` : "The answer hadn't arrived when this map was made."}</p>
@@ -314,17 +314,24 @@ export function SpotTab({ c, spot }: { c: ViewCtx; spot: Spot | null }) {
           )}
           <dl className="mt-3 space-y-1 text-xs"><div className="flex justify-between"><dt className="text-muted">Coordinates</dt><dd className="tabular-nums">{p.lat.toFixed(5)}, {p.lng.toFixed(5)}</dd></div>
             <div className="flex justify-between"><dt className="text-muted">Keyword</dt><dd>{cur?.keyword}</dd></div><div className="flex justify-between"><dt className="text-muted">List</dt><dd>{LISTS.find((l) => l.id === c.list)!.label}</dd></div></dl>
-          {spot && (spot.matchedBy || spot.rankAbsolute != null || spot.dfsId || spot.cost != null) && (
+          {spot?.nearMiss && (
+            <div className="mt-3 rounded-md bg-warn-soft px-2.5 py-2 text-xs">
+              <p className="font-medium text-warn">Possible duplicate listing</p>
+              <p className="mt-0.5 text-secondary">&quot;{spot.nearMiss.title}&quot; is #{spot.nearMiss.rank} here with the same {spot.nearMiss.by === "website" ? "website" : "name"} but another Google listing ID, so it isn&apos;t counted as this business.</p>
+            </div>
+          )}
+          {spot && (spot.matchedBy || spot.rankAbsolute != null || spot.dfsId || spot.cost != null || spot.resultsCount != null) && (
             <dl className="mt-2 space-y-1 border-t border-hairline pt-2 text-xs">
               {spot.matchedBy && <div className="flex justify-between"><dt className="text-muted">Matched by</dt><dd>{spot.matchedBy === "name" ? "name match" : spot.matchedBy === "cid" ? "CID" : "Place ID"}</dd></div>}
               {spot.rankAbsolute != null && <div className="flex justify-between"><dt className="text-muted">Position on the page</dt><dd className="tabular-nums">{spot.rankAbsolute}</dd></div>}
+              {spot.resultsCount != null && <div className="flex justify-between"><dt className="text-muted">Listings read</dt><dd className="tabular-nums">{spot.resultsCount}</dd></div>}
               {spot.dfsId && <div className="flex justify-between gap-2"><dt className="text-muted">DataForSEO task</dt><dd className="truncate font-mono text-[10px]">{spot.dfsId}</dd></div>}
               {spot.cost != null && spot.cost > 0 && <div className="flex justify-between"><dt className="text-muted">Cost</dt><dd className="tabular-nums">${spot.cost.toFixed(4)}</dd></div>}
             </dl>
           )}
           <div className="mt-2 flex flex-col gap-1 text-xs font-medium">
             {cur && <button type="button" onClick={() => window.open(searchHereUrl(cur.keyword, p.lat, p.lng, Date.now()), "_blank", "noopener,noreferrer")} className="text-left text-accent">Search from here (Google Search) ↗</button>}
-            {cur && <a href={spot?.checkUrl && c.list === "maps" ? spot.checkUrl : mapsHereUrl(cur.keyword, p.lat, p.lng, searchZoom(c.list, c.run.config.zoom))} target="_blank" rel="noreferrer" className="text-accent">Maps view, then press Search this area ↗</a>}
+            {cur && <a href={spot?.checkUrl && c.list === "maps" ? spot.checkUrl : mapsHereUrl(cur.keyword, p.lat, p.lng, runZoom(c.run.config, c.list))} target="_blank" rel="noreferrer" className="text-accent">Maps view, then press Search this area ↗</a>}
             {spot?.checkUrl && <a href={spot.checkUrl} target="_blank" rel="noreferrer" className="text-accent">DataForSEO check URL ↗</a>}
             <details className="font-normal text-secondary"><summary className="cursor-pointer font-medium text-accent">How to verify</summary>
               <ol className="mt-1 list-decimal space-y-0.5 pl-4">

@@ -9,7 +9,7 @@ import type { Place, Suggestion } from "@/lib/google/places";
 import type { Business, ScanRow } from "@/lib/rank-tracker/engine";
 import {
   activePoints, buildGrid, distances, estimateCost, fmtDist, FREQS, fromM, GRID_SIZES, LISTS, MAX_POINTS, polygonCenter, polygonSpacing, pricePerCheck, toM,
-  type Freq, type GridPoint, type List, type Mode, type Priority, type Shape, type Unit, DEFAULT_ZOOM } from "@/lib/rank-tracker/shared";
+  type Freq, type GridPoint, type List, type Mode, type Priority, type Shape, type Unit, mainList, zoomsFor } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
 import { GMap, type MapDot } from "./gmap";
 import { Switch } from "./ui";
@@ -24,7 +24,7 @@ const label = "mb-1.5 block text-[13px] font-medium text-secondary";
 const seg = (on: boolean) => cn("inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 text-[13px] font-medium transition-colors", on ? "border-foreground/70 bg-surface-muted text-foreground" : "border-border bg-surface text-secondary hover:bg-surface-muted");
 
 function placeToBusiness(p: Place): Business {
-  return { name: p.name, address: p.address, place_id: p.placeId, cid: p.cid, category: p.category, maps_url: p.mapsUrl, phone: p.phone, website: p.website, rating: p.rating, reviews: p.reviews };
+  return { name: p.name, address: p.address, place_id: p.placeId, cid: p.cid, category: p.category, maps_url: p.mapsUrl, phone: p.phone, website: p.website, rating: p.rating, reviews: p.reviews, lat: p.lat, lng: p.lng };
 }
 
 function allZones(): string[] {
@@ -65,7 +65,6 @@ export function ScanForm({ apiKey, scan, keywords, groups, canEdit }: {
   const [language, setLanguage] = useState(scan?.language_code ?? "en");
   const [device, setDevice] = useState<"desktop" | "mobile">(scan?.device ?? "desktop");
   const [priority, setPriority] = useState<Priority>(scan?.priority ?? "normal");
-  const [zoom, setZoom] = useState<number>(scan?.zoom ?? DEFAULT_ZOOM);
 
   const tzDefault = useMemo(() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return "UTC"; } }, []);
   const [freq, setFreq] = useState<Freq>(scan?.schedule?.freq ?? "once");
@@ -145,6 +144,13 @@ export function ScanForm({ apiKey, scan, keywords, groups, canEdit }: {
   const kwCount = existing + newKw.length;
   const active = activePoints(points);
   const est = estimateCost(active, kwCount, lists, priority);
+  // each list's zoom is worked out from the grid: the map window around every point reaches the business
+  const bLat = business?.lat ?? null, bLng = business?.lng ?? null, gLat = gridCenter?.lat ?? null, gLng = gridCenter?.lng ?? null;
+  const zooms = useMemo(() => {
+    const anchor = bLat != null && bLng != null ? { lat: bLat, lng: bLng } : gLat != null && gLng != null ? { lat: gLat, lng: gLng } : null;
+    return anchor ? zoomsFor(points, anchor) : null;
+  }, [points, bLat, bLng, gLat, gLng]);
+  const zoom = zooms ? (mainList(lists) === "maps" ? zooms.maps : zooms.finder) : 0;
   const perMonth = { once: 0, daily: anyDay ? 30 : (days.length || 7) * 4.3, weekly: 4.3, twice_monthly: 2, monthly: 1, custom: 30 / Math.max(1, every) }[freq];
 
   const dots: MapDot[] = useMemo(() => points.map((p) => ({
@@ -321,7 +327,7 @@ export function ScanForm({ apiKey, scan, keywords, groups, canEdit }: {
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div><span className={label}>Speed</span><div className="flex gap-1"><button type="button" className={seg(priority === "normal")} onClick={() => setPriority("normal")}>Normal</button><button type="button" className={seg(priority === "high")} onClick={() => setPriority("high")}>High, 2× price</button></div></div>
-                  <div><label className={label} htmlFor="rt-zoom">Map zoom per search</label><select id="rt-zoom" value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className={input}>{[12, 13, 14, 15, 16, 17].map((z) => <option key={z} value={z}>{z}z{z === DEFAULT_ZOOM ? " (default)" : ""}{z === 17 ? " (Maps only; Local Finder uses 16z)" : ""}</option>)}</select><p className="mt-1 text-[11px] text-muted">Every run uses this zoom, so runs stay comparable. Changing it makes new runs differ from old ones.</p></div>
+                  <div><span className={label}>Map zoom per search</span><p className="text-sm">{zooms ? [lists.includes("finder") ? `Local Finder ${zooms.finder}z` : null, lists.includes("maps") ? `Google Maps ${zooms.maps}z` : null].filter(Boolean).join(", ") || "Not used by the Local Pack" : "Choose the business first"}</p><p className="mt-1 text-[11px] text-muted">Set from the grid, so the map around every point reaches the business. A wider grid zooms out.</p></div>
                 </div>
                 <p className="text-xs text-muted">Normal: DataForSEO standard queue, results in about 5 minutes (up to 45). High: priority queue, about a minute.</p>
                 <p className="rounded-lg bg-surface-muted px-3 py-2 text-xs text-secondary">Data source: <b>SERP API: DataForSEO</b> (Google Maps, Google Search local pack, Local Finder)</p>
