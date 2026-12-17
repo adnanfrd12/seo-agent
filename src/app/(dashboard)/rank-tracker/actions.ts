@@ -190,6 +190,21 @@ export async function progressAction(scanIds: string[]): Promise<R<{ runs: Progr
   return { ok: true, runs: (after ?? []).map((r) => ({ runId: r.id, scanId: r.scan_id, status: r.status, total: r.total, done: r.done, failed: r.failed, cost: Number(r.cost) })) };
 }
 
+/** The run in progress, one keyword and list: each point's answer so far (the map fills in while the run collects). Reads only. */
+export async function liveGridAction(runId: string, keywordId: string, list: List): Promise<R<{ tasks: { point_idx: number; status: string; rank: number | null }[] }>> {
+  const g = await member(); if ("error" in g) return { ok: false, error: g.error! };
+  if (!uuid(runId) || !uuid(keywordId)) return { ok: false, error: "Run not found." };
+  const db = await createClient();
+  const out: { point_idx: number; status: string; rank: number | null }[] = [];
+  for (let from = 0; from < 20_000; from += 1000) {
+    const { data, error } = await db.from("rt_tasks").select("point_idx, status, rank").eq("run_id", runId).eq("keyword_id", keywordId).eq("list", list).order("point_idx").range(from, from + 999);
+    if (error) return { ok: false, error: error.message };
+    out.push(...((data ?? []) as typeof out));
+    if ((data ?? []).length < 1000) break;
+  }
+  return { ok: true, tasks: out };
+}
+
 export async function cancelRunAction(runId: string): Promise<R<{ message: string }>> {
   const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
   const admin = createAdminClient();

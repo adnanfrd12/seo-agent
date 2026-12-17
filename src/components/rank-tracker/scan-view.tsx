@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Columns2, Copy, Download, ExternalLink, Eye, EyeOff, FileImage, FileSpreadsheet, FileText, Film, Globe, Info as InfoIcon, Layers, Link2, ListChecks, Loader2, MapPin, MoreHorizontal, Play, Plus, RefreshCw, Repeat, Search, Settings2, Share2, Table2, Target, Trash2, Trophy, Users } from "lucide-react";
-import { addKeywordsAction, cancelRunAction, competitorsAction, deleteKeywordRunAction, deleteRunsAction, retryErrorsAction, deleteScansAction, duplicateScanAction, progressAction, runAction, runDataAction, spotAction, syncLbmAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
+import { addKeywordsAction, cancelRunAction, competitorsAction, deleteKeywordRunAction, deleteRunsAction, retryErrorsAction, deleteScansAction, duplicateScanAction, liveGridAction, progressAction, runAction, runDataAction, spotAction, syncLbmAction, type Competitor, type Spot } from "@/app/(dashboard)/rank-tracker/actions";
 import { SourceNote, SourceScope } from "@/components/dashboard/source";
 import type { Detail, ResultInfo, RunData, RunInfo } from "@/lib/rank-tracker/load";
-import { distanceM, dotColor, dotText, estimateCost, fmtDist, freqLabel, LISTS, mapsHereUrl, pointDelta, pointMetrics, runZoom, searchHereUrl, trendChange, trendPoints, type List, type Unit } from "@/lib/rank-tracker/shared";
+import { distanceM, dotColor, dotText, estimateCost, fmtDist, freqLabel, LISTS, liveRanks, mapsHereUrl, pointDelta, pointMetrics, runZoom, searchHereUrl, trendChange, trendPoints, WAITING, type List, type Unit } from "@/lib/rank-tracker/shared";
 import { cn } from "@/lib/utils";
 import { gridGif, gridPng, LineChart } from "./charts";
 import { GMap, type MapDot } from "./gmap";
@@ -126,8 +126,29 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
     return () => { alive = false; clearTimeout(t); };
   }, [active, s.id, router]);
 
+  // while a run is collecting, the map shows that run for the chosen keyword and list (points fill in as answers arrive),
+  // unless the person steps back to an older run; "Running now" brings it back
+  const [follow, setFollow] = useState(true);
+  const liveRun = active && follow && !lbm && kw && active.config?.points?.length && (!active.config.keywordIds?.length || active.config.keywordIds.includes(kw)) && (active.config.lists ?? []).includes(list) ? active : null;
+  const liveKey = liveRun ? `${liveRun.id}|${kw}|${list}` : "";
+  const [liveGrid, setLiveGrid] = useState<{ key: string; ranks: (number | null)[] } | null>(null);
+  useEffect(() => {
+    if (!liveRun || !kw) return;
+    let alive = true, t: ReturnType<typeof setTimeout> | undefined;
+    const pull = async () => {
+      const r = await liveGridAction(liveRun.id, kw, list).catch(() => null);
+      if (!alive) return;
+      if (r?.ok) setLiveGrid({ key: liveKey, ranks: liveRanks(liveRun.config.points, r.tasks) });
+      t = setTimeout(pull, 3000);
+    };
+    pull();
+    return () => { alive = false; clearTimeout(t); };
+  }, [liveKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const liveRanksNow = liveRun ? (liveGrid?.key === liveKey ? liveGrid.ranks : liveRun.config.points.map(() => WAITING)) : null;
+  const liveTally = liveRanksNow ? { waiting: liveRanksNow.filter((r) => r === WAITING).length, ranked: liveRanksNow.filter((r) => typeof r === "number" && r >= 1 && r <= 20).length, none: liveRanksNow.filter((r) => r == null || (typeof r === "number" && r > 20)).length, errors: liveRanksNow.filter((r) => r === -1).length, total: liveRanksNow.length } : null;
+
   // a different keyword, list or run clears the selected point
-  const viewKey = `${kw}|${list}|${run?.id ?? ""}`;
+  const viewKey = `${kw}|${list}|${liveRun?.id ?? run?.id ?? ""}`;
   const [shownKey, setShownKey] = useState(viewKey);
   if (shownKey !== viewKey) { setShownKey(viewKey); setPoint(null); setShowing(null); setSpot(null); }
   // until a dot is clicked, the Spot tab shows the searched point nearest the business
@@ -139,14 +160,16 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
     return best;
   }, [run]);
   const spotPoint = point ?? home;
+  // a clicked dot of the run in progress opens that run's answer at the point
+  const spotRun = point != null && liveRun ? liveRun : run;
   useEffect(() => {
-    if (spotPoint == null || !run || !kw) return;
-    const idx = run.config.points[spotPoint]?.idx;
+    if (spotPoint == null || !spotRun || !kw) return;
+    const idx = spotRun.config.points[spotPoint]?.idx;
     if (idx == null) return;
     let alive = true;
-    spotAction(run.id, kw, list, idx).then((r) => { if (alive && r.ok) setSpot(r.spot); });
+    spotAction(spotRun.id, kw, list, idx).then((r) => { if (alive && r.ok) setSpot(r.spot); });
     return () => { alive = false; };
-  }, [spotPoint, run, kw, list]);
+  }, [spotPoint, spotRun, kw, list]);
 
   // the businesses found in the shown run (for the Competitors menu on the map)
   const compKey = run && kw ? `${run.id}|${kw}|${list}` : "";
@@ -207,20 +230,20 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
 
   const cur = res(run?.id);
   const prev = res(cmp?.id);
-  const pts = useMemo(() => run?.config.points ?? [], [run]);
-  const ranks = useMemo(() => showing?.ranks ?? cur?.ranks ?? [], [showing, cur]);
-  const delta = useMemo(() => (showDelta && cmp && run ? pointDelta(cmp.config.points, prev?.ranks ?? [], pts, cur?.ranks ?? []) : null), [showDelta, cmp, run, prev, pts, cur]);
+  const pts = useMemo(() => (liveRun ? liveRun.config.points : run?.config.points) ?? [], [run, liveRun]);
+  const ranks = useMemo(() => showing?.ranks ?? liveRanksNow ?? cur?.ranks ?? [], [showing, liveRanksNow, cur]);
+  const delta = useMemo(() => (showDelta && cmp && run && !liveRun ? pointDelta(cmp.config.points, prev?.ranks ?? [], pts, cur?.ranks ?? []) : null), [showDelta, cmp, run, prev, pts, cur, liveRun]);
   // the same dots object until something on the map changes, so the map doesn't redraw every dot (and flicker) on each click
   const dots: MapDot[] = useMemo(() => pts.map((p, i) => {
     if (delta) { const v = delta[i]; return { lat: p.lat, lng: p.lng, bg: v == null ? "#cbd5e1" : v > 0 ? "#16a34a" : v < 0 ? "#dc2626" : "#94a3b8", text: "#fff", label: v == null ? "–" : v > 0 ? `+${v}` : String(v), title: "Change vs the compared run" }; }
     const c = dotColor(ranks[i]);
-    return { lat: p.lat, lng: p.lng, bg: c.bg, text: c.text, ring: c.ring, label: numbers || ranks[i] === -1 ? dotText(ranks[i]) : "", title: ranks[i] === -1 ? `Error: no answer at this point (click for details) · ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : `Rank ${dotText(ranks[i])} · ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` };
+    return { lat: p.lat, lng: p.lng, bg: c.bg, text: c.text, ring: c.ring, label: numbers || ranks[i] === -1 ? dotText(ranks[i]) : "", title: ranks[i] === WAITING ? `Waiting for a result · ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : ranks[i] === -1 ? `Error: no answer at this point (click for details) · ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : `Rank ${dotText(ranks[i])} · ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` };
   }), [pts, delta, ranks, numbers]);
   const m = cur ? pointMetrics(cur.ranks) : null;
   // the run's answers at this keyword's points: a rank, not in the top 20, or an error (never counted as a rank)
   const tally = cur && !cur.lite ? { ranked: cur.ranks.filter((r) => typeof r === "number" && r >= 1 && r <= 20).length, none: cur.ranks.filter((r) => r == null || (typeof r === "number" && r > 20)).length, errors: cur.ranks.filter((r) => r === -1).length, total: cur.ranks.length } : null;
   const kwName = d.keywords.find((k) => k.id === kw)?.keyword ?? cur?.keyword ?? "";
-  const cfg = run?.config;
+  const cfg = liveRun?.config ?? run?.config;
   const unit = (s.unit as Unit) ?? "mi";
 
   const allRows = useMemo(() => d.keywords.map((k) => {
@@ -386,10 +409,13 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
                   <div className="min-w-0 flex-1"><KeywordPicker rows={allRows} value={kw} onPick={(id) => { setKw(id); setRunId(null); setCmpId(undefined); }} canEdit={canEdit} addKeywords={addKeywords} onManage={() => setTab("keywords")} /></div>
                 </div>
                 <div className="flex min-w-0 items-center rounded-lg border border-border bg-surface p-0.5">
-                  <button type="button" aria-label="Older run" disabled={!run || runsFor.indexOf(run) >= runsFor.length - 1} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) + 1].id); setCmpId(undefined); }} className="grid size-8 shrink-0 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronLeft className="size-4" /></button>
+                  <button type="button" aria-label="Older run" disabled={liveRun ? !runsFor.length : !run || runsFor.indexOf(run) >= runsFor.length - 1} onClick={() => { if (liveRun) { setFollow(false); setRunId(runsFor[0].id); } else setRunId(runsFor[runsFor.indexOf(run!) + 1].id); setCmpId(undefined); }} className="grid size-8 shrink-0 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronLeft className="size-4" /></button>
+                  {liveRun ? <span className="min-w-0 flex-1 truncate px-1 text-center text-[12px]"><span className="mr-1 inline-block size-1.5 animate-pulse rounded-full bg-accent align-middle" /><b>{fmtShort(liveRun.at)}</b><span className="text-muted"> running now</span></span> : <>
                   <span className="min-w-0 flex-1 truncate px-1 text-center text-[12px]"><span className="mr-1 inline-block size-1.5 rounded-full bg-positive align-middle" /><b>{run ? fmtShort(run.at) : "No runs"}</b>{run && (runsFor[0]?.id === run.id ? <span className="text-muted"> latest run</span> : <span className="text-muted"> {runsFor.indexOf(run)} run{runsFor.indexOf(run) === 1 ? "" : "s"} ago</span>)}{cmp && <span className="text-muted"> · vs {fmtShort(cmp.at)}</span>}</span>
                   {run && runsFor[0] && runsFor[0].id !== run.id && <button type="button" onClick={() => { setRunId(runsFor[0].id); setCmpId(undefined); }} className="h-7 shrink-0 rounded-md border border-border px-2 text-[12px] font-medium hover:bg-surface-muted">Latest</button>}
-                  <button type="button" aria-label="Newer run" disabled={!run || runsFor.indexOf(run) <= 0} onClick={() => { setRunId(runsFor[runsFor.indexOf(run!) - 1].id); setCmpId(undefined); }} className="grid size-8 shrink-0 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronRight className="size-4" /></button>
+                  {active && !follow && <button type="button" onClick={() => setFollow(true)} className="h-7 shrink-0 rounded-md border border-accent/40 bg-accent-soft px-2 text-[12px] font-medium text-accent">Running now</button>}
+                  </>}
+                  <button type="button" aria-label="Newer run" disabled={!!liveRun || ((!run || runsFor.indexOf(run) <= 0) && !(active && !follow))} onClick={() => { if (run && runsFor.indexOf(run) > 0) setRunId(runsFor[runsFor.indexOf(run) - 1].id); else setFollow(true); setCmpId(undefined); }} className="grid size-8 shrink-0 place-items-center rounded-md text-secondary hover:bg-surface-muted disabled:opacity-30"><ChevronRight className="size-4" /></button>
                 </div>
                 <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5">
                   {canEdit && <button type="button" title="Run now" aria-label="Run now" disabled={busy || !!active} onClick={() => runNow()} className={cn(tbtn, "bg-accent-soft text-accent hover:bg-accent-soft")}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}</button>}
@@ -479,7 +505,14 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
 
           {/* right: the map with its toolbar and info box, then the runs */}
           <section className="min-w-0">
-            {run && cur && !cur.lite && tally && !showing && (
+            {liveTally && !showing && (
+              <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-accent-soft px-3 py-2 text-[13px] text-accent">
+                <span className="inline-flex items-center gap-1.5 font-medium"><Loader2 className="size-3.5 animate-spin" />Collecting: {liveTally.total - liveTally.waiting} / {liveTally.total} points answered for this keyword</span>
+                <span className="text-secondary">{liveTally.ranked} ranked · {liveTally.none} not in the top 20 · {liveTally.errors} error{liveTally.errors === 1 ? "" : "s"} · {liveTally.waiting} waiting</span>
+                {runsFor[0] && <button type="button" onClick={() => { setFollow(false); setRunId(runsFor[0].id); setCmpId(undefined); }} className="ml-auto h-7 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted">Show the last finished run</button>}
+              </div>
+            )}
+            {!liveRun && run && cur && !cur.lite && tally && !showing && (
               <div className={cn("mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-2 text-[13px]",
                 run.error && tally.errors ? "bg-negative-soft text-negative" : tally.errors ? "bg-warn-soft text-warn" : "bg-positive-soft text-positive")}>
                 <span className="font-medium">{run.error && tally.errors ? run.error : tally.errors ? `Partial: ${tally.total - tally.errors} done, ${tally.errors} error${tally.errors === 1 ? "" : "s"}` : `Complete: ${tally.total} / ${tally.total} points answered`}</span>
@@ -494,16 +527,17 @@ export function ScanView({ d: base, canEdit, apiKey, scans }: { d: Detail; canEd
               </p>
             )}
             <div className={cn("@container relative h-[min(64vh,600px)] min-h-[400px] overflow-hidden border border-border bg-surface", doneRuns.length ? "rounded-t-xl" : "rounded-xl")}>
-              {!showing && (run?.lite || cur?.lite) ? (
+              {!showing && !liveRun && (run?.lite || cur?.lite) ? (
                 <div className="grid h-full place-items-center p-6 text-center text-sm text-secondary"><div><Loader2 className="mx-auto mb-2 size-5 animate-spin" />Loading this run&apos;s map…</div></div>
-              ) : cur || showing ? (
+              ) : cur || showing || liveRun ? (
                 <GMap apiKey={apiKey} center={cfg?.center ?? { lat: s.center_lat, lng: s.center_lng }} business={s.business.name} dots={dots} selected={point} hidePin={!pinOn} controls fitPad={narrow ? { top: 16, bottom: 16, left: 12, right: 12 } : { top: 24, bottom: 76, left: 24, right: 24 }} onDot={(i) => { setMenu(null); setPoint(i); setTab("spot"); }}
                   onDotMenu={(i, x, y) => {
                     setMenu({ i, x, y });
                     const idx = pts[i]?.idx;
-                    if (run && kw && idx != null) spotAction(run.id, kw, list, idx).then((r) => { if (r.ok) setMenu((mm) => (mm && mm.i === i ? { ...mm, check: r.spot?.checkUrl ?? null } : mm)); });
+                    const on = liveRun ?? run;
+                    if (on && kw && idx != null) spotAction(on.id, kw, list, idx).then((r) => { if (r.ok) setMenu((mm) => (mm && mm.i === i ? { ...mm, check: r.spot?.checkUrl ?? null } : mm)); });
                   }}
-                  fitKey={`${run?.id}-${pts.length}`} className="absolute inset-0" />
+                  fitKey={`${liveRun?.id ?? run?.id}-${pts.length}`} className="absolute inset-0" />
               ) : (
                 <div className="grid h-full place-items-center p-6 text-center text-sm text-secondary">
                   {active ? <div><Loader2 className="mx-auto mb-2 size-5 animate-spin" />The first run is in progress. Results appear here when it finishes (Normal speed: about 5 minutes, up to 45).</div>

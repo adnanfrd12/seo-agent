@@ -132,3 +132,14 @@ test("keyword filters: contains, leave out, rising, position, clicks, hidden", a
   assert.deepEqual(names({ hidden: true }), ["amish cabinets"]);
   assert.deepEqual(names({ show: "new" }, new Set(["10x10 kitchen"])).includes("10x10 kitchen"), false);
 });
+
+test("live GMB map: answered points show, the rest wait", async () => {
+  const { liveRanks, WAITING, dotText } = await import("@/lib/rank-tracker/shared");
+  const pts = [{ idx: 0 }, { idx: 1 }, { idx: 2 }, { idx: 3 }, { idx: 4 }];
+  const r = liveRanks(pts, [
+    { point_idx: 0, status: "done", rank: 3 }, { point_idx: 1, status: "done", rank: null },
+    { point_idx: 2, status: "posted", rank: null }, { point_idx: 3, status: "failed", rank: null },
+  ]);
+  assert.deepEqual(r, [3, null, WAITING, -1, -1]);
+  assert.equal(dotText(WAITING), "");
+});

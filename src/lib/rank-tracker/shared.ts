@@ -181,6 +181,7 @@ export { NOT_FOUND };
 
 /** Dot colours, matched to the LBM geogrid: one colour per rank 1-8, red for 9-20, slate for not found. White numbers. */
 export function dotColor(rank: number | null | undefined): { bg: string; text: string; ring?: string } {
+  if (rank === WAITING) return { bg: "#e2e8f0", text: "#64748b", ring: "#94a3b8" }; // the run in progress has no answer here yet
   if (rank === -1) return { bg: "#ffffff", text: "#dc2626", ring: "#dc2626" }; // the search failed: an error, never a rank
   if (rank === undefined) return { bg: "#cbd5e1", text: "#475569" };
   if (rank == null || rank > 20) return { bg: "#5f6b80", text: "#ffffff" };
@@ -200,7 +201,7 @@ export const DOT_LEGEND: { label: string; rank: number | null }[] = [
   { label: "6", rank: 6 }, { label: "7", rank: 7 }, { label: "8", rank: 8 }, { label: "9–20", rank: 9 }, { label: "20+", rank: null },
   { label: "E error, retry available", rank: -1 },
 ];
-export const dotText = (r: number | null | undefined) => (r === -1 ? "E" : r === undefined ? "–" : r == null || r > 20 ? "20+" : String(r));
+export const dotText = (r: number | null | undefined) => (r === WAITING ? "" : r === -1 ? "E" : r === undefined ? "–" : r == null || r > 20 ? "20+" : String(r));
 /** a rank pill colour for averages */
 export function avgTone(v: number | null): string {
   if (v == null) return "bg-surface-muted text-muted";
@@ -353,6 +354,13 @@ export function runOutcome(done: number, failed: number): "complete" | "partial"
 }
 /** The rank a finished search puts in the results: -1 for an error point (left out of every average). */
 export const resultRank = (t: { status: string; rank: number | null } | undefined) => (!t || t.status !== "done" ? -1 : t.rank ?? null);
+/** a point of the run in progress that has no answer yet (only on the live map, never stored) */
+export const WAITING = -2;
+/** the live map of a run in progress: a rank, null (not in the top 20), -1 (failed) or WAITING, in the order of the run's points */
+export function liveRanks(points: { idx: number }[], tasks: { point_idx: number; status: string; rank: number | null }[]): (number | null)[] {
+  const by = new Map(tasks.map((t) => [t.point_idx, t]));
+  return points.map((p) => { const t = by.get(p.idx); return !t ? -1 : t.status === "done" ? t.rank ?? null : t.status === "failed" ? -1 : WAITING; });
+}
 
 /* ------------------------------------------------------------------ search from here */
 /**
