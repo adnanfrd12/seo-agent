@@ -124,6 +124,8 @@ const ort: Adapter = {
 };
 
 /* ----------------------------------------------------------------- GMB Rank Tracker */
+// 'posting' = claimed by one worker and being sent: it may already be paid for, so it counts as out, like 'posted'
+const WAITING_GMB = ["pending", "posting", "posted"];
 const gmb: Adapter = {
   mod: "gmb", table: "rt_runs",
   async loadOpen(admin, limit) {
@@ -132,20 +134,20 @@ const gmb: Adapter = {
   },
   async counts(admin, id) {
     const c = async (st: string[]) => (await admin.from("rt_tasks").select("id", { count: "exact", head: true }).eq("run_id", id).in("status", st)).count ?? 0;
-    const [total, waiting, posted, last] = await Promise.all([
-      c(["pending", "posted", "done", "failed"]), c(["pending", "posted"]), c(["posted"]),
+    const [total, waiting, out, last] = await Promise.all([
+      c([...WAITING_GMB, "done", "failed"]), c(WAITING_GMB), c(["posting", "posted"]),
       admin.from("rt_tasks").select("updated_at").eq("run_id", id).in("status", ["done", "failed"]).order("updated_at", { ascending: false }).limit(1),
     ]);
-    return { total, waiting, paidOut: posted, lastFinalAt: last.data?.[0]?.updated_at ? ms(last.data[0].updated_at, 0) : null };
+    return { total, waiting, paidOut: out, lastFinalAt: last.data?.[0]?.updated_at ? ms(last.data[0].updated_at, 0) : null };
   },
   async endRows(admin, id, reason, mode) {
-    const { data } = await admin.from("rt_tasks").update({ status: "failed", error: reason }).eq("run_id", id).in("status", mode === "all" ? ["pending", "posted"] : ["pending"]).select("id");
+    const { data } = await admin.from("rt_tasks").update({ status: "failed", error: reason }).eq("run_id", id).in("status", mode === "all" ? WAITING_GMB : ["pending"]).select("id");
     return data?.length ?? 0;
   },
-  // the module's own advance posts waiting searches and collects the posted ones whose answer is ready
+  // the module's own advance posts waiting searches, repairs cut-off posts and collects the posted ones whose answer is ready
   async repairIdle(admin, id) {
     const idle = iso(Date.now() - LIMITS.ROW_IDLE_MINUTES * 60_000);
-    const { count } = await admin.from("rt_tasks").select("id", { count: "exact", head: true }).eq("run_id", id).in("status", ["pending", "posted"]).lt("updated_at", idle);
+    const { count } = await admin.from("rt_tasks").select("id", { count: "exact", head: true }).eq("run_id", id).in("status", WAITING_GMB).lt("updated_at", idle);
     if (!count) return 0;
     await pump(admin, id, 15_000).catch(() => undefined);
     return count;
@@ -157,7 +159,9 @@ const gmb: Adapter = {
   async bareClose(admin, id, cause) {
     const c = async (st: string) => (await admin.from("rt_tasks").select("id", { count: "exact", head: true }).eq("run_id", id).eq("status", st)).count ?? 0;
     const [done, failed] = await Promise.all([c("done"), c("failed")]);
-    await admin.from("rt_runs").update({ status: cause === "person" ? "cancelled" : done === 0 ? "failed" : failed > 0 ? "partial" : "complete", done, failed, finished_at: iso(), error: done === 0 ? "Every search failed." : null }).eq("id", id).in("status", ["queued", "running"]);
+    // the same rule as a normal close: failed when more than half of the searches failed
+    const outcome = done === 0 || failed > (done + failed) / 2 ? "failed" : failed > 0 ? "partial" : "complete";
+    await admin.from("rt_runs").update({ status: cause === "person" ? "cancelled" : outcome, done, failed, finished_at: iso(), error: done === 0 ? "Every search failed." : outcome === "failed" ? `${failed} of ${done + failed} searches failed.` : null }).eq("id", id).in("status", ["queued", "running"]);
   },
 };
 

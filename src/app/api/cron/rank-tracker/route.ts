@@ -14,14 +14,15 @@ function authorized(request: NextRequest): boolean {
 }
 
 /**
- * Google Business Rank Tracker: finishes open runs (searches whose pingback was missed) and starts scheduled scans
- * that are due, inside the automatic share of each organization's daily DataForSEO budget.
+ * Google Business Rank Tracker: moves open runs on (searches whose pingback was missed) and starts scheduled scans
+ * that are due, inside the automatic share of each organization's daily DataForSEO budget. Both the 5-minute sweep
+ * and the twice-daily call start due scans, so a schedule runs within minutes of its time.
  */
 async function handle(request: NextRequest) {
   if (!authorized(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const admin = createAdminClient();
   try {
-    // ?sweep=1 (every 5 minutes): finish open runs only; the twice-daily call also starts scheduled scans
+    // ?sweep=1 (every 5 minutes, Supabase Cron): a shorter pass; the twice-daily Vercel call has the full 270 s
     const sweep = request.nextUrl.searchParams.get("sweep") === "1";
     const summary = sweep
       ? await cronTick(admin, Date.now() + 100_000, { sweepOnly: true })

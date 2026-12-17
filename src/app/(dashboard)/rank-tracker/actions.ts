@@ -9,9 +9,9 @@ import { autocomplete, placeDetails, PlacesError, resolveMapsUrl, textSearch, ty
 import { LbmSyncError, syncLbmScans } from "@/lib/rank-tracker/lbm";
 import { loadRunData, type RunData } from "@/lib/rank-tracker/load";
 import { stopRun } from "@/lib/runs/sweep";
-import { cancelRun, pump, retryFailed, RunError, startRun, type Business, type RunConfig, type TopEntry } from "@/lib/rank-tracker/engine";
+import { anchorOf, cancelRun, retryFailed, RunError, startRun, type Business, type RunConfig, type TopEntry } from "@/lib/rank-tracker/engine";
 import {
-  distanceM, GRID_SIZES, MAX_KEYWORDS, MAX_POINTS, NOT_FOUND, nextRun, normName,
+  distanceM, GRID_SIZES, mainList, MAX_KEYWORDS, MAX_POINTS, NOT_FOUND, nextRun, normName, zoomFor,
   type GridPoint, type List, type Mode, type Priority, type Schedule, type Shape, type Unit,
 } from "@/lib/rank-tracker/shared";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -107,12 +107,15 @@ export async function saveScanAction(input: ScanInput, opts: { run?: boolean; co
   };
   const row = {
     client_id: g.client.id, name: input.name.trim().slice(0, 160), group_id: uuid(input.groupId) ? input.groupId : null,
-    business: { name: b.name.slice(0, 200), address: b.address ?? null, place_id: b.place_id ?? null, cid: b.cid ?? null, category: b.category ?? null, maps_url: b.maps_url ?? null, phone: b.phone ?? null, website: b.website ?? null, rating: b.rating ?? null, reviews: b.reviews ?? null },
+    business: { name: b.name.slice(0, 200), address: b.address ?? null, place_id: b.place_id ?? null, cid: b.cid ?? null, category: b.category ?? null, maps_url: b.maps_url ?? null, phone: b.phone ?? null, website: b.website ?? null, rating: b.rating ?? null, reviews: b.reviews ?? null,
+      lat: Number.isFinite(b.lat) ? Number(b.lat) : null, lng: Number.isFinite(b.lng) ? Number(b.lng) : null },
     center_lat: input.lat, center_lng: input.lng, shape: input.shape, grid_size: input.size, unit: input.unit, mode: input.mode,
     radius_m: Math.round(input.radiusM * 100) / 100, spacing_m: Math.round(input.spacingM * 100) / 100, polygon: input.shape === "area" ? input.polygon : null,
     points: input.points.map((p) => ({ lat: Number(p.lat.toFixed(7)), lng: Number(p.lng.toFixed(7)), on: !!p.on, row: p.row ?? null, col: p.col ?? null, custom: !!p.custom })),
     lists: [...new Set(input.lists.filter((l) => ["maps", "pack", "finder"].includes(l)))], language_code: /^[a-z]{2}(-[A-Z]{2})?$/.test(input.language) ? input.language : "en",
-    device: input.device === "mobile" ? "mobile" : "desktop", priority: input.priority === "high" ? "high" : "normal", zoom: Math.min(17, Math.max(12, Math.round(input.zoom || 14))),
+    device: input.device === "mobile" ? "mobile" : "desktop", priority: input.priority === "high" ? "high" : "normal",
+    // worked out from the grid (every run works it out again from the points it searches)
+    zoom: zoomFor(input.points, anchorOf(b, { lat: input.lat, lng: input.lng }), mainList(input.lists)),
     schedule, next_run_at: nextRun(schedule, new Date())?.toISOString() ?? null, tags: cleanTags(input.tags), updated_at: new Date().toISOString(),
   };
   try {
@@ -129,14 +132,8 @@ export async function saveScanAction(input: ScanInput, opts: { run?: boolean; co
       id = data.id as string;
     }
     if (kws.length) {
-      const { data: cur } = await admin.from("rt_keywords").select("keyword").eq("scan_id", id);
-      const have = new Set((cur ?? []).map((k) => k.keyword.toLowerCase()));
-      const add = kws.filter((k) => !have.has(k.toLowerCase()));
-      if (have.size + add.length > MAX_KEYWORDS) return { ok: false, error: `At most ${MAX_KEYWORDS} keywords per scan.` };
-      if (add.length) {
-        const { error } = await admin.from("rt_keywords").insert(add.map((k) => ({ scan_id: id, client_id: g.client.id, keyword: k, tags: cleanTags(input.keywordTags) })));
-        if (error) throw error;
-      }
+      const r = await addKeywords(admin, id, g.client.id, kws, cleanTags(input.keywordTags));
+      if ("error" in r) return { ok: false, error: r.error };
     }
     revalidatePath(PATH);
     if (!opts.run) return { ok: true, id, message: "Saved." };
@@ -178,17 +175,18 @@ export async function bulkRunAction(scanIds: string[], confirmed = false): Promi
 }
 
 export interface Progress { runId: string; scanId: string; status: string; total: number; done: number; failed: number; cost: number }
-/** Moves open runs on (posts and collects searches) and reports their progress. Polled by the open pages. */
+/**
+ * Reports the progress of open runs (polled by the open pages). It only reads: the runs are moved on by the pingback
+ * and the tick, so an open tab never posts searches (two tabs used to pay for the same searches twice).
+ */
 export async function progressAction(scanIds: string[]): Promise<R<{ runs: Progress[] }>> {
   const g = await member(); if ("error" in g) return { ok: false, error: g.error! };
   const admin = createAdminClient();
   const list = ids(scanIds);
   if (!list.length) return { ok: true, runs: [] };
-  const { data } = await admin.from("rt_runs").select("id, scan_id").eq("client_id", g.client.id).in("scan_id", list).in("status", ["queued", "running"]);
-  // short slices so the page gets a fresh number every few seconds
-  const per = Math.max(3000, Math.floor(8_000 / Math.max(1, data?.length ?? 1)));
-  await Promise.all((data ?? []).map((r) => pump(admin, r.id, per).catch(() => undefined)));
-  const { data: after } = await admin.from("rt_runs").select("id, scan_id, status, total, done, failed, cost").eq("client_id", g.client.id).in("id", (data ?? []).map((r) => r.id));
+  const { data: open } = await admin.from("rt_runs").select("id").eq("client_id", g.client.id).in("scan_id", list).in("status", ["queued", "running"]);
+  if (!open?.length) return { ok: true, runs: [] };
+  const { data: after } = await admin.from("rt_runs").select("id, scan_id, status, total, done, failed, cost").eq("client_id", g.client.id).in("id", open.map((r) => r.id));
   return { ok: true, runs: (after ?? []).map((r) => ({ runId: r.id, scanId: r.scan_id, status: r.status, total: r.total, done: r.done, failed: r.failed, cost: Number(r.cost) })) };
 }
 
@@ -289,12 +287,12 @@ export async function duplicateScanAction(scanId: string): Promise<R<{ id: strin
   const admin = createAdminClient();
   const { data: s } = await admin.from("rt_scans").select("*").eq("id", scanId).eq("client_id", g.client.id).maybeSingle();
   if (!s) return { ok: false, error: "Scan not found." };
-  const { id: _id, created_at: _c, updated_at: _u, next_run_at: _n, config_version: _v, source: _s, external_id: _e, synced_at: _y, ...rest } = s;
-  void _id; void _c; void _u; void _n; void _v; void _s; void _e; void _y;
+  const { id: _id, created_at: _c, updated_at: _u, next_run_at: _n, config_version: _v, source: _s, external_id: _e, synced_at: _y, last_start_error: _le, last_start_error_at: _la, ...rest } = s;
+  void _id; void _c; void _u; void _n; void _v; void _s; void _e; void _y; void _le; void _la;
   // a copy of an imported report is our own scan (it runs DataForSEO searches when run)
   const { data, error } = await admin.from("rt_scans").insert({ ...rest, name: `${s.name} (copy)`.slice(0, 160), schedule: { ...s.schedule, freq: "once" }, created_by: g.user?.id ?? null }).select("id").single();
   if (error) return fail(error);
-  const { data: kws } = await admin.from("rt_keywords").select("keyword, tags, tracking").eq("scan_id", scanId);
+  const { data: kws } = await admin.from("rt_keywords").select("keyword, tags, tracking").eq("scan_id", scanId).is("deleted_at", null);
   if (kws?.length) await admin.from("rt_keywords").insert(kws.map((k) => ({ ...k, scan_id: data.id, client_id: g.client.id })));
   revalidatePath(PATH);
   return { ok: true, id: data.id as string, message: "Duplicated (as a one-time scan)." };
@@ -334,22 +332,46 @@ export async function addKeywordsAction(scanId: string, text: string, tags: stri
   const admin = createAdminClient();
   if (!(await owned(admin, g.client.id, [scanId])).length) return { ok: false, error: "Scan not found." };
   if (await isLbm(scanId, g.client.id)) return { ok: false, error: "This report comes from Local Brand Manager: add search terms there, then Sync." };
-  const { data: cur } = await admin.from("rt_keywords").select("keyword").eq("scan_id", scanId);
-  const have = new Set((cur ?? []).map((k) => k.keyword.toLowerCase()));
-  const add = keywordList(text).filter((k) => !have.has(k.toLowerCase()));
-  if (!add.length) return { ok: false, error: "No new keywords (duplicates are skipped)." };
-  if (have.size + add.length > MAX_KEYWORDS) return { ok: false, error: `At most ${MAX_KEYWORDS} keywords per scan.` };
-  const { data: made, error } = await admin.from("rt_keywords").insert(add.map((k) => ({ scan_id: scanId, client_id: g.client.id, keyword: k, tags: cleanTags(tags) }))).select("id");
-  if (error) return fail(error);
-  revalidatePath(PATH);
-  return { ok: true, message: `Added ${add.length} keyword${add.length === 1 ? "" : "s"}.`, keywordIds: (made ?? []).map((k) => k.id as string) };
+  try {
+    const r = await addKeywords(admin, scanId, g.client.id, keywordList(text), cleanTags(tags));
+    if ("error" in r) return { ok: false, error: r.error };
+    if (!r.ids.length) return { ok: false, error: "No new keywords (duplicates are skipped)." };
+    revalidatePath(PATH);
+    return { ok: true, message: `Added ${r.ids.length} keyword${r.ids.length === 1 ? "" : "s"}.`, keywordIds: r.ids };
+  } catch (e) { return fail(e); }
+}
+
+/**
+ * Adds keywords to a scan. A keyword deleted earlier comes back (with its tracking on) instead of being added twice:
+ * deleted keywords are hidden, not removed, so their past runs keep their points.
+ */
+async function addKeywords(admin: ReturnType<typeof createAdminClient>, scanId: string, clientId: string, words: string[], tags: string[]): Promise<{ ids: string[] } | { error: string }> {
+  const { data: cur, error: e0 } = await admin.from("rt_keywords").select("id, keyword, deleted_at").eq("scan_id", scanId);
+  if (e0) throw e0;
+  const byText = new Map((cur ?? []).map((k) => [String(k.keyword).toLowerCase(), k as { id: string; keyword: string; deleted_at: string | null }]));
+  const live = (cur ?? []).filter((k) => !k.deleted_at).length;
+  const fresh = words.filter((w) => !byText.has(w.toLowerCase()));
+  const back = words.map((w) => byText.get(w.toLowerCase())).filter((k): k is { id: string; keyword: string; deleted_at: string | null } => !!k?.deleted_at);
+  if (live + fresh.length + back.length > MAX_KEYWORDS) return { error: `At most ${MAX_KEYWORDS} keywords per scan.` };
+  const ids: string[] = [];
+  if (back.length) {
+    const { error } = await admin.from("rt_keywords").update({ deleted_at: null, tracking: true }).in("id", back.map((k) => k.id));
+    if (error) throw error;
+    ids.push(...back.map((k) => k.id));
+  }
+  if (fresh.length) {
+    const { data: made, error } = await admin.from("rt_keywords").insert(fresh.map((k) => ({ scan_id: scanId, client_id: clientId, keyword: k, tags }))).select("id");
+    if (error) throw error;
+    ids.push(...(made ?? []).map((k) => k.id as string));
+  }
+  return { ids };
 }
 
 export async function updateKeywordsAction(keywordIds: string[], change: { tracking?: boolean; tags?: string[]; tagMode?: "add" | "remove" | "set"; delete?: boolean; keyword?: string }): Promise<R<{ message: string }>> {
   const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
   const admin = createAdminClient();
   const list = ids(keywordIds);
-  const { data: rows } = await admin.from("rt_keywords").select("id, tags").eq("client_id", g.client.id).in("id", list);
+  const { data: rows } = await admin.from("rt_keywords").select("id, tags").eq("client_id", g.client.id).in("id", list).is("deleted_at", null);
   if (!rows?.length) return { ok: false, error: "Nothing selected." };
   try {
     if (change.keyword !== undefined) {
@@ -363,8 +385,9 @@ export async function updateKeywordsAction(keywordIds: string[], change: { track
       return { ok: true, message: "Renamed. New runs search the new text; past runs keep the old one." };
     }
     if (change.delete) {
-      // history stays: rt_results keeps the keyword text (keyword_id is set to null)
-      await admin.from("rt_keywords").delete().in("id", rows.map((r) => r.id));
+      // hidden, not removed: past runs keep this keyword's points and maps; adding the keyword again brings it back
+      const { error } = await admin.from("rt_keywords").update({ deleted_at: new Date().toISOString(), tracking: false }).in("id", rows.map((r) => r.id));
+      if (error) throw error;
     } else {
       for (const r of rows) {
         const u: Record<string, unknown> = {};
@@ -395,6 +418,10 @@ export interface Spot {
   /** what DataForSEO said and how the business was matched (after migration 49), for checking a point by hand */
   error: string | null; errorCode: number | null; attempts: number; updatedAt: string | null; checkUrl: string | null; matchedBy: string | null;
   rankAbsolute: number | null; dfsId: string | null; cost: number | null;
+  /** a listing with the business's name or website but another Google ID (not counted): a possible duplicate listing */
+  nearMiss: { title: string; rank: number; by: "name" | "website" } | null;
+  /** how many listings DataForSEO returned at this point */
+  resultsCount: number | null;
 }
 
 export async function spotAction(runId: string, keywordId: string, list: List, idx: number): Promise<R<{ spot: Spot | null }>> {
@@ -402,7 +429,8 @@ export async function spotAction(runId: string, keywordId: string, list: List, i
   const db = await createClient();
   const base = "point_idx, lat, lng, rank, status, top, error, attempts, updated_at, dfs_id, cost";
   const q = (cols: string) => db.from("rt_tasks").select(cols).eq("run_id", runId).eq("keyword_id", keywordId).eq("list", list).eq("point_idx", idx).maybeSingle();
-  let r = await q(`${base}, error_code, check_url, matched_by, rank_absolute`);
+  let r = await q(`${base}, error_code, check_url, matched_by, rank_absolute, near_miss, results_count`);
+  if (r.error) r = await q(`${base}, error_code, check_url, matched_by, rank_absolute`); // before migration 73
   if (r.error) r = await q(base); // before migration 49
   const x = r.data as Record<string, unknown> | null;
   if (!x) return { ok: true, spot: null };
@@ -411,6 +439,7 @@ export async function spotAction(runId: string, keywordId: string, list: List, i
     idx: Number(x.point_idx), lat: Number(x.lat), lng: Number(x.lng), rank: n(x.rank), status: String(x.status), top: (x.top ?? []) as TopEntry[],
     error: (x.error as string) ?? null, errorCode: n(x.error_code), attempts: Number(x.attempts ?? 0), updatedAt: (x.updated_at as string) ?? null,
     checkUrl: (x.check_url as string) ?? null, matchedBy: (x.matched_by as string) ?? null, rankAbsolute: n(x.rank_absolute), dfsId: (x.dfs_id as string) ?? null, cost: n(x.cost),
+    nearMiss: x.near_miss && typeof x.near_miss === "object" ? (x.near_miss as Spot["nearMiss"]) : null, resultsCount: n(x.results_count),
   } };
 }
 
@@ -446,7 +475,8 @@ export async function competitorsAction(runId: string, keywordId: string, list: 
     const key = e.cid ?? e.place_id ?? normName(e.title);
     let c = seen.get(key);
     if (!c) {
-      const isYou = (!!me.cid && e.cid === me.cid) || (!!me.place_id && e.place_id === me.place_id) || normName(e.title) === normName(me.name);
+      // the business is recognised by its Google IDs only: a listing with the same name and another ID is someone else
+      const isYou = (!!me.cid && e.cid === me.cid) || (!!me.place_id && e.place_id === me.place_id);
       c = { key, name: e.title, isYou, address: e.address, rating: e.rating, reviews: e.reviews, category: e.category, phone: e.phone, hours: e.hours, domain: e.domain, url: e.url,
         distanceM: e.lat != null && e.lng != null ? Math.round(distanceM(cfg.center, { lat: e.lat, lng: e.lng })) : null, points: 0, agr: null, atgr: 0, solv: 0, best: NOT_FOUND, ranks: [], byIdx: new Map() };
       seen.set(key, c);

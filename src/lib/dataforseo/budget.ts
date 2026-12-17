@@ -107,18 +107,26 @@ export async function spendHistory(admin: SupabaseClient, ref: OrgRef, days = 7)
   return [...byDay].sort((a, b) => b[0].localeCompare(a[0])).map(([day, v]) => ({ day, ...v, total: v.auto + v.manual }));
 }
 
-/** Throws BudgetError when a call of roughly `estimate` dollars would break a cap of the client's organization. */
-export async function assertBudget(admin: SupabaseClient, clientId: string, estimate: number, source: SpendSource) {
+/**
+ * Throws BudgetError when a call of roughly `estimate` dollars would break a cap of the client's organization.
+ * `runCost`: the call is one tracker run, so the message names the run's cost and the limit it doesn't fit in
+ * ("This run costs $1.01. The daily limit is $0.60."), not only what was spent today.
+ */
+export async function assertBudget(admin: SupabaseClient, clientId: string, estimate: number, source: SpendSource, opts: { runCost?: boolean } = {}) {
   const orgId = await clientOrgId(clientId);
   const [{ dailyBudget: cap }, all] = await Promise.all([getSettings(admin, { orgId }), orgSpend(admin, { orgId })]);
   const limit = source === "auto" ? cap * AUTO_SHARE : cap;
+  const runMsg = (lim: number, spent: number, what: string) =>
+    `This run costs $${estimate.toFixed(2)}. The daily limit${what} is $${lim.toFixed(2)}${spent > 0.005 ? `, and $${spent.toFixed(2)} is already spent today` : ""}. Raise the daily budget on the Integrations page, or try again tomorrow.`;
   if (all + estimate > limit) {
+    if (opts.runCost) throw new BudgetError(runMsg(limit, all, source === "auto" ? " for scheduled runs" : ""));
     throw new BudgetError(source === "auto"
       ? `Scheduled refresh paused: today's automatic budget ($${(cap * AUTO_SHARE).toFixed(2)}) is used. It resumes tomorrow.`
       : `Daily API budget reached ($${all.toFixed(2)} of $${cap.toFixed(2)} spent today). Try again tomorrow, or raise the daily budget on the Integrations page.`);
   }
   const mine = await clientSpend(admin, clientId);
   if (mine + estimate > cap * PER_CLIENT_SHARE) {
+    if (opts.runCost) throw new BudgetError(runMsg(cap * PER_CLIENT_SHARE, mine, " for one client"));
     throw new BudgetError(`This client has reached its daily API limit ($${mine.toFixed(2)} spent today). Everything fetched so far is saved; try again tomorrow.`);
   }
 }
