@@ -273,3 +273,76 @@ test("competitors count every host of their site", () => {
   const items = compactItems([org(1, "https://shop.rival.com/"), org(2, "https://rival.com.fake.net/")] as never);
   assert.deepEqual(competitorPositions(items, [{ id: "r", domain: "rival.com" }]).map((c) => c.position), [1]);
 });
+
+/* ---------------------------------------------------------------- repair: posting and collecting */
+import { getOutcome, postOutcome, postedAt, runPool } from "../src/lib/ort/collect-rules";
+
+test("a search DataForSEO refuses (40xxx) fails at once; rate limits and server errors are posted again", () => {
+  assert.equal(postOutcome(20100, true), "posted");
+  assert.equal(postOutcome(40501, false), "fail");          // invalid field
+  assert.equal(postOutcome(40006, false), "fail");
+  assert.equal(postOutcome(40202, false), "retry");         // rate limit
+  assert.equal(postOutcome(50301, false), "retry");
+  assert.equal(postOutcome(50000, false), "retry");
+  assert.equal(postOutcome(0, false), "retry");             // no answer for this task
+  assert.equal(postOutcome(20100, false), "retry");         // accepted but no id: nothing to collect
+});
+
+test("task_get answers: ready, empty, wait in the queue, fail for other refusals", () => {
+  assert.equal(getOutcome(20000), "ready");
+  assert.equal(getOutcome(40102), "empty");
+  assert.equal(getOutcome(40601), "wait");
+  assert.equal(getOutcome(40602), "wait");
+  assert.equal(getOutcome(40202), "wait");
+  assert.equal(getOutcome(50000), "wait");
+  assert.equal(getOutcome(40501), "fail");
+  assert.equal(postedAt({ posted_at: "2026-12-17T10:00:00Z", updated_at: "2026-12-17T11:00:00Z" }), Date.parse("2026-12-17T10:00:00Z"));
+  assert.equal(postedAt({ posted_at: null, updated_at: "2026-12-17T11:00:00Z" }), Date.parse("2026-12-17T11:00:00Z"));
+});
+
+test("live calls run 4 at a time and none starts after the deadline; the rest come back to be put back", async () => {
+  let clock = 0, running = 0, most = 0;
+  const started: number[] = [];
+  const items = Array.from({ length: 30 }, (_, i) => i);
+  const left = await runPool(items, 4, () => clock < 150, async (i) => {
+    started.push(clock); running++; most = Math.max(most, running);
+    await new Promise((r) => setTimeout(r, 1));
+    clock += 10; running--;
+    if (i === 3) throw new Error("one call fails, the others go on");
+  });
+  assert.equal(most, 4);
+  assert.ok(started.every((t) => t < 150));
+  assert.equal(started.length + left.length, 30);
+  assert.ok(left.length > 0);
+});
+
+/* ---------------------------------------------------------------- repair: schedules */
+import { safeTz, validTimeZone, windowOf } from "../src/lib/ort/schedule";
+
+test("time zones are checked with Intl; a stored bad zone falls back to UTC instead of stopping the tick", () => {
+  assert.ok(validTimeZone("America/New_York"));
+  assert.ok(validTimeZone("UTC"));
+  assert.ok(!validTimeZone("America/New_Yrok"));
+  assert.ok(!validTimeZone(""));
+  assert.equal(safeTz("Not/AZone"), "UTC");
+  assert.doesNotThrow(() => insideWindow({ window_start: null, window_end: null, timezone: "Not/AZone", weekdays: null }, new Date()));
+  assert.ok(nextRunAt(SF({ schedule_every_days: 1, timezone: "Not/AZone" }), new Date("2026-12-15T10:00:00Z")));
+});
+
+test("a window that crosses midnight is its full length, and its after-midnight part belongs to the day it began", () => {
+  assert.deepEqual(windowOf({ window_start: "22:00", window_end: "02:00" }), { start: 1320, length: 240 });
+  assert.deepEqual(windowOf({ window_start: "03:00", window_end: "03:10" }), { start: 180, length: 30 });
+  const w = { window_start: "22:00", window_end: "02:00", timezone: "UTC", weekdays: null };
+  assert.ok(insideWindow(w, new Date("2026-12-15T23:30:00Z")));
+  assert.ok(insideWindow(w, new Date("2026-12-16T01:30:00Z")));
+  assert.ok(!insideWindow(w, new Date("2026-12-16T02:30:00Z")));
+  assert.ok(!insideWindow(w, new Date("2026-12-16T12:00:00Z")));
+  // Friday's window runs into Saturday 01:30 for a Monday to Friday tracker; Saturday's window does not run at all
+  const wk = { ...w, weekdays: [1, 2, 3, 4, 5] };
+  assert.ok(insideWindow(wk, new Date("2026-12-19T01:30:00Z")));     // Saturday 01:30, window began Friday
+  assert.ok(!insideWindow(wk, new Date("2026-12-19T23:00:00Z")));    // Saturday 23:00
+  // the next run of a daily tracker with that window lands inside it
+  const n = nextRunAt(SF({ schedule_every_days: 1, window_start: "22:00", window_end: "02:00" }), new Date("2026-12-15T10:00:00Z"))!;
+  assert.ok(insideWindow(w, n), n.toISOString());
+  assert.ok(n.getTime() >= Date.parse("2026-12-16T22:00:00Z") && n.getTime() < Date.parse("2026-12-17T02:00:00Z"), n.toISOString());
+});

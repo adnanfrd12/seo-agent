@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { closeSnapshots } from "@/lib/aiv/jobs";
-import { closeRunIfDone } from "@/lib/ort/runs";
+import { closeRunIfDone, repairOrtRun } from "@/lib/ort/runs";
 import { pump, settle } from "@/lib/rank-tracker/engine";
 
 /**
@@ -104,8 +104,8 @@ const ort: Adapter = {
     }
     return n;
   },
-  // a check in "posting" is idle only after 10 minutes and a posted check is never idle: the ORT poll collects it (its own brief)
-  async repairIdle() { return 0; },
+  // a check in "posting" is idle after 10 minutes and a posted check after 20: the module adopts, collects or buys the live fallback
+  async repairIdle(admin, id) { return repairOrtRun(admin, id); },
   async close(admin, id, cause) {
     await closeRunIfDone(admin, id);
     if (cause === "person") await admin.from("ort_runs").update({ status: "cancelled" }).eq("id", id).not("finished_at", "is", null).eq("status", "failed");

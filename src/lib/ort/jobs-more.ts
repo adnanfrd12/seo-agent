@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { appUrl } from "@/lib/app-url";
 import { z } from "zod";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { aiErrorMessage, anthropic } from "@/lib/ai/claude";
@@ -272,7 +273,7 @@ export async function reportEmailJob(admin: SupabaseClient, job: Job): Promise<O
   if (!to.length) return { cost: 0 };
   const rows = await loadKeywordRows(asCtx(admin), t, 7);
   const { data: shares } = await admin.from("ort_shares").select("token_encrypted").eq("tracker_id", t.id).is("revoked_at", null).limit(1);
-  const app = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ?? "";
+  const app = appUrl();
   const unsubBase = `${app}/ort-unsub?t=${t.id}`;
   if (kind === "weekly") {
     const { data: recs } = await admin.from("ort_recommendations").select("kind, gain_estimate, keyword_id").eq("tracker_id", t.id).eq("status", "open").order("gain_estimate", { ascending: false, nullsFirst: false }).limit(3);

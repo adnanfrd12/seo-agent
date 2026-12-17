@@ -1,12 +1,14 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DfsError } from "@/lib/dataforseo/client";
-import { budgetBlock, budgetOf, recordUsage } from "@/lib/aiv/pricing";
+import { budgetBlock, budgetOf } from "@/lib/aiv/pricing";
 import { enqueueWeeklyEmails } from "./jobs-more";
 import { Blocked, enqueue, type Job, type Outcome } from "@/lib/aiv/queue";
-import { DEFAULT_RATES, estimateRun, type Estimate, type Priority, type Rates } from "./prices";
-import { provider, type PostTask } from "./provider";
-import { competitorPositions, echoMismatch, isSuspicious, pageHealth, readPage, top10Overlap, topDomains, type CompactItem } from "./reader";
+import { appUrl } from "@/lib/app-url";
+import { ADOPT_AFTER_MS, GET_AFTER_MS, GET_EVERY_MS, GET_MAX, getOutcome, LIVE_AFTER_MS, LIVE_GIVE_UP_MS, LIVE_MAX, POST_TRIES, postedAt, postOutcome, REPOST_AFTER_MS, runPool } from "./collect-rules";
+import { checkPrice, DEFAULT_RATES, estimateRun, type Estimate, type Priority, type Rates } from "./prices";
+import { provider, type Fetched, type Posted, type PostTask } from "./provider";
+import { competitorPositions, echoMismatch, googleHadNoMore, isSuspicious, pageHealth, readPage, top10Overlap, topDomains, type CompactItem } from "./reader";
 import { insideWindow, nextRunAt, type ScheduleFields } from "./schedule";
 
 /**
@@ -82,16 +84,16 @@ export async function startRun(admin: SupabaseClient, trackerId: string, o: Star
   return { runId: run.id, status: "queued", estimated: est.total, checks: rows.length, reused: false };
 }
 
-/** One serp_post job per search engine and batch of 100 pending checks of a run. */
+/** One serp_post job per search engine and batch of 100 pending checks of a run. The key names the first check of the batch, so a later batch (a second look) never collides with an earlier one. */
 async function queuePosts(admin: SupabaseClient, runId: string, t: Tracker, priority: Priority, attempt = 1, retrySlot?: number) {
-  const { data: pend } = await admin.from("ort_checks").select("id, engine").eq("run_id", runId).eq("status", "pending").eq("attempt", attempt).limit(20000);
+  const { data: pend } = await admin.from("ort_checks").select("id, engine").eq("run_id", runId).eq("status", "pending").eq("attempt", attempt).order("id").limit(20000);
   const by = new Map<string, string[]>();
   for (const c of pend ?? []) by.set(c.engine, [...(by.get(c.engine) ?? []), c.id]);
   const jobs = [...by.entries()].flatMap(([engine, ids]) => {
     const out = [];
     for (let i = 0; i < ids.length; i += 100) out.push({
-      client_id: t.client_id, kind: priority === "live" ? "ort_serp_post" : "ort_serp_post", payload: { run_id: runId, engine, check_ids: ids.slice(i, i + 100), priority, attempt },
-      idempotency_key: `ort-post:${runId}:${engine}:${attempt}:${i}${retrySlot == null ? "" : `:r${retrySlot}`}`, max_attempts: 3, timeout_seconds: 240,
+      client_id: t.client_id, kind: "ort_serp_post", payload: { run_id: runId, engine, check_ids: ids.slice(i, i + 100), priority, attempt },
+      idempotency_key: `ort-post:${runId}:${engine}:${attempt}:${ids[i]}${retrySlot == null ? "" : `:r${retrySlot}`}`, max_attempts: 3, timeout_seconds: 240,
     });
     return out;
   });
@@ -119,13 +121,40 @@ async function guard(admin: SupabaseClient, t: Tracker | null, runId: string, ne
   return budgetBlock({ ...bud, left }, need);
 }
 
-/** How long a standard-queue task may wait before it is asked again as a live call. */
-const LIVE_AFTER_MS = 7 * 60_000;
+/**
+ * The cost ledger: one row per provider task, written when the task is paid for (posted, or answered live). A live
+ * fallback is its own row (`<task id>:live`). Rows already written are skipped, so a repeated step never bills twice.
+ */
+async function ledger(admin: SupabaseClient, rows: { clientId: string; engine: string; taskId: string; cost: number }[]) {
+  const fresh = rows.filter((r) => r.taskId);
+  if (!fresh.length) return;
+  const { data: seen } = await admin.from("aiv_usage").select("provider_task_id").in("provider_task_id", fresh.map((r) => r.taskId));
+  const have = new Set((seen ?? []).map((s) => s.provider_task_id as string));
+  const add = fresh.filter((r) => !have.has(r.taskId)).map((r) => ({
+    client_id: r.clientId, brand_id: null, provider: "dataforseo", model: `serp_${r.engine}`, engine: null, purpose: "ort_rank_check", run_id: null, job_id: null,
+    tokens_in: 0, tokens_out: 0, tokens_cached: 0, cost: r.cost, pricing_mode: "vendor", module: "ort", provider_task_id: r.taskId,
+  }));
+  if (!add.length) return;
+  const { error } = await admin.from("aiv_usage").insert(add);
+  // a row another worker wrote at the same moment makes the batch fail on the unique task id: write them one by one
+  if (error) for (const r of add) await admin.from("aiv_usage").insert(r).then(({ error: e }) => { if (e && !/duplicate|unique/i.test(e.message)) console.error("ort-ledger", e.message); });
+}
+
+/** The address DataForSEO calls when a task is ready. Never a local address: DataForSEO cannot reach it. */
+export function pingbackBase(): string | null {
+  const base = appUrl();
+  if (!base || /\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(base)) return null;
+  return `${base}/api/ort/pingback`;
+}
+
+/** How long a live job keeps starting new calls: a live call takes up to 90 seconds and the job's own limit is 240. */
+const LIVE_START_MS = 120_000;
+const SYSTEMIC = new Set(["auth", "payment", "config"]);
 
 export async function serpPost(admin: SupabaseClient, job: Job): Promise<Outcome> {
-  const { run_id: runId, engine, check_ids: ids, priority } = job.payload as { run_id: string; engine: string; check_ids: string[]; priority: Priority };
-  const { data: run } = await admin.from("ort_runs").select("id, status, tracker_id, trigger").eq("id", runId).maybeSingle();
-  if (!run || !["queued", "running"].includes(run.status)) return { cost: 0 };
+  const { run_id: runId, engine, check_ids: ids, priority, attempt } = job.payload as { run_id: string; engine: string; check_ids: string[]; priority: Priority; attempt?: number };
+  const { data: run } = await admin.from("ort_runs").select("id, status, tracker_id, trigger, ending_cause").eq("id", runId).maybeSingle();
+  if (!run || !["queued", "running"].includes(run.status) || run.ending_cause) return { cost: 0 };
   const { data: t } = await admin.from("ort_trackers").select("*").eq("id", run.tracker_id).maybeSingle();
   const rates = await loadRates(admin);
   const need = estimateRun(rates, { depth: t?.depth ?? 20, priority, resolvePoisoned: !!t?.resolve_poisoned, recheck: false, lines: [{ engine, device: "desktop", keywords: ids.length }] }).total;
@@ -136,89 +165,228 @@ export async function serpPost(admin: SupabaseClient, job: Job): Promise<Outcome
     throw new Blocked("budget reached");
   }
   await admin.from("ort_runs").update({ status: "running" }).eq("id", runId).eq("status", "queued");
-  const checks = (await loadChecks(admin, ids)).filter((c) => c.status === "pending");
+  // claim: only the rows this job moved from pending to posting are ordered, so two jobs never order the same check
+  const { data: claimed } = await admin.from("ort_checks").update({ status: "posting" }).in("id", ids).eq("status", "pending").select("id");
+  const mine = new Set((claimed ?? []).map((c) => c.id as string));
+  const checks = (await loadChecks(admin, [...mine])).filter((c) => mine.has(c.id));
   if (!checks.length) return { cost: 0 };
-  await admin.from("ort_checks").update({ status: "posting" }).in("id", checks.map((c) => c.id)).eq("status", "pending");
   const p = provider();
-  const tasks = checks.map((c) => taskOf(c, t!, priority));
   let cost = 0;
-  try {
-    if (priority === "live") {
-      for (const task of tasks) {
-        const c = checks.find((x) => x.id === task.tag)!;
-        const live = await p.live(t!.client_id, engine, task);
-        await admin.from("ort_checks").update({ provider_task_id: live.id, status: "posted", cost: live.fetched.cost }).eq("id", c.id);
-        await collectOne(admin, c.id, live.fetched);
+  const backToPending = async (rows: string[], error?: string) => {
+    if (rows.length) await admin.from("ort_checks").update({ status: "pending", ...(error ? { error } : {}) }).in("id", rows).eq("status", "posting");
+  };
+
+  if (priority === "live") {
+    // four calls at a time; calls not started before the time limit go back to pending and a new job orders them
+    const startBy = Date.now() + LIVE_START_MS;
+    let stop: string | null = null;
+    const left = await runPool(checks, 4, () => !stop && Date.now() < startBy, async (c) => {
+      try {
+        const live = await p.live(t!.client_id, engine, taskOf(c, t!, "live"));
+        await admin.from("ort_checks").update({ provider_task_id: live.id, status: "posted", cost: live.fetched.cost, posted_at: new Date().toISOString(), error: null }).eq("id", c.id);
+        await ledger(admin, [{ clientId: t!.client_id, engine, taskId: live.id, cost: live.fetched.cost }]);
         cost += live.fetched.cost;
+        await collectClaimed(admin, c.id, live.fetched);
+      } catch (e) {
+        if (e instanceof DfsError && SYSTEMIC.has(e.kind)) { stop = e.message; await failCheck(admin, c.id, e.message); return; }
+        if (e instanceof DfsError && e.kind === "bad_request") { await failCheck(admin, c.id, e.message); return; }
+        await backToPending([c.id], e instanceof Error ? e.message : String(e));
       }
-    } else {
-      const base = process.env.NEXT_PUBLIC_SITE_URL ?? process.env.SITE_URL ?? null;
-      const posted = await p.post(t!.client_id, engine, tasks, base ? `${base.replace(/\/$/, "")}/api/ort/pingback` : null);
-      for (const r of posted) {
-        if (r.id) await admin.from("ort_checks").update({ provider_task_id: r.id, status: "posted", cost: r.cost }).eq("id", r.tag);
-        else await admin.from("ort_checks").update({ status: "pending", error: `${r.message} (${r.status})` }).eq("id", r.tag);
-        cost += r.cost;
-      }
+    });
+    if (stop) {
+      await admin.from("ort_checks").update({ status: "failed", error: stop }).in("id", left.map((c) => c.id)).in("status", ["posting", "pending"]);
+      await closeRunIfDone(admin, runId);
+      throw new Blocked(stop);
     }
+    if (left.length) {
+      await backToPending(left.map((c) => c.id));
+      await queuePosts(admin, runId, t!, priority, attempt ?? 1, Math.floor(Date.now() / 10_000));
+    }
+    await ensurePoll(admin, runId, t!.client_id);
+    return { cost };
+  }
+
+  let posted: Posted[];
+  try {
+    posted = await p.post(t!.client_id, engine, checks.map((c) => taskOf(c, t!, priority)), pingbackBase());
   } catch (e) {
     // nothing was accepted: back to pending so the retry orders them again
-    await admin.from("ort_checks").update({ status: "pending" }).in("id", checks.map((c) => c.id)).eq("status", "posting");
+    await backToPending(checks.map((c) => c.id));
     if (e instanceof DfsError && e.kind !== "rate_limit" && e.kind !== "other") {
-      await admin.from("ort_checks").update({ status: "failed", error: e.message }).in("id", checks.map((c) => c.id));
+      await admin.from("ort_checks").update({ status: "failed", error: e.message }).in("id", checks.map((c) => c.id)).eq("status", "pending");
       await closeRunIfDone(admin, runId);
       throw new Blocked(e.message);
     }
     throw e;
   }
+  const now = new Date().toISOString();
+  const byId = new Map(checks.map((c) => [c.id, c]));
+  let failed = 0;
+  for (const r of posted) {
+    const c = byId.get(r.tag);
+    if (!c) continue;
+    const what = postOutcome(r.status, !!r.id);
+    if (what === "posted") {
+      await admin.from("ort_checks").update({ provider_task_id: r.id, status: "posted", cost: r.cost, posted_at: now, error: null }).eq("id", c.id);
+      cost += r.cost;
+    } else if (what === "fail" || Number(c.post_tries ?? 0) + 1 >= POST_TRIES) {
+      // DataForSEO refused the search itself (or it kept refusing it): fail it now with its own words, never post it again
+      await admin.from("ort_checks").update({ status: "failed", error: `DataForSEO refused this search: ${r.message} (${r.status})` }).eq("id", c.id);
+      failed++;
+    } else {
+      await admin.from("ort_checks").update({ status: "pending", error: `${r.message} (${r.status})`, post_tries: Number(c.post_tries ?? 0) + 1 }).eq("id", c.id).eq("status", "posting");
+    }
+  }
+  await ledger(admin, posted.filter((r) => r.id && byId.has(r.tag)).map((r) => ({ clientId: t!.client_id, engine, taskId: r.id!, cost: r.cost })));
+  // a check DataForSEO gave no answer for at all is put back
+  await backToPending(checks.filter((c) => !posted.some((r) => r.tag === c.id)).map((c) => c.id));
+  if (failed) await closeRunIfDone(admin, runId);
   await ensurePoll(admin, runId, t!.client_id);
   return { cost };
 }
 
-/** The safety net under the pingback: a job that lists the ready tasks (free) and queues a collect job for each of the run's. */
+/** The safety net under the pingback: a job that asks for the run's posted tasks (free) until the run closes. */
 async function ensurePoll(admin: SupabaseClient, runId: string, clientId: string, inSeconds = 45) {
   const slot = Math.floor(Date.now() / (inSeconds * 1000));
   await enqueue(admin, [{ client_id: clientId, kind: "ort_serp_poll", payload: { run_id: runId }, idempotency_key: `ort-poll:${runId}:${slot}`, run_after: new Date(Date.now() + inSeconds * 1000).toISOString(), max_attempts: 2, timeout_seconds: 120 }]);
 }
 
-export async function serpPoll(admin: SupabaseClient, job: Job): Promise<Outcome> {
-  const runId = String(job.payload.run_id);
-  const { data: run } = await admin.from("ort_runs").select("id, status, client_id, tracker_id").eq("id", runId).maybeSingle();
-  if (!run || !["queued", "running"].includes(run.status)) return { cost: 0 };
-  const { data: posted } = await admin.from("ort_checks").select("id, engine, provider_task_id, status, updated_at").eq("run_id", runId).in("status", ["posted", "posting"]);
-  if (posted?.length) {
-    const p = provider();
-    for (const engine of new Set(posted.map((c) => c.engine))) {
-      const ready = new Set((await p.ready(run.client_id, engine).catch(() => [])).map((r) => r.id));
-      const jobs = posted.filter((c) => c.engine === engine && c.provider_task_id && ready.has(c.provider_task_id)).map((c) => ({
+type OpenCheck = { id: string; engine: string; provider_task_id: string | null; status: string; updated_at: string; posted_at: string | null; polled_at: string | null; live_at: string | null; client_id: string };
+
+/**
+ * Moves a run's paid checks on (repair brief, part A): free task_get for posted checks older than 2 minutes; tasks_ready
+ * only as a backup (its errors logged); a check stuck in "posting" is looked up by its tag and adopted before it is ordered
+ * again; a task still out after 20 minutes is bought once as a live call, a second ledger row. Returns the rows it moved.
+ */
+export async function advanceRun(admin: SupabaseClient, runId: string, o: { getMax?: number; liveMax?: number; budgetMs?: number; backup?: boolean } = {}): Promise<number> {
+  const deadline = Date.now() + (o.budgetMs ?? 80_000);
+  const { data: run } = await admin.from("ort_runs").select("id, client_id, tracker_id").eq("id", runId).maybeSingle();
+  if (!run) return 0;
+  const { data: rows } = await admin.from("ort_checks").select("id, engine, provider_task_id, status, updated_at, posted_at, polled_at, live_at, client_id").eq("run_id", runId).in("status", ["posted", "posting"]).limit(5000);
+  const open = (rows ?? []) as OpenCheck[];
+  if (!open.length) return 0;
+  const p = provider();
+  const now = Date.now();
+  let moved = 0;
+  const ageOf = (c: OpenCheck) => now - postedAt(c);
+  const posted = open.filter((c) => c.status === "posted" && c.provider_task_id);
+
+  // 1. free task_get, oldest-asked first
+  const due = posted.filter((c) => ageOf(c) > GET_AFTER_MS && !c.live_at && (!c.polled_at || now - new Date(c.polled_at).getTime() > GET_EVERY_MS))
+    .sort((a, b) => (a.polled_at ? new Date(a.polled_at).getTime() : 0) - (b.polled_at ? new Date(b.polled_at).getTime() : 0) || ageOf(b) - ageOf(a))
+    .slice(0, o.getMax ?? GET_MAX);
+  await runPool(due, 5, () => Date.now() < deadline, async (c) => {
+    let got: Fetched;
+    try { got = await p.get(run.client_id, c.engine, c.provider_task_id!); }
+    catch (e) { console.error("ort-task-get", c.id, e instanceof Error ? e.message : e); return; }
+    const what = getOutcome(got.status);
+    if (what === "ready" || what === "empty") { await collectClaimed(admin, c.id, got); moved++; }
+    else if (what === "fail") { await failCheck(admin, c.id, `DataForSEO: ${got.message ?? "the task has no result"} (${got.status})`); moved++; }
+    else await admin.from("ort_checks").update({ polled_at: new Date().toISOString() }).eq("id", c.id).eq("status", "posted");
+  });
+
+  // 2. backup: tasks_ready, only when checks are stuck in posting or more are due than one poll asks for
+  const stale = open.filter((c) => c.status === "posting" && !c.provider_task_id && now - new Date(c.updated_at).getTime() > ADOPT_AFTER_MS);
+  const overflow = posted.filter((c) => ageOf(c) > GET_AFTER_MS && !due.includes(c));
+  const adopted = new Set<string>();
+  if ((stale.length || overflow.length) && o.backup !== false) {
+    const { data: tr } = await admin.from("ort_trackers").select("*").eq("id", run.tracker_id).maybeSingle();
+    const rates = await loadRates(admin);
+    for (const engine of new Set([...stale, ...overflow].map((c) => c.engine))) {
+      if (Date.now() > deadline) break;
+      let ready: { id: string; tag: string | null }[];
+      try { ready = await p.ready(run.client_id, engine); }
+      catch (e) { console.error("ort-tasks-ready", engine, e instanceof Error ? e.message : e); continue; }
+      const byTag = new Map(ready.filter((r) => r.tag).map((r) => [r.tag as string, r.id]));
+      const ids = new Set(ready.map((r) => r.id));
+      for (const c of stale.filter((x) => x.engine === engine)) {
+        const taskId = byTag.get(c.id);
+        if (!taskId) continue;
+        // the task was created and paid for before the function died: adopt it, never order it again
+        const { data: got } = await admin.from("ort_checks").update({ provider_task_id: taskId, status: "posted", posted_at: new Date().toISOString(), error: null }).eq("id", c.id).eq("status", "posting").is("provider_task_id", null).select("id");
+        if (!got?.length) continue;
+        adopted.add(c.id); moved++;
+        const price = tr ? checkPrice(rates, { depth: tr.depth, priority: (tr.priority ?? "standard") as Priority, engine, resolvePoisoned: !!tr.resolve_poisoned }) : 0;
+        await admin.from("ort_checks").update({ cost: price }).eq("id", c.id);
+        await ledger(admin, [{ clientId: run.client_id, engine, taskId, cost: price }]);
+        await enqueue(admin, [{ client_id: run.client_id, kind: "ort_serp_collect", payload: { run_id: runId, check_id: c.id, engine }, idempotency_key: `ort-collect:${taskId}`, max_attempts: 3, timeout_seconds: 120 }]);
+      }
+      const jobs = overflow.filter((c) => c.engine === engine && ids.has(c.provider_task_id!)).map((c) => ({
         client_id: run.client_id, kind: "ort_serp_collect", payload: { run_id: runId, check_id: c.id, engine }, idempotency_key: `ort-collect:${c.provider_task_id}`, max_attempts: 3, timeout_seconds: 120,
       }));
       await enqueue(admin, jobs);
     }
-    // The standard queue gives no time promise (one desktop task sat 18 minutes). A task still waiting after 7 minutes is asked again as a live
-    // call, which answers in seconds, so a run is never left open for the queue. A few at a time keeps this job inside its time limit.
-    const slow = posted.filter((c) => c.status === "posted" && c.provider_task_id && Date.now() - new Date(c.updated_at).getTime() > LIVE_AFTER_MS).slice(0, 8);
-    if (slow.length) {
-      const { data: tr } = await admin.from("ort_trackers").select("*").eq("id", run.tracker_id).maybeSingle();
+  }
+  // a check in "posting" that no task carries after 25 minutes was never created: order it again
+  const repost = stale.filter((c) => !adopted.has(c.id) && now - new Date(c.updated_at).getTime() > REPOST_AFTER_MS).map((c) => c.id);
+  if (repost.length) { await admin.from("ort_checks").update({ status: "pending" }).in("id", repost).eq("status", "posting").is("provider_task_id", null); moved += repost.length; }
+
+  // 3. a live fallback bought this long ago that still has no answer will not get one
+  const gaveUp = posted.filter((c) => c.live_at && now - new Date(c.live_at).getTime() > LIVE_GIVE_UP_MS);
+  for (const c of gaveUp) { await failCheck(admin, c.id, REASON_NO_RESULT); moved++; }
+
+  // 4. live fallback after 20 minutes, claimed so two workers never buy it twice
+  const slow = posted.filter((c) => !c.live_at && ageOf(c) > LIVE_AFTER_MS).slice(0, o.liveMax ?? LIVE_MAX);
+  if (slow.length && Date.now() < deadline) {
+    const { data: tr } = await admin.from("ort_trackers").select("*").eq("id", run.tracker_id).maybeSingle();
+    if (tr) {
       const full = await loadChecks(admin, slow.map((c) => c.id));
-      for (const c of full) {
-        if (!tr || c.status !== "posted") continue;
+      await runPool(full, 4, () => Date.now() < deadline - 30_000, async (c) => {
+        const { data: claim } = await admin.from("ort_checks").update({ live_at: new Date().toISOString() }).eq("id", c.id).eq("status", "posted").is("live_at", null).select("id");
+        if (!claim?.length) return;
         try {
           const live = await p.live(run.client_id, c.engine, taskOf(c, tr as Tracker, "live"));
-          await collectOne(admin, c.id, live.fetched);
-        } catch { /* it stays posted: the next poll asks again, and the original task may still arrive */ }
-      }
+          const total = Number(c.cost ?? 0) + live.fetched.cost;
+          await admin.from("ort_checks").update({ cost: total }).eq("id", c.id);
+          await ledger(admin, [{ clientId: run.client_id, engine: c.engine, taskId: `${c.provider_task_id}:live`, cost: live.fetched.cost }]);
+          await collectClaimed(admin, c.id, live.fetched);
+          moved++;
+        } catch (e) {
+          if (e instanceof DfsError && (e.kind === "bad_request" || SYSTEMIC.has(e.kind))) { await failCheck(admin, c.id, e.message); moved++; return; }
+          // nothing came back: free the claim, the next poll may try again (and the queued task may still arrive)
+          await admin.from("ort_checks").update({ live_at: null }).eq("id", c.id).eq("status", "posted");
+        }
+      });
     }
-    // a check left in "posting" for over 10 minutes with no task id is ordered again
-    const stale = posted.filter((c) => c.status === "posting" && !c.provider_task_id && Date.now() - new Date(c.updated_at).getTime() > 10 * 60_000).map((c) => c.id);
-    if (stale.length) await admin.from("ort_checks").update({ status: "pending" }).in("id", stale);
   }
+  return moved;
+}
+
+const REASON_NO_RESULT = "no result from DataForSEO";
+
+/**
+ * Idle-row repair for the shared sweep: a check in "posting" over 10 minutes or "posted" over 20 minutes has nothing
+ * working on it. The run gets a poll job at once (it adopts, collects or buys the live fallback), and the free task_get
+ * is asked for a few of them right here. Returns how many rows were idle.
+ */
+export async function repairOrtRun(admin: SupabaseClient, runId: string): Promise<number> {
+  const tenAgo = new Date(Date.now() - ADOPT_AFTER_MS).toISOString(), twentyAgo = new Date(Date.now() - LIVE_AFTER_MS).toISOString();
+  const [posting, posted] = await Promise.all([
+    admin.from("ort_checks").select("id", { head: true, count: "exact" }).eq("run_id", runId).eq("status", "posting").lt("updated_at", tenAgo),
+    admin.from("ort_checks").select("id", { head: true, count: "exact" }).eq("run_id", runId).eq("status", "posted").or(`posted_at.lt."${twentyAgo}",and(posted_at.is.null,updated_at.lt."${twentyAgo}")`),
+  ]);
+  const idle = (posting.count ?? 0) + (posted.count ?? 0);
+  if (!idle) return 0;
+  const { data: run } = await admin.from("ort_runs").select("client_id").eq("id", runId).maybeSingle();
+  if (run) await enqueue(admin, [{ client_id: run.client_id, kind: "ort_serp_poll", payload: { run_id: runId }, idempotency_key: `ort-poll:${runId}:repair:${Math.floor(Date.now() / 300_000)}`, max_attempts: 2, timeout_seconds: 120 }]);
+  await advanceRun(admin, runId, { getMax: 10, liveMax: 0, budgetMs: 6_000, backup: false });
+  return idle;
+}
+
+export async function serpPoll(admin: SupabaseClient, job: Job): Promise<Outcome> {
+  const runId = String(job.payload.run_id);
+  const { data: run } = await admin.from("ort_runs").select("id, status, client_id, tracker_id, ending_cause").eq("id", runId).maybeSingle();
+  if (!run || !["queued", "running"].includes(run.status)) return { cost: 0 };
+  await advanceRun(admin, runId);
   // checks still waiting to be ordered with no order job left (it failed or was cut off): order them again, once per few minutes
-  const { data: waiting } = await admin.from("ort_checks").select("id").eq("run_id", runId).eq("status", "pending").limit(1);
-  if (waiting?.length) {
-    const { count: open } = await admin.from("aiv_jobs").select("id", { head: true, count: "exact" }).eq("kind", "ort_serp_post").in("status", ["queued", "running"]).contains("payload", { run_id: runId });
-    if (!open) {
-      const { data: tr } = await admin.from("ort_trackers").select("*").eq("id", run.tracker_id).maybeSingle();
-      if (tr) for (const attempt of [1, 2]) await queuePosts(admin, runId, tr as Tracker, (tr.priority ?? "standard") as Priority, attempt, Math.floor(Date.now() / 120_000));
+  if (!run.ending_cause) {
+    const { data: waiting } = await admin.from("ort_checks").select("id").eq("run_id", runId).eq("status", "pending").limit(1);
+    if (waiting?.length) {
+      const { count: open } = await admin.from("aiv_jobs").select("id", { head: true, count: "exact" }).eq("kind", "ort_serp_post").in("status", ["queued", "running"]).contains("payload", { run_id: runId });
+      if (!open) {
+        const { data: tr } = await admin.from("ort_trackers").select("*").eq("id", run.tracker_id).maybeSingle();
+        if (tr) for (const attempt of [1, 2]) await queuePosts(admin, runId, tr as Tracker, attempt === 2 ? "priority" : ((tr.priority ?? "standard") as Priority), attempt, Math.floor(Date.now() / 120_000));
+      }
     }
   }
   const { data: still } = await admin.from("ort_checks").select("id").eq("run_id", runId).in("status", ["pending", "posting", "posted", "suspicious"]).limit(1);
@@ -230,39 +398,65 @@ export async function serpPoll(admin: SupabaseClient, job: Job): Promise<Outcome
 export async function serpCollect(admin: SupabaseClient, job: Job): Promise<Outcome> {
   const { check_id: id, engine } = job.payload as { check_id: string; engine: string };
   const { data: c } = await admin.from("ort_checks").select("id, status, provider_task_id, client_id").eq("id", id).maybeSingle();
-  if (!c || !["posted"].includes(c.status) || !c.provider_task_id) return { cost: 0 };
+  if (!c || c.status !== "posted" || !c.provider_task_id) return { cost: 0 };
   const got = await provider().get(c.client_id, engine, c.provider_task_id);
-  if (got.status === 40401 || got.status === 40102 && !got.result) { await failCheck(admin, id, "DataForSEO had no result for this task."); return { cost: 0 }; }
-  if (got.status !== 20000) throw new Error(`The result is not ready (${got.status}).`);
-  return { cost: await collectOne(admin, id, got) };
+  const what = getOutcome(got.status);
+  if (what === "fail") { await failCheck(admin, id, `DataForSEO: ${got.message ?? "the task has no result"} (${got.status})`); return { cost: 0 }; }
+  if (what === "wait") return { cost: 0 }; // the poll asks again
+  return { cost: await collectClaimed(admin, id, got) };
 }
 
+/**
+ * Collects a check once: the row is claimed (collect_claimed_at) so a pingback, the poll and a live fallback arriving
+ * together never read and store it twice. A claim older than 3 minutes belonged to a worker that died and is taken over.
+ */
+async function collectClaimed(admin: SupabaseClient, checkId: string, got: Fetched): Promise<number> {
+  const stale = new Date(Date.now() - 3 * 60_000).toISOString();
+  const { data: claim } = await admin.from("ort_checks").update({ collect_claimed_at: new Date().toISOString() }).eq("id", checkId).eq("status", "posted").or(`collect_claimed_at.is.null,collect_claimed_at.lt."${stale}"`).select("id");
+  if (!claim?.length) return 0;
+  try { return await collectOne(admin, checkId, got); }
+  catch (e) { await admin.from("ort_checks").update({ collect_claimed_at: null }).eq("id", checkId).eq("status", "posted"); throw e; }
+}
+
+/**
+ * Ends a check that has no usable answer. A second look (attempt 2) of a keyword that has an earlier good check is not
+ * failed: it becomes carried, keeping the last good ranking (brief section 4, rule 2). A first check has nothing to carry.
+ */
 async function failCheck(admin: SupabaseClient, id: string, error: string) {
-  const { data } = await admin.from("ort_checks").update({ status: "failed", error }).eq("id", id).select("run_id").maybeSingle();
-  if (data) await closeRunIfDone(admin, data.run_id);
+  const { data: c } = await admin.from("ort_checks").select("id, run_id, keyword_id, engine, device, attempt, status").eq("id", id).maybeSingle();
+  if (!c || ["ok", "failed", "carried"].includes(c.status)) return;
+  if (c.attempt === 2) {
+    const { data: prev } = await admin.from("ort_checks").select("id, position, url").eq("keyword_id", c.keyword_id).eq("engine", c.engine).eq("device", c.device).eq("status", "ok").neq("run_id", c.run_id).order("checked_at", { ascending: false }).limit(1).maybeSingle();
+    if (prev) {
+      const { data: first } = await admin.from("ort_checks").select("observed_position").eq("run_id", c.run_id).eq("keyword_id", c.keyword_id).eq("engine", c.engine).eq("device", c.device).eq("attempt", 1).maybeSingle();
+      await admin.from("ort_checks").update({ status: "carried", position: prev.position, url: prev.url, carried_from_check_id: prev.id, possibly_poisoned: true, second_look: true, observed_position: first?.observed_position ?? null, error: `The second look failed: ${error}` }).eq("id", id);
+      await closeRunIfDone(admin, c.run_id);
+      return;
+    }
+    // a first check's twin: both rows fail, and the keyword is tried again on the next run
+    await admin.from("ort_checks").update({ status: "failed", error }).eq("run_id", c.run_id).eq("keyword_id", c.keyword_id).eq("engine", c.engine).eq("device", c.device).eq("attempt", 1).in("status", ["suspicious", "posted", "pending", "posting"]);
+  }
+  await admin.from("ort_checks").update({ status: "failed", error }).eq("id", id);
+  await closeRunIfDone(admin, c.run_id);
 }
 
 /** The collect logic (brief 6 step 5): validate, read, apply the suspicious rule, store, write the ledger. Shared by pingback, poll and live. */
-export async function collectOne(admin: SupabaseClient, checkId: string, got: Awaited<ReturnType<ReturnType<typeof provider>["get"]>>): Promise<number> {
+export async function collectOne(admin: SupabaseClient, checkId: string, got: Fetched): Promise<number> {
   const [c] = await loadChecks(admin, [checkId]);
   if (!c || c.status === "ok" || c.status === "failed" || c.status === "carried") return 0;
   const { data: t } = await admin.from("ort_trackers").select("*").eq("id", c.tracker_id).maybeSingle();
   if (!t) return 0;
-  const cost = got.cost || Number(c.cost) || 0;
-  // the ledger row for a task is written once: a retried or repeated collect (or a re-read after a rejected answer) must never bill it again
-  if (c.provider_task_id) {
-    const { count: seen } = await admin.from("aiv_usage").select("id", { head: true, count: "exact" }).eq("provider_task_id", c.provider_task_id).eq("purpose", "ort_rank_check");
-    if (!seen) {
-    await recordUsage(admin, { clientId: c.client_id, brandId: null, provider: "dataforseo", model: `serp_${c.engine}`, engine: null, purpose: "ort_rank_check", runId: null, jobId: null, usage: { input: 0, output: 0, cached: 0 }, cost, mode: "vendor", module: "ort", providerTaskId: c.provider_task_id }).catch(() => {});
-    }
-  }
-  await admin.from("ort_checks").update({ cost }).eq("id", c.id);
+  // the price was stored when the task was paid for (post, or post plus a live fallback); an answer only brings a price of
+  // its own when nothing was stored (the fake provider). The ledger row exists from the post; rows posted before that rule get theirs here.
+  const cost = Number(c.cost) > 0 ? Number(c.cost) : got.cost || 0;
+  if (c.provider_task_id) await ledger(admin, [{ clientId: c.client_id, engine: c.engine, taskId: c.provider_task_id, cost }]);
+  if (cost !== Number(c.cost)) await admin.from("ort_checks").update({ cost }).eq("id", c.id);
 
   const mismatch = echoMismatch({ keyword: c.keyword, location_code: t.location_code, language_code: t.language_code, device: c.device }, got.echo);
   if (mismatch) { await failCheck(admin, c.id, mismatch); return cost; }
   const read = readPage(got.result, { domain: t.domain, mode: t.match_mode });
   const { data: prev } = await admin.from("ort_checks").select("id, checked_at, position, url").eq("keyword_id", c.keyword_id).eq("engine", c.engine).eq("device", c.device).eq("status", "ok").neq("id", c.id).order("checked_at", { ascending: false }).limit(1).maybeSingle();
-  const health = pageHealth(read, t.depth, !!prev, false);
+  const health = pageHealth(read, t.depth, !!prev, googleHadNoMore(got.result, t.depth), Number(got.result?.pages_count ?? 0) || 0);
   if (!health.ok) { await failCheck(admin, c.id, health.reason ?? "The page could not be read."); return cost; }
 
   const prevItems = prev ? ((await admin.from("ort_serps").select("items").eq("check_id", prev.id).maybeSingle()).data?.items as CompactItem[] | undefined) : undefined;
@@ -373,24 +567,36 @@ export async function closeRunIfDone(admin: SupabaseClient, runId: string): Prom
 
 export async function noop(): Promise<Outcome> { return { cost: 0 }; }
 
-/** The ORT part of the tick: due trackers, runs open over 6 hours, heartbeat. Runs on every tick, so it must be cheap when idle. */
+/** Moves a tracker's schedule to its next slot. A tracker whose schedule cannot be worked out is moved on in UTC, never left due. */
+async function advanceSchedule(admin: SupabaseClient, t: Tracker, now: Date, error: string | null) {
+  const f = { ...t, last_scheduled_at: t.next_run_at } as ScheduleFields;
+  let next: Date | null;
+  try { next = nextRunAt(f, now); } catch { next = nextRunAt({ ...f, timezone: "UTC" }, now); }
+  await admin.from("ort_trackers").update({ next_run_at: next?.toISOString() ?? null, last_scheduled_at: t.next_run_at, schedule_error: error }).eq("id", t.id);
+}
+
+/** The ORT part of the tick: due trackers, late answers of closed runs, heartbeat. Runs on every tick, so it must be cheap when idle. */
 export async function tickOrt(admin: SupabaseClient) {
   const now = new Date();
   await admin.from("ort_heartbeat").update({ last_tick_at: now.toISOString() }).eq("id", 1);
   const { data: due } = await admin.from("ort_trackers").select("*").eq("status", "active").eq("self_enabled", true).is("deleted_at", null).not("next_run_at", "is", null).lte("next_run_at", now.toISOString()).limit(50);
   let started = 0;
+  // one tracker at a time, each in its own try: one bad tracker never stops the others
   for (const t of due ?? []) {
-    if (!insideWindow(t as ScheduleFields, now)) continue;
-    try { await startRun(admin, t.id, { trigger: "schedule" }); started++; }
-    catch { await admin.from("ort_trackers").update({ next_run_at: nextRunAt({ ...t, last_scheduled_at: t.next_run_at } as ScheduleFields, now)?.toISOString() ?? null, last_scheduled_at: t.next_run_at }).eq("id", t.id); }
+    try {
+      if (!insideWindow(t as ScheduleFields, now)) continue;
+      const r = await startRun(admin, t.id, { trigger: "schedule" });
+      // the run before is still open: this slot counts as taken, so the schedule moves on and never fires twice in a day
+      if (r.reused) await advanceSchedule(admin, t, now, null);
+      else { started++; if (t.schedule_error) await admin.from("ort_trackers").update({ schedule_error: null }).eq("id", t.id); }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(JSON.stringify({ at: "ort-schedule", tracker: t.id, error: msg }));
+      await advanceSchedule(admin, t, now, msg).catch((e2) => console.error("ort-schedule-advance", t.id, e2 instanceof Error ? e2.message : e2));
+    }
   }
-  // a run still open 6 hours after it started is closed by force: its unfinished checks failed
-  const cutoff = new Date(now.getTime() - 6 * 3600_000).toISOString();
-  const { data: stale } = await admin.from("ort_runs").select("id").in("status", ["queued", "running"]).lt("started_at", cutoff).limit(20);
-  for (const r of stale ?? []) {
-    await admin.from("ort_checks").update({ status: "failed", error: "no result from DataForSEO" }).eq("run_id", r.id).in("status", ["pending", "posting", "posted", "suspicious"]);
-    await closeRunIfDone(admin, r.id);
-  }
+  // runs past their time limit are closed by the shared sweep (src/lib/runs/sweep.ts), which reads deadline_at
+  const late = await lateCollect(admin).catch((e) => { console.error("ort-late-collect", e instanceof Error ? e.message : e); return 0; });
   // the daily housekeeping job (places, cleanup) and the daily import merge for trackers with an import source
   const day = now.toISOString().slice(0, 10);
   if (now.getUTCHours() === 4 && now.getUTCMinutes() < 5) {
@@ -407,5 +613,37 @@ export async function tickOrt(admin: SupabaseClient) {
   // runs that lost their poll job (a cut-off function) get a fresh one
   const { data: open } = await admin.from("ort_runs").select("id, client_id").in("status", ["queued", "running"]).limit(50);
   for (const r of open ?? []) await ensurePoll(admin, r.id, r.client_id, 30);
-  return { due: due?.length ?? 0, started, forced: stale?.length ?? 0 };
+  return { due: due?.length ?? 0, started, late };
+}
+
+/**
+ * Answers that came back after their run was stopped or ran out of time are already paid for: their pages are read
+ * and stored as evidence (ort_serps, observed_position), but the check stays failed, so nothing reaches history.
+ */
+async function lateCollect(admin: SupabaseClient, budgetMs = 20_000): Promise<number> {
+  const deadline = Date.now() + budgetMs;
+  const since = new Date(Date.now() - 3 * 864e5).toISOString();
+  const { data: rows } = await admin.from("ort_checks").select("id, client_id, tracker_id, engine, provider_task_id, updated_at").eq("status", "failed").not("provider_task_id", "is", null).is("late_collected_at", null).gt("updated_at", since).order("updated_at").limit(20);
+  if (!rows?.length) return 0;
+  const { data: have } = await admin.from("ort_serps").select("check_id").in("check_id", rows.map((r) => r.id));
+  const stored = new Set((have ?? []).map((h) => h.check_id as string));
+  const mark = (id: string, extra: Record<string, unknown> = {}) => admin.from("ort_checks").update({ late_collected_at: new Date().toISOString(), ...extra }).eq("id", id);
+  const { data: ts } = await admin.from("ort_trackers").select("id, domain, match_mode").in("id", [...new Set(rows.map((r) => r.tracker_id as string))]);
+  const tBy = new Map((ts ?? []).map((t) => [t.id as string, t]));
+  const p = provider();
+  let n = 0;
+  await runPool(rows, 4, () => Date.now() < deadline, async (r) => {
+    const t = tBy.get(r.tracker_id as string);
+    if (stored.has(r.id) || !t || String(r.provider_task_id).startsWith("live-")) { await mark(r.id); return; }
+    const got = await p.get(r.client_id, r.engine, String(r.provider_task_id));
+    const what = getOutcome(got.status);
+    if (what === "wait" && Date.now() - new Date(r.updated_at).getTime() < 864e5) return;
+    if (what === "ready") {
+      const read = readPage(got.result, { domain: t.domain, mode: t.match_mode });
+      await admin.from("ort_serps").upsert({ client_id: r.client_id, check_id: r.id, tracker_id: r.tracker_id, items: read.items }, { onConflict: "check_id" });
+      await mark(r.id, { observed_position: read.position, organic_count: read.organicCount, check_url: got.result?.check_url ?? null });
+      n++;
+    } else await mark(r.id);
+  });
+  return n;
 }

@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { dfsBalance } from "@/lib/dataforseo/client";
 import { configForClient } from "@/lib/org/config";
 import { emailConfigured } from "@/lib/notify";
+import { appUrl } from "@/lib/app-url";
+import { pingbackBase } from "./runs";
 
 export interface HealthLine { key: string; label: string; ok: boolean; text: string }
 const ago = (iso: string | null) => (iso ? `${Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))} min ago` : null);
@@ -69,6 +71,9 @@ export async function selfTest(admin: SupabaseClient, clientId: string, origin: 
   }
   add("A test job is picked up and finished", done, done ? `Finished in ${Math.round((Date.now() - t0) / 1000)} seconds.` : "The test job did not finish in 45 seconds.");
   try { const b = await dfsBalance(clientId); add("DataForSEO login is accepted", b != null, b != null ? "The account endpoint answered." : "DataForSEO did not accept the login. Check it in Integrations."); } catch (e) { add("DataForSEO login is accepted", false, e instanceof Error ? e.message : "The account endpoint failed."); }
+  // DataForSEO calls the app's public address when a task is ready; without one every task waits for the poll
+  const pb = pingbackBase();
+  add("Tasks carry a pingback address", !!pb, pb ? `DataForSEO calls ${pb} when a result is ready.` : appUrl() ? `The app address is ${appUrl()}, which DataForSEO cannot reach. Set NEXT_PUBLIC_APP_URL to the public address.` : "The app has no public address. Set NEXT_PUBLIC_APP_URL to the public address.");
   try {
     const un = await fetch(`${origin}/api/ort/pingback?id=x&tag=y&sig=bad`, { signal: AbortSignal.timeout(10_000), cache: "no-store" });
     const { pingbackSig } = await import("./provider");

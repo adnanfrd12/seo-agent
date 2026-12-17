@@ -162,14 +162,14 @@ export async function dfsTaskPostMany(scope: DfsScope, path: string, bodies: Rec
  * A free GET (task status). Returns the task's own status code so callers can tell "not found" from "still running".
  * A task can only be read with the account that posted it, so this uses the same organization's account.
  */
-export async function dfsGet(scope: DfsScope, path: string): Promise<{ status: number; result: Record<string, unknown> | null; data?: Record<string, unknown> | null }> {
+export async function dfsGet(scope: DfsScope, path: string): Promise<{ status: number; result: Record<string, unknown> | null; data?: Record<string, unknown> | null; message?: string }> {
   const { header } = await auth(scope);
   const res = await fetch(`${BASE}${path}`, { headers: { Authorization: header }, signal: AbortSignal.timeout(30_000), cache: "no-store" });
   if (res.status === 401) throw new DfsError(REJECTED, "auth");
   const json = (await res.json().catch(() => null)) as TaskResponse | null;
   const task = json?.tasks?.[0];
   if (!task) throw new DfsError("DataForSEO returned an unreadable response.", "other");
-  return { status: task.status_code, result: task.result?.[0] ?? null, data: task.data ?? null };
+  return { status: task.status_code, result: task.result?.[0] ?? null, data: task.data ?? null, message: task.status_message };
 }
 
 const balanceCache = new Map<string, { at: number; value: number | null }>();

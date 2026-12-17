@@ -16,7 +16,11 @@ export interface PostTask {
   target?: string;
 }
 export interface Posted { tag: string; id: string | null; status: number; message: string; cost: number }
-export interface Fetched { status: number; cost: number; result: { items?: SerpItem[]; spell?: { keyword?: string }; check_url?: string; keyword?: string; location_code?: number; language_code?: string; device?: string } | null; echo: Record<string, unknown> | null }
+export interface Fetched {
+  status: number; cost: number; message?: string;
+  result: { items?: SerpItem[]; spell?: { keyword?: string }; check_url?: string; keyword?: string; location_code?: number; language_code?: string; device?: string; pages_count?: number | null; se_results_count?: number | null } | null;
+  echo: Record<string, unknown> | null;
+}
 export interface SerpProvider {
   name: string;
   post(clientId: string, engine: string, tasks: PostTask[], pingbackBase: string | null): Promise<Posted[]>;
@@ -50,7 +54,9 @@ export const dataforseo: SerpProvider = {
     for (let i = 0; i < tasks.length; i += 100) {
       const part = tasks.slice(i, i + 100);
       const res = await dfsTaskPostMany(clientId, path(engine, "task_post"), part.map((t) => body(t, engine, pingbackBase)));
-      part.forEach((t, k) => out.push({ tag: t.tag, id: res[k]?.id ?? null, status: res[k]?.status ?? 0, message: res[k]?.message ?? "no answer", cost: res[k]?.cost ?? 0 }));
+      // matched by the echoed tag (the check id) first, by order only when DataForSEO gave no tag back
+      const byTag = new Map(res.filter((r) => r.tag).map((r) => [r.tag as string, r]));
+      part.forEach((t, k) => { const r = byTag.get(t.tag) ?? (byTag.size ? undefined : res[k]); out.push({ tag: t.tag, id: r?.id ?? null, status: r?.status ?? 0, message: r?.message ?? "no answer", cost: r?.cost ?? 0 }); });
     }
     return out;
   },
@@ -63,10 +69,11 @@ export const dataforseo: SerpProvider = {
   async get(clientId, engine, id) {
     const r = await dfsGet(clientId, path(engine, `task_get/advanced/${id}`));
     const res = r.result as Fetched["result"];
-    return { status: r.status, cost: 0, result: res, echo: mergeEcho(res, r.data) };
+    return { status: r.status, cost: 0, message: r.message, result: res, echo: mergeEcho(res, r.data) };
   },
   async live(clientId, engine, task) {
-    const { result, cost, id, data } = await dfsPost(clientId, path(engine, "live/advanced"), body(task, engine, null), { timeoutMs: 120_000, attempts: 2 });
+    // one attempt with a time limit under the job's own: a live call is billed once it is answered, and the caller puts the check back on failure
+    const { result, cost, id, data } = await dfsPost(clientId, path(engine, "live/advanced"), body(task, engine, null), { timeoutMs: 90_000, attempts: 1 });
     const res = result as Fetched["result"];
     return { id: id ?? `live-${task.tag}`, fetched: { status: 20000, cost, result: res, echo: mergeEcho(res, data) } };
   },
@@ -94,7 +101,7 @@ export function fakePage(t: PostTask, engine: string): Fetched["result"] {
     items.push({ type: "organic", rank_group: r, rank_absolute: r + 1, domain, url: `https://${domain}/${encodeURIComponent(t.keyword.replace(/\s+/g, "-"))}`, title: `${t.keyword} · ${domain}`, is_paid: false });
     r++;
   }
-  return { items, check_url: `https://www.${engine}.com/search?q=${encodeURIComponent(t.keyword)}`, keyword: t.keyword, location_code: t.location_code, language_code: t.language_code, device: t.device };
+  return { items, check_url: `https://www.${engine}.com/search?q=${encodeURIComponent(t.keyword)}`, keyword: t.keyword, location_code: t.location_code, language_code: t.language_code, device: t.device, pages_count: Math.ceil(t.depth / 10), se_results_count: 1_000_000 };
 }
 export const fakeProvider: SerpProvider = {
   name: "fake",
