@@ -143,3 +143,21 @@ test("live GMB map: answered points show, the rest wait", async () => {
   assert.deepEqual(r, [3, null, WAITING, -1, -1]);
   assert.equal(dotText(WAITING), "");
 });
+
+test("competitor rating: a business on many keywords is starred, big sites and chains are not", async () => {
+  const { rateCompetitors } = await import("@/lib/ort/comp-score");
+  const m = rateCompetitors([
+    { domain: "rival.com", kind: "a business like yours", keywords: 900, avg: 6, main: false },
+    { domain: "facebook.com", kind: "community", keywords: 2000, avg: 10, main: false },
+    { domain: "homedepot.com", kind: "national store", keywords: 1100, avg: 9.9, main: false },
+    { domain: "chosen.com", kind: "a business like yours", keywords: 200, avg: 12, main: true },
+    { domain: "tiny.com", kind: "a business like yours", keywords: 5, avg: 19, main: false },
+  ], 7);
+  assert.equal(m.get("rival.com")!.star, true);
+  assert.equal(m.get("facebook.com")!.star, false);
+  assert.equal(m.get("homedepot.com")!.star, false);
+  assert.equal(m.get("chosen.com")!.star, true);
+  assert.match(m.get("chosen.com")!.why, /main competitor/);
+  assert.equal(m.get("tiny.com")!.star, false);
+  assert.ok(m.get("rival.com")!.score > m.get("homedepot.com")!.score);
+});

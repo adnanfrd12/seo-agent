@@ -1,9 +1,10 @@
 import { ortContext, loadKeywordRows } from "@/lib/ort/data";
 import { trackerPairs } from "@/lib/ort/runs";
 import { siteKind } from "@/lib/ort/sites";
+import { rateCompetitors } from "@/lib/ort/comp-score";
 import { CompetitorsClient, type CompStat, type CompKw, type OtherSite } from "./competitors-client";
 
-const COLOURS = ["#e11d48", "#0ea5e9", "#f59e0b", "#7c3aed", "#10b981"];
+const COLOURS = ["#e11d48", "#0ea5e9", "#f59e0b", "#7c3aed", "#10b981", "#db2777", "#0d9488", "#ea580c", "#2563eb", "#65a30d"];
 
 /** Competitors (brief 8.2): read only from results pages that were already paid for, so this view never costs anything. */
 export async function CompetitorsView({ trackerId }: { trackerId: string }) {
@@ -39,10 +40,18 @@ export async function CompetitorsView({ trackerId }: { trackerId: string }) {
     }
     return { id, domain, colour, you, found, total, top3, top10, avg: found ? Math.round((sum / found) * 10) / 10 : null, above, below };
   };
-  const stats = [stat("you", t.domain, "#4f46e5", true), ...tracked.map((c) => stat(c.id as string, c.domain as string, COLOURS[(c.colour_index as number) % 5], false))];
+  const stats = [stat("you", t.domain, "#4f46e5", true), ...tracked.map((c) => stat(c.id as string, c.domain as string, COLOURS[(c.colour_index as number) % COLOURS.length], false))];
   const kw: CompKw[] = rows.filter((r) => r.series[0]?.at).map((r) => ({ id: r.id, keyword: r.keyword, volume: r.volume, you: mine.get(r.id) ?? null, comps: Object.fromEntries(tracked.map((c) => [c.id as string, pos.get(r.id)?.get(c.id as string) ?? null])) }));
   const { data: other } = await ctx.admin.rpc("ort_other_sites", { p_tracker: trackerId, p_engine: pair.engine, p_device: pair.device });
   const trackedSet = new Set(tracked.map((c) => c.domain as string));
-  const sites: OtherSite[] = ((other ?? []) as { domain: string; keywords: number; avg_position: number }[]).filter((s) => !trackedSet.has(s.domain) && s.domain !== t.domain).slice(0, 200).map((s) => ({ domain: s.domain, kind: siteKind(s.domain), keywords: s.keywords, avg: Number(s.avg_position), ignored: ignored.has(s.domain) }));
-  return <CompetitorsClient trackerId={trackerId} depth={t.depth} stats={stats} kw={kw} comps={tracked.map((c) => ({ id: c.id as string, domain: c.domain as string, colour: COLOURS[(c.colour_index as number) % 5] }))} sites={sites} canEdit={ctx.canEdit} />;
+  // the competitors chosen in Competitor Intelligence always show, starred first when they rank on your keywords
+  const { data: target } = await ctx.admin.from("research_targets").select("competitors, competitors_excluded").eq("client_id", t.client_id).maybeSingle();
+  const clean = (d: string) => d.toLowerCase().trim().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+  const mains = new Set(((target?.competitors ?? []) as string[]).map(clean).filter((d) => d && d !== clean(t.domain)));
+  const listed = ((other ?? []) as { domain: string; keywords: number; avg_position: number }[]).filter((s) => !trackedSet.has(s.domain) && s.domain !== t.domain).slice(0, 200)
+    .map((s) => ({ domain: s.domain, kind: siteKind(s.domain), keywords: Number(s.keywords), avg: s.avg_position != null ? Number(s.avg_position) : null, main: mains.has(clean(s.domain)) }));
+  for (const d of mains) if (!trackedSet.has(d) && !listed.some((s) => clean(s.domain) === d)) listed.push({ domain: d, kind: siteKind(d), keywords: 0, avg: null, main: true });
+  const rating = rateCompetitors(listed, 7);
+  const sites: OtherSite[] = listed.map((s) => ({ ...s, ignored: ignored.has(s.domain), ...rating.get(s.domain)! })).sort((x, y) => y.score - x.score || y.keywords - x.keywords);
+  return <CompetitorsClient trackerId={trackerId} depth={t.depth} stats={stats} kw={kw} comps={tracked.map((c) => ({ id: c.id as string, domain: c.domain as string, colour: COLOURS[(c.colour_index as number) % COLOURS.length] }))} sites={sites} canEdit={ctx.canEdit} max={10} />;
 }

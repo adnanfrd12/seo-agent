@@ -292,6 +292,8 @@ export async function keywordsActionBulk(trackerId: string, ids: string[], op: "
   return { ok: true, message: { pause: `${n} paused. A paused keyword costs nothing.`, resume: `${n} resumed.`, remove: `${n} removed. Their history is kept for 30 days.`, tag: `Tag added to ${n}.` }[op] };
 }
 
+/** competitors cost nothing (read from pages already paid for), so a tracker can follow up to 10 */
+const MAX_COMPETITORS = 10;
 /* ---------------------------------------------------------------- competitors */
 export async function setCompetitorsAction(trackerId: string, on: boolean): Promise<R<{ message: string }>> {
   const ctx = await editor(); if (isFail(ctx)) return ctx;
@@ -306,9 +308,9 @@ export async function addCompetitorAction(trackerId: string, domainRaw: string):
   const domain = cleanDomain(domainRaw);
   if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return { ok: false, error: "Enter a website like example.com." };
   const { count } = await ctx.admin.from("ort_competitors").select("id", { head: true, count: "exact" }).eq("tracker_id", trackerId).eq("status", "tracked");
-  if ((count ?? 0) >= 5) return { ok: false, error: "A tracker can follow at most 5 competitors." };
-  const { data: used } = await ctx.admin.from("ort_competitors").select("colour_index").eq("tracker_id", trackerId);
-  const colour = [0, 1, 2, 3, 4].find((c) => !(used ?? []).some((u) => u.colour_index === c)) ?? 0;
+  if ((count ?? 0) >= MAX_COMPETITORS) return { ok: false, error: `A tracker can follow at most ${MAX_COMPETITORS} competitors.` };
+  const { data: used } = await ctx.admin.from("ort_competitors").select("colour_index").eq("tracker_id", trackerId).eq("status", "tracked");
+  const colour = Array.from({ length: MAX_COMPETITORS }, (_, i) => i).find((c) => !(used ?? []).some((u) => u.colour_index === c)) ?? 0;
   const { error } = await ctx.admin.from("ort_competitors").upsert({ client_id: ctx.client.id, tracker_id: trackerId, domain, colour_index: colour, status: "tracked" }, { onConflict: "tracker_id,domain" });
   if (error) return fail(error);
   await enqueue(ctx.admin, [{ client_id: ctx.client.id, kind: "ort_competitor_backfill", payload: { tracker_id: trackerId, domain }, idempotency_key: `ort-backfill:${trackerId}:${domain}`, max_attempts: 2, timeout_seconds: 120 }]);

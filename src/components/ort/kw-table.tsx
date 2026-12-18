@@ -236,38 +236,39 @@ function Detail({ r, d, t }: { r: KwRow; d: WhoRanks | "loading" | undefined; t:
   const detail = d && d !== "loading" ? d : null;
   const hist = detail?.history ?? r.trend;
   const [all, setAll] = useState(false);
+  const [tools, setTools] = useState(false);
   const live = liveUrl({ keyword: r.keyword, engine: r.series[0]?.key.split(":")[0] ?? "google", device: "desktop", placeName: t.placeName, countryCode: t.countryCode, language: t.language });
   return (
     <>
       <div>
         <div className="ort-lbl">Ranking over time <OInfo metric="rtrend" /></div>
-        <RankChart points={hist} />
-        <div className="aiv-hp">
+        <RankChart points={hist} height={120} />
+        <div className="aiv-hp" style={{ marginTop: 4 }}>
           {r.start != null && <>Started at {fmtPos(r.start)}. </>}{r.best != null && <>Best {fmtPos(r.best)}. </>}
           {detail?.poisonedAt && <>Possibly poisoned: Google served a wrong page on {shortDate(detail.poisonedAt, t.timezone)}. The last good ranking is kept. </>}
           {detail && detail.restored > 0 && <>Google served a wrong page. DataForSEO restored the real results. </>}
           {detail?.spell && <>Google searched for &ldquo;{detail.spell}&rdquo; instead. </>}
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
           <a className="aiv-btn sm" href={live.url} target="_blank" rel="noreferrer">Check it live</a>
-          {detail?.checkUrl && <a className="aiv-btn sm" href={detail.checkUrl} target="_blank" rel="noreferrer">The exact page that was read</a>}
+          {detail?.checkUrl && <a className="aiv-btn sm" href={detail.checkUrl} target="_blank" rel="noreferrer">The page that was read</a>}
+          {t.selfOn && !t.readOnly && r.series[0] && <button type="button" className="aiv-btn sm" aria-expanded={tools} onClick={() => setTools((x) => !x)}>{tools ? "Hide more tools" : "More tools"}</button>}
         </div>
       </div>
       <div>
         <div className="ort-lbl">Who ranks for this keyword{detail?.checkedAt && <small className="mute"> · read {shortDate(detail.checkedAt, t.timezone)}, top {detail.depth ?? "?"}</small>}</div>
         {t.readOnly ? <div className="mute">Open the full report to see who ranks for this keyword.</div> : d === "loading" || !detail ? <div className="mute">{d === "loading" ? "Loading" : "No results page stored yet."}</div> : !detail.rows.length ? <div className="mute">No results page stored yet.</div> : (
           <>
-            <table style={{ width: "100%" }}><tbody>
+            <ol className="ort-serp">
               {(all ? detail.rows : detail.rows.slice(0, 10)).map((x) => (
-                <tr key={x.rank} style={x.mine ? { fontWeight: 600, background: "var(--series-soft, #eef2ff)" } : undefined}>
-                  <td className="n" style={{ width: 30 }}>{x.rank}</td><td style={{ whiteSpace: "normal" }}><a className="aiv-lk" href={x.url} target="_blank" rel="noreferrer">{x.domain}</a>{x.mine && <small className="aiv-tg ok" style={{ marginLeft: 6 }}>You</small>}{x.competitor && <small className="aiv-tg" style={{ marginLeft: 6 }}>Competitor</small>}<br /><small className="mute">{x.title}</small></td>
-                </tr>))}
-            </tbody></table>
-            {detail.rows.length > 10 && <button type="button" className="aiv-btn sm" style={{ marginTop: 6 }} onClick={() => setAll((a) => !a)}>{all ? "Show the top 10" : "Show all results that were read"}</button>}
-            <div className="aiv-hp">Free to look at. This is the page that was read at the last check, so it matches the ranking in the list.</div>
+                <li key={x.rank} className={x.mine ? "me" : undefined} title={x.title ?? undefined}>
+                  <span className="rk">{x.rank}</span><a className="aiv-lk" href={x.url} target="_blank" rel="noreferrer">{x.url.replace(/^https?:\/\/(www\.)?/, "")}</a>{x.mine && <small className="aiv-tg ok">You</small>}{x.competitor && <small className="aiv-tg">Competitor</small>}
+                </li>))}
+            </ol>
+            {detail.rows.length > 10 && <button type="button" className="aiv-btn sm" style={{ marginTop: 4 }} onClick={() => setAll((a) => !a)}>{all ? "Show the top 10" : `Show all ${detail.rows.length}`}</button>}
           </>)}
       </div>
-      {t.selfOn && !t.readOnly && r.series[0] && <div style={{ gridColumn: "1 / -1" }}><KeywordTools trackerId={t.id} keywordId={r.id} engine={r.series[0].key.split(":")[0]} device={r.series[0].key.split(":")[1]} canEdit={t.canEdit} /></div>}
+      {tools && t.selfOn && !t.readOnly && r.series[0] && <div style={{ gridColumn: "1 / -1" }}><KeywordTools trackerId={t.id} keywordId={r.id} engine={r.series[0].key.split(":")[0]} device={r.series[0].key.split(":")[1]} canEdit={t.canEdit} /></div>}
     </>
   );
 }

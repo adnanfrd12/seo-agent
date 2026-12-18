@@ -25,7 +25,13 @@
 .aiv .ort-mag { border: 0; background: none; padding: 2px; margin-left: 6px; color: var(--a-faint); cursor: pointer; opacity: .65; } .aiv .ort-mag:hover { opacity: 1; color: var(--a-ink); }
 .aiv .ort-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .aiv .ort-grey { color: var(--a-faint); font-size: 11px; }
-.aiv .ort-det { padding: 14px 16px; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.aiv .ort-det { padding: 10px 14px; display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+.aiv .ort-serp { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+.aiv .ort-serp li { display: flex; gap: 8px; align-items: center; padding: 2px 6px; border-radius: 4px; white-space: nowrap; overflow: hidden; }
+.aiv .ort-serp li a { overflow: hidden; text-overflow: ellipsis; }
+.aiv .ort-serp li.me { background: var(--series-soft, #eef2ff); font-weight: 600; }
+.aiv .ort-serp .rk { width: 20px; flex: none; text-align: right; color: var(--a-mute); font-variant-numeric: tabular-nums; }
+.aiv .ort-serp .aiv-tg { flex: none; }
 @media (max-width: 860px) { .aiv .ort-det { grid-template-columns: 1fr; } }
 .aiv .ort-lbl { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
 
