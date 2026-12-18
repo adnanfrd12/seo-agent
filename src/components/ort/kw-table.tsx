@@ -50,6 +50,19 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
   const [addText, setAddText] = useState("");
   const [detail, setDetail] = useState<Record<string, WhoRanks | "loading">>({});
   const scroller = useRef<HTMLDivElement>(null);
+  // the keyword column: wide enough for most keywords, drag its edge to widen, double-click to fit the longest; remembered on this browser
+  const tableRef = useRef<HTMLTableElement>(null), kwW = useRef(380);
+  const applyKw = (v: number) => { kwW.current = v; tableRef.current?.style.setProperty("--kw-w", `${v}px`); };
+  useEffect(() => { try { const v = Number(localStorage.getItem("ort-kw-w")); if (v >= 180 && v <= 900) applyKw(v); } catch { /* ignore */ } }, []);
+  const saveKw = (w: number) => { const v = Math.round(Math.min(900, Math.max(180, w))); applyKw(v); try { localStorage.setItem("ort-kw-w", String(v)); } catch { /* ignore */ } };
+  const startDrag = (e: React.PointerEvent) => {
+    e.preventDefault(); e.stopPropagation();
+    const x0 = e.clientX, w0 = kwW.current;
+    const move = (ev: PointerEvent) => saveKw(w0 + ev.clientX - x0);
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); document.body.style.cursor = ""; };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); document.body.style.cursor = "col-resize";
+  };
+  const fitKw = () => { const longest = Math.max(0, ...rows.map((r) => r.keyword.length)); saveKw(longest * 7.6 + 40); };
   const [arrows, setArrows] = useState({ left: false, right: false });
   const storeKey = `ort-cols-${t.id}`;
   const [hidden, setHidden] = useState<Set<string> | null>(null);
@@ -181,12 +194,14 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
         {arrows.right && <button type="button" className="ort-arrow r" aria-label="Show more columns" onClick={() => nudge(Math.max(280, (scroller.current?.clientWidth ?? 600) * 0.7))}><ChevronRight /></button>}
         {arrows.left && <button type="button" className="ort-arrow l" aria-label="Back to the earlier columns" onClick={() => nudge(-Math.max(280, (scroller.current?.clientWidth ?? 600) * 0.7))}><ChevronLeft /></button>}
         <div className="ort-scroll" ref={scroller}>
-          <table>
+          <table ref={tableRef}>
             <thead><tr>
               {edit && <th style={{ width: 32, minWidth: 32, maxWidth: 32 }}><input type="checkbox" className="aiv-cb" aria-label="Tick all matching keywords" checked={sorted.length > 0 && sorted.every((r) => picked.has(r.id))} onChange={(e) => setPicked(e.target.checked ? new Set(sorted.map((r) => r.id)) : new Set())} /></th>}
-              {visible.map((c) => <th key={c.key} className={c.num ? "n" : undefined} aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"} tabIndex={0}
+              {visible.map((c, i) => <th key={c.key} className={c.num ? (i === 0 ? "n ort-kwh" : "n") : i === 0 ? "ort-kwh" : undefined} aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"} tabIndex={0}
                 onClick={() => setSort((s) => (s?.key === c.key ? { key: c.key, dir: s.dir === "asc" ? "desc" : "asc" } : { key: c.key, dir: c.key === "keyword" || c.key === "page" ? "asc" : "asc" }))}
-                onKeyDown={(e) => { if (e.key === "Enter") setSort((s) => (s?.key === c.key ? { key: c.key, dir: s.dir === "asc" ? "desc" : "asc" } : { key: c.key, dir: "asc" })); }}>{c.label}{c.metric && <OInfo metric={c.metric} />}</th>)}
+                onKeyDown={(e) => { if (e.key === "Enter") setSort((s) => (s?.key === c.key ? { key: c.key, dir: s.dir === "asc" ? "desc" : "asc" } : { key: c.key, dir: "asc" })); }}>{c.label}{c.metric && <OInfo metric={c.metric} />}
+                {i === 0 && <span className="ort-rs" role="separator" aria-orientation="vertical" aria-label="Drag to widen the keyword column. Double-click to fit the longest keyword." title="Drag to widen. Double-click to fit."
+                  onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); fitKw(); }} onPointerDown={startDrag} />}</th>)}
               <th className="ort-act" style={{ cursor: "default" }}>Actions</th>
             </tr></thead>
             <tbody>

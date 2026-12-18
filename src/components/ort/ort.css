@@ -6,9 +6,13 @@
 .aiv .ort-scroll thead th.n, .aiv .ort-scroll td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .aiv .ort-scroll td { padding: 6px 10px; height: 36px; border-bottom: 1px solid var(--a-line); font-size: 13px; vertical-align: middle; white-space: nowrap; }
 .aiv .ort-scroll tbody tr:hover > td { background: var(--a-soft, #f6f7f9); cursor: pointer; }
-.aiv .ort-scroll th:first-child, .aiv .ort-scroll td:first-child { position: sticky; left: 0; z-index: 2; background: var(--a-card, #fff); min-width: 200px; max-width: 300px; white-space: nowrap; box-shadow: 1px 0 0 var(--a-line); }
+.aiv .ort-scroll th:first-child, .aiv .ort-scroll td:first-child { position: sticky; left: 0; z-index: 2; background: var(--a-card, #fff); min-width: 200px; max-width: calc(var(--kw-w, 380px) + 24px); white-space: nowrap; box-shadow: 1px 0 0 var(--a-line); }
 .aiv .ort-scroll thead th:first-child { background: var(--a-soft, #f6f7f9); }
-.aiv .ort-kw { display: flex; align-items: center; min-width: 0; max-width: 300px; }
+.aiv .ort-kw { display: flex; align-items: center; min-width: 0; max-width: var(--kw-w, 380px); }
+.aiv .ort-scroll thead th.ort-kwh { min-width: calc(var(--kw-w, 380px) + 20px); }
+.aiv .ort-rs { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; z-index: 3; }
+.aiv .ort-rs::after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 3px; width: 1px; background: var(--a-line, #d9dce1); }
+.aiv .ort-rs:hover::after, .aiv .ort-rs:active::after { background: #3b5bdb; width: 2px; top: 0; bottom: 0; }
 .aiv .ort-kw > span[role=button] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; cursor: pointer; }
 .aiv .ort-url { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .aiv .ort-scroll .ort-act { position: sticky; right: 0; z-index: 2; background: var(--a-card, #fff); box-shadow: -1px 0 0 var(--a-line); text-align: right; width: 72px; min-width: 72px; padding: 0 8px; }
