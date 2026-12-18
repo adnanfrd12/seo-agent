@@ -185,3 +185,14 @@ test("Google features: questions with their answering page, AI overview sources,
   assert.equal(featureLabel("ai_overview"), "AI overview");
   assert.equal(featureLabel("some_new_thing"), "Some new thing");
 });
+
+test("Google features: AI overview sources inside its parts, Google reviews as stars and count", async () => {
+  const { readFeatures } = await import("@/lib/ort/features");
+  const f = readFeatures([
+    { type: "ai_overview", items: [{ type: "ai_overview_element", text: "Answer text", references: [{ domain: "mysite.com", url: "https://mysite.com/a", title: "Ours" }] }] },
+    { type: "google_reviews", reviews_count: 143, rating: { value: 4.9 } },
+  ], { domain: "mysite.com", mode: "domain" });
+  const by = Object.fromEntries(f.map((x) => [x.type, x]));
+  assert.equal(by.ai_overview.mine, true);
+  assert.equal(by.google_reviews.items[0].title, "4.9 stars, 143 reviews");
+});

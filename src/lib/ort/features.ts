@@ -46,8 +46,12 @@ export function readFeatures(raw: SerpItem[] | null | undefined, site: { domain:
     if (!type || SKIP.has(type) || i.is_paid && type !== "paid") continue;
     const list = by.get(type) ?? [];
     // the AI overview names its sources in references; the other kinds list their parts in items; the rest are one item each
-    const parts = type === "ai_overview" ? arr(i.references) : arr(i.items);
+    const parts = type === "ai_overview" ? [...arr(i.items).flatMap((p) => arr(rec(p).references)), ...arr(i.references)] : arr(i.items);
     if (parts.length) for (const p of parts) { const it = toItem(p, site); if (it) list.push(it); }
+    else if (type === "google_reviews") {
+      const r = rec(i.rating), n = Number(i.reviews_count ?? 0);
+      list.push({ title: [r.value != null ? `${r.value} stars` : null, n ? `${n.toLocaleString("en-US")} reviews` : null].filter(Boolean).join(", ") || "Reviews", url: null, domain: null, text: null, mine: false });
+    }
     else { const it = toItem(i, site); if (it) list.push(it); }
     if (type === "ai_overview" && !list.some((x) => x.text)) {
       const t = arr(i.items).map((p) => str(rec(p).text ?? rec(p).markdown, 400)).filter(Boolean)[0];
