@@ -66,7 +66,7 @@ export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate,
         <div className="aiv-flt" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12.5 }}>Compare with
             <select className="aiv-in" value={t.compare} onChange={(e) => setCompare(Number(e.target.value))} aria-label="Compare with">
-              <option value={1}>Yesterday</option><option value={7}>7 days ago</option><option value={30}>30 days ago</option>
+              <option value={1}>Yesterday</option><option value={7}>Last week</option><option value={30}>Last month</option>
             </select></label>
           {canEdit && <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12.5 }}><input type="checkbox" className="aiv-cb" checked={competitorsOn} disabled={busy} onChange={(e) => switchComp(e.target.checked)} />Competitors</label>}
           {canEdit && t.selfOn && run && <button type="button" className="aiv-btn pri" onClick={() => setRunOpen(true)} disabled={!run.keywords}>Run tracker <small>{usd(estimate.runTotal)}</small></button>}

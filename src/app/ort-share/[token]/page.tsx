@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { defaultCompare } from "@/lib/ort/schedule";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ToastHost } from "@/components/aiv/dialog";
@@ -19,12 +20,13 @@ const fmt = (iso: string | null, tz: string) => iso ? new Intl.DateTimeFormat("e
 /** The read-only report of one tracker (brief 12): no run button, no costs, no edit buttons, no way to another tracker. Off means the same address shows nothing. */
 export default async function Page({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ compare?: string }> }) {
   const { token } = await params;
-  const compare = [1, 7, 30].includes(Number((await searchParams).compare)) ? Number((await searchParams).compare) : 7;
+  const asked = Number((await searchParams).compare);
   const admin = createAdminClient();
   const { data: share } = await admin.from("ort_shares").select("id, tracker_id, expires_at").eq("token_hash", createHash("sha256").update(token).digest("hex")).is("revoked_at", null).maybeSingle();
   if (!share || (share.expires_at && new Date(share.expires_at) < new Date())) notFound();
   const { data: t } = await admin.from("ort_trackers").select("*").eq("id", share.tracker_id).is("deleted_at", null).maybeSingle();
   if (!t) notFound();
+  const compare = [1, 7, 30].includes(asked) ? asked : defaultCompare(t);
   await admin.from("ort_shares").update({ last_viewed_at: new Date().toISOString() }).eq("id", share.id);
   let rows;
   try { rows = await loadKeywordRows({ admin } as unknown as OrtContext, t, compare); }

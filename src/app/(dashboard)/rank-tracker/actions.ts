@@ -1,5 +1,6 @@
 "use server";
 
+import { pagedIn, pagedRows } from "@/lib/db/paged";
 import { revalidatePath } from "@/lib/revalidate";
 import { getSession } from "@/lib/analytics/client-context";
 import { BudgetError } from "@/lib/dataforseo/budget";
@@ -41,7 +42,11 @@ function fail(e: unknown): Fail {
   return { ok: false, error: "Something went wrong. Try again." };
 }
 const uuid = (v: unknown) => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v);
-const ids = (v: unknown) => (Array.isArray(v) ? v.filter(uuid).slice(0, 500) as string[] : []);
+const ids = (v: unknown) => (Array.isArray(v) ? v.filter(uuid).slice(0, 1000) as string[] : []);
+/** run an update on ids in chunks: a long id list in one request address is refused */
+async function inChunks(list: string[], fn: (chunk: string[]) => PromiseLike<{ error: unknown }>) {
+  for (let i = 0; i < list.length; i += 200) { const { error } = await fn(list.slice(i, i + 200)); if (error) throw error; }
+}
 const cleanTags = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map((t) => String(t).trim().slice(0, 40)).filter(Boolean))].slice(0, 20) : []);
 
 /* ------------------------------------------------------------------ business lookup (Google Places) */
@@ -307,8 +312,8 @@ export async function duplicateScanAction(scanId: string): Promise<R<{ id: strin
   // a copy of an imported report is our own scan (it runs DataForSEO searches when run)
   const { data, error } = await admin.from("rt_scans").insert({ ...rest, name: `${s.name} (copy)`.slice(0, 160), schedule: { ...s.schedule, freq: "once" }, created_by: g.user?.id ?? null }).select("id").single();
   if (error) return fail(error);
-  const { data: kws } = await admin.from("rt_keywords").select("keyword, tags, tracking").eq("scan_id", scanId).is("deleted_at", null);
-  if (kws?.length) await admin.from("rt_keywords").insert(kws.map((k) => ({ ...k, scan_id: data.id, client_id: g.client.id })));
+  const { data: kws } = await pagedRows<{ keyword: string; tags: string[] | null; tracking: boolean }>((a, b) => admin.from("rt_keywords").select("keyword, tags, tracking").eq("scan_id", scanId).is("deleted_at", null).order("id").range(a, b));
+  for (let i = 0; i < kws.length; i += 500) await admin.from("rt_keywords").insert(kws.slice(i, i + 500).map((k) => ({ ...k, scan_id: data.id, client_id: g.client.id })));
   revalidatePath(PATH);
   return { ok: true, id: data.id as string, message: "Duplicated (as a one-time scan)." };
 }
@@ -361,7 +366,7 @@ export async function addKeywordsAction(scanId: string, text: string, tags: stri
  * deleted keywords are hidden, not removed, so their past runs keep their points.
  */
 async function addKeywords(admin: ReturnType<typeof createAdminClient>, scanId: string, clientId: string, words: string[], tags: string[]): Promise<{ ids: string[] } | { error: string }> {
-  const { data: cur, error: e0 } = await admin.from("rt_keywords").select("id, keyword, deleted_at").eq("scan_id", scanId);
+  const { data: cur, error: e0 } = await pagedRows<{ id: string; keyword: string; deleted_at: string | null }>((a, b) => admin.from("rt_keywords").select("id, keyword, deleted_at").eq("scan_id", scanId).order("id").range(a, b));
   if (e0) throw e0;
   const byText = new Map((cur ?? []).map((k) => [String(k.keyword).toLowerCase(), k as { id: string; keyword: string; deleted_at: string | null }]));
   const live = (cur ?? []).filter((k) => !k.deleted_at).length;
@@ -370,14 +375,15 @@ async function addKeywords(admin: ReturnType<typeof createAdminClient>, scanId: 
   if (live + fresh.length + back.length > MAX_KEYWORDS) return { error: `At most ${MAX_KEYWORDS} keywords per scan.` };
   const ids: string[] = [];
   if (back.length) {
-    const { error } = await admin.from("rt_keywords").update({ deleted_at: null, tracking: true }).in("id", back.map((k) => k.id));
-    if (error) throw error;
+    await inChunks(back.map((k) => k.id), (c) => admin.from("rt_keywords").update({ deleted_at: null, tracking: true }).in("id", c));
     ids.push(...back.map((k) => k.id));
   }
   if (fresh.length) {
-    const { data: made, error } = await admin.from("rt_keywords").insert(fresh.map((k) => ({ scan_id: scanId, client_id: clientId, keyword: k, tags }))).select("id");
-    if (error) throw error;
-    ids.push(...(made ?? []).map((k) => k.id as string));
+    for (let i = 0; i < fresh.length; i += 500) {
+      const { data: made, error } = await admin.from("rt_keywords").insert(fresh.slice(i, i + 500).map((k) => ({ scan_id: scanId, client_id: clientId, keyword: k, tags }))).select("id");
+      if (error) throw error;
+      ids.push(...(made ?? []).map((k) => k.id as string));
+    }
   }
   return { ids };
 }
@@ -386,7 +392,7 @@ export async function updateKeywordsAction(keywordIds: string[], change: { track
   const g = await editor(); if ("error" in g) return { ok: false, error: g.error! };
   const admin = createAdminClient();
   const list = ids(keywordIds);
-  const { data: rows } = await admin.from("rt_keywords").select("id, tags").eq("client_id", g.client.id).in("id", list).is("deleted_at", null);
+  const { data: rows } = await pagedIn<{ id: string; tags: string[] | null }>(list, (c, a, b) => admin.from("rt_keywords").select("id, tags").eq("client_id", g.client.id).in("id", c).is("deleted_at", null).order("id").range(a, b));
   if (!rows?.length) return { ok: false, error: "Nothing selected." };
   try {
     if (change.keyword !== undefined) {
@@ -401,8 +407,10 @@ export async function updateKeywordsAction(keywordIds: string[], change: { track
     }
     if (change.delete) {
       // hidden, not removed: past runs keep this keyword's points and maps; adding the keyword again brings it back
-      const { error } = await admin.from("rt_keywords").update({ deleted_at: new Date().toISOString(), tracking: false }).in("id", rows.map((r) => r.id));
-      if (error) throw error;
+      const at = new Date().toISOString();
+      await inChunks(rows.map((r) => r.id), (c) => admin.from("rt_keywords").update({ deleted_at: at, tracking: false }).in("id", c));
+    } else if (!change.tags && change.tracking !== undefined) {
+      await inChunks(rows.map((r) => r.id), (c) => admin.from("rt_keywords").update({ tracking: change.tracking }).in("id", c));
     } else {
       for (const r of rows) {
         const u: Record<string, unknown> = {};

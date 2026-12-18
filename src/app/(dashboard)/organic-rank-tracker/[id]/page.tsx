@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { defaultCompare } from "@/lib/ort/schedule";
 import { notFound } from "next/navigation";
 import { Aiv, ErrorState } from "@/components/aiv/ui";
 import { decryptSecret } from "@/lib/crypto";
@@ -21,12 +22,13 @@ const fmt = (iso: string | null, tz: string) => iso ? new Intl.DateTimeFormat("e
 
 export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ compare?: string }> }) {
   const { id } = await params;
-  const compare = [1, 7, 30].includes(Number((await searchParams).compare)) ? Number((await searchParams).compare) : 7;
+  const asked = Number((await searchParams).compare);
   let ctx;
   try { ctx = await ortContext(); } catch (e) { return <Aiv><ErrorState title={e instanceof OrtSetupError ? e.message : "Organic Rank Tracker could not be loaded."} /></Aiv>; }
   if (!ctx) return <Aiv><ErrorState title="No client selected." /></Aiv>;
   const { data: t } = await ctx.admin.from("ort_trackers").select("*").eq("id", id).eq("client_id", ctx.client.id).is("deleted_at", null).maybeSingle();
   if (!t) notFound();
+  const compare = [1, 7, 30].includes(asked) ? asked : defaultCompare(t);
   let rows;
   try { rows = await loadKeywordRows(ctx, t, compare); }
   catch (e) {

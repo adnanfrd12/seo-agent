@@ -113,3 +113,9 @@ export const SCHEDULE_LABEL = (f: Pick<ScheduleFields, "schedule_every_days" | "
     default: return f.schedule_month_day && f.schedule_month_day >= 31 ? "Every month, on the last day" : `Every month, on the ${ord(f.schedule_month_day ?? 1)}`;
   }
 };
+
+/** The comparison a tracker's list opens with: a monthly tracker compares with last month, a weekly one with last week. */
+export function defaultCompare(t: { schedule_every_days?: number | null }): 1 | 7 | 30 {
+  const d = Number(t.schedule_every_days ?? 7);
+  return d >= 28 ? 30 : d >= 7 ? 7 : d >= 1 ? 1 : 30;
+}

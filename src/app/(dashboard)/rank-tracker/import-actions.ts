@@ -1,5 +1,6 @@
 "use server";
 
+import { pagedRows } from "@/lib/db/paged";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { revalidatePath } from "@/lib/revalidate";
@@ -90,8 +91,8 @@ export async function importSeoUtilsAction(scanId: string, input: ImportSnapshot
     const slotOf = new Map(filePts.map((fp, i) => [posKey(fp.lat, fp.lng), slot[i]]));
 
     // keywords: matched by name; new ones are added (checked in future runs only when asked)
-    const { data: kwRows, error: ke } = await admin.from("rt_keywords").select("id, keyword").eq("scan_id", scan.id).is("deleted_at", null);
-    if (ke) return { ok: false, error: ke.message };
+    const { data: kwRows, error: ke } = await pagedRows<{ id: string; keyword: string }>((a, b) => admin.from("rt_keywords").select("id, keyword").eq("scan_id", scan.id).is("deleted_at", null).order("id").range(a, b));
+    if (ke) return { ok: false, error: (ke as { message?: string }).message ?? "The keywords could not be read." };
     const byName = new Map((kwRows ?? []).map((k) => [normName(k.keyword as string), k.id as string]));
     let added = 0;
     const kwIds: string[] = [];

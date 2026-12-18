@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Download, Search } from "lucide-react";
+import { BarChart3, ChevronLeft, ChevronRight, Download, Search } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { addKeywordsAction, checkNowAction, keywordDetailAction, keywordsActionBulk, type WhoRanks } from "@/app/(dashboard)/organic-rank-tracker/actions";
@@ -8,7 +8,6 @@ import { Dialog, useToast } from "@/components/aiv/dialog";
 import { usd } from "@/lib/aiv/engines";
 import type { KwRow } from "@/lib/ort/data";
 import { changeOf, fmtPos, liveUrl, shortDate } from "@/lib/ort/format";
-import { metricLabel } from "@/lib/ort/dictionary";
 import { KeywordTools } from "./ai-box";
 import { OInfo } from "./oinfo";
 import { RankChart, Trend } from "./rank-chart";
@@ -19,7 +18,9 @@ type Col = { key: string; label: string; metric?: string; num?: boolean; hidden?
 const ORIGIN: Record<string, string> = { direct: "Added by you", research: "Keyword research", search_console: "Search Console", bing: "Bing Webmaster", competitor: "Competitor", trending: "Google Trends", import: "Import" };
 const ORIGIN_TONE: Record<string, string> = { direct: "", search_console: "ok", bing: "ok", research: "warn", trending: "warn" };
 const posOf = (r: KwRow) => r.series[0]?.pos ?? r.gscPos ?? r.bingPos ?? null;
-const cmpLabel = (d: number) => (d === 1 ? "yesterday" : `${d} days ago`);
+const cmpHead = (d: number) => (d === 1 ? "Yesterday" : d === 7 ? "Last week" : d === 30 ? "Last month" : `${d} days ago`);
+/** the ranking page as a path: the domain is the tracker's own */
+const pathOf = (u: string) => { try { const x = new URL(u); return (x.pathname + x.search) || "/"; } catch { return u; } };
 
 function Chg({ now, old, imported }: { now: number | null; old: number | null; imported: boolean }) {
   const c = changeOf(now, old, imported);
@@ -53,29 +54,29 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
   const storeKey = `ort-cols-${t.id}`;
   const [hidden, setHidden] = useState<Set<string> | null>(null);
 
-  const seriesCols: Col[] = (rows[0]?.series ?? []).map((s, i) => ({ key: `cur:${s.key}`, label: `${metricLabel("pos")} (${s.label})`, metric: "pos", num: true, value: (r) => r.series[i]?.pos ?? null,
+  const seriesCols: Col[] = (rows[0]?.series ?? []).map((s, i) => ({ key: `cur:${s.key}`, label: s.label, metric: "pos", num: true, value: (r) => r.series[i]?.pos ?? null,
     cell: (r) => {
       const c = r.series[i];
       if (!c) return null;
       if (c.status === "carried") return <span title={`Google served a wrong page. The last good ranking from ${shortDate(c.at, t.timezone) ?? "an earlier check"} is kept.`}>{fmtPos(c.pos) ?? "-"} <small className="aiv-tg warn">Possibly poisoned</small></span>;
       if (c.pos != null) return <b>{fmtPos(c.pos)}</b>;
-      if (c.at) return <span className="mute">not in top {c.depth ?? t.depth}</span>;
-      return r.pending ? <span className="mute">first check pending</span> : <span className="mute">-</span>;
+      if (c.at) return <span className="mute" title={`Not in the top ${c.depth ?? t.depth}`}>{c.depth ?? t.depth}+</span>;
+      return r.pending ? <span className="mute" title="The first check hasn't run yet">pending</span> : <span className="mute">-</span>;
     } }));
   const cols: Col[] = useMemo(() => [
     { key: "keyword", label: "Keyword", fixed: true, value: (r) => r.keyword },
     ...seriesCols,
-    { key: "old", label: `${metricLabel("oldpos")} (${cmpLabel(t.compare)})`, metric: "oldpos", num: true, value: (r) => r.series[0]?.old ?? null,
+    { key: "old", label: cmpHead(t.compare), metric: "oldpos", num: true, value: (r) => r.series[0]?.old ?? null,
       cell: (r) => { const c = r.series[0]; if (!c) return null; if (c.old != null) return <span>{fmtPos(c.old)}{c.oldAt && c.at && shortDate(c.oldAt, t.timezone) !== shortDate(new Date(Date.now() - t.compare * 864e5).toISOString(), t.timezone) ? <small className="ort-grey"> {shortDate(c.oldAt, t.timezone)}</small> : null}</span>; return <span className="mute">-</span>; } },
-    { key: "chg", label: metricLabel("chg"), metric: "chg", num: true, value: (r) => { const c = r.series[0]; return c?.pos != null && c.old != null ? c.old - c.pos : null; }, cell: (r) => <Chg now={r.series[0]?.pos ?? null} old={r.series[0]?.old ?? null} imported={false} /> },
-    { key: "start", label: metricLabel("startpos"), metric: "startpos", num: true, value: (r) => r.start, cell: (r) => (r.start != null ? fmtPos(r.start) : <span className="mute">-</span>) },
-    { key: "best", label: metricLabel("best"), metric: "best", num: true, value: (r) => r.best, cell: (r) => (r.best != null ? fmtPos(r.best) : <span className="mute">-</span>) },
-    { key: "trend", label: metricLabel("rtrend"), metric: "rtrend", value: () => null, cell: (r) => <Trend points={r.trend} /> },
-    ...(t.gscOn ? [{ key: "gsc", label: "Search Console ranking", metric: "gscpos", num: true, value: (r: KwRow) => r.gscPos, cell: (r: KwRow) => (r.gscPos != null ? <span>{fmtPos(r.gscPos, true)} <Chg now={r.gscPos} old={r.gscOld} imported /></span> : <span className="mute">-</span>) } as Col] : []),
-    ...(t.bingOn ? [{ key: "bing", label: "Bing Webmaster ranking", metric: "bingpos", num: true, value: (r: KwRow) => r.bingPos, cell: (r: KwRow) => (r.bingPos != null ? <span>{fmtPos(r.bingPos, true)} <Chg now={r.bingPos} old={r.bingOld} imported /></span> : <span className="mute">-</span>) } as Col] : []),
-    ...(t.gscOn ? [{ key: "clicks", label: "Clicks to your site", metric: "clicks28", num: true, value: (r: KwRow) => r.clicks, cell: (r: KwRow) => (r.clicks != null ? r.clicks.toLocaleString("en-US") : <span className="mute">-</span>) } as Col] : []),
-    { key: "vol", label: "Monthly searches", metric: "vol", num: true, value: (r) => r.volume, cell: (r) => (r.volume != null ? <span title={`Monthly searches in ${r.volumePlace ?? "the tracker's place"}. Source: DataForSEO`}>{r.volume.toLocaleString("en-US")}</span> : <span className="mute">-</span>) },
-    { key: "page", label: "Page that ranks", value: (r) => r.page, cell: (r) => (r.page ? <a className="aiv-lk" href={r.page} target="_blank" rel="noreferrer" title={r.page}>{r.page.replace(/^https?:\/\/(www\.)?/, "").slice(0, 38)}</a> : <span className="mute">-</span>) },
+    { key: "chg", label: "Change", metric: "chg", num: true, value: (r) => { const c = r.series[0]; return c?.pos != null && c.old != null ? c.old - c.pos : null; }, cell: (r) => <Chg now={r.series[0]?.pos ?? null} old={r.series[0]?.old ?? null} imported={false} /> },
+    { key: "start", label: "First", metric: "startpos", num: true, value: (r) => r.start, cell: (r) => (r.start != null ? fmtPos(r.start) : <span className="mute">-</span>) },
+    { key: "best", label: "Best", metric: "best", num: true, value: (r) => r.best, cell: (r) => (r.best != null ? fmtPos(r.best) : <span className="mute">-</span>) },
+    { key: "trend", label: "Trend", metric: "rtrend", value: () => null, cell: (r) => <Trend points={r.trend} /> },
+    ...(t.gscOn ? [{ key: "gsc", label: "GSC", metric: "gscpos", num: true, value: (r: KwRow) => r.gscPos, cell: (r: KwRow) => (r.gscPos != null ? <span>{fmtPos(r.gscPos, true)} <Chg now={r.gscPos} old={r.gscOld} imported /></span> : <span className="mute">-</span>) } as Col] : []),
+    ...(t.bingOn ? [{ key: "bing", label: "Bing", metric: "bingpos", num: true, value: (r: KwRow) => r.bingPos, cell: (r: KwRow) => (r.bingPos != null ? <span>{fmtPos(r.bingPos, true)} <Chg now={r.bingPos} old={r.bingOld} imported /></span> : <span className="mute">-</span>) } as Col] : []),
+    ...(t.gscOn ? [{ key: "clicks", label: "Clicks", metric: "clicks28", num: true, value: (r: KwRow) => r.clicks, cell: (r: KwRow) => (r.clicks != null ? r.clicks.toLocaleString("en-US") : <span className="mute">-</span>) } as Col] : []),
+    { key: "vol", label: "Volume", metric: "vol", num: true, value: (r) => r.volume, cell: (r) => (r.volume != null ? <span title={`Monthly searches in ${r.volumePlace ?? "the tracker's place"}. Source: DataForSEO`}>{r.volume.toLocaleString("en-US")}</span> : <span className="mute">-</span>) },
+    { key: "page", label: "URL found", value: (r) => r.page, cell: (r) => (r.page ? <a className="aiv-lk ort-url" href={r.page} target="_blank" rel="noreferrer" title={r.page}>{pathOf(r.page)}</a> : <span className="mute">-</span>) },
     ...(rec ? [{ key: "next", label: "Next step", value: (r: KwRow) => rec[r.id] ?? null, cell: (r: KwRow) => (rec[r.id] ? <span>{rec[r.id]}</span> : <span className="mute">-</span>) } as Col] : []),
     { key: "origin", label: "Added from", value: (r) => ORIGIN[r.origin] ?? r.origin, cell: (r) => <span className={`aiv-tg ${ORIGIN_TONE[r.origin] ?? ""}`}>{ORIGIN[r.origin] ?? r.origin}</span> },
     { key: "tags", label: "Tags", value: (r) => r.tags.join(", "), cell: (r) => (r.tags.length ? r.tags.map((x) => <span key={x} className="aiv-tg" style={{ marginRight: 4 }}>{x}</span>) : <span className="mute">-</span>) },
@@ -186,9 +187,10 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
               {visible.map((c) => <th key={c.key} className={c.num ? "n" : undefined} aria-sort={sort?.key === c.key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"} tabIndex={0}
                 onClick={() => setSort((s) => (s?.key === c.key ? { key: c.key, dir: s.dir === "asc" ? "desc" : "asc" } : { key: c.key, dir: c.key === "keyword" || c.key === "page" ? "asc" : "asc" }))}
                 onKeyDown={(e) => { if (e.key === "Enter") setSort((s) => (s?.key === c.key ? { key: c.key, dir: s.dir === "asc" ? "desc" : "asc" } : { key: c.key, dir: "asc" })); }}>{c.label}{c.metric && <OInfo metric={c.metric} />}</th>)}
+              <th className="ort-act" style={{ cursor: "default" }}>Actions</th>
             </tr></thead>
             <tbody>
-              {page.length === 0 && <tr><td colSpan={visible.length + (edit ? 1 : 0)} className="mute" style={{ padding: 20 }}>{q ? "No keywords match the search." : "No keywords yet. Click Edit keywords, then Add keywords."}</td></tr>}
+              {page.length === 0 && <tr><td colSpan={visible.length + (edit ? 2 : 1)} className="mute" style={{ padding: 20 }}>{q ? "No keywords match the search." : "No keywords yet. Click Edit keywords, then Add keywords."}</td></tr>}
               {page.map((r) => {
                 const isOpen = open.has(r.id);
                 const live = liveUrl({ keyword: r.keyword, engine: r.series[0]?.key.split(":")[0] ?? "google", device: r.series[0]?.key.split(":")[1] ?? "desktop", placeName: t.placeName, countryCode: t.countryCode, language: t.language });
@@ -198,13 +200,16 @@ export function KwTable({ rows, t, estimate, rec }: { rows: KwRow[]; t: TableTra
                       {edit && <td style={{ width: 32, minWidth: 32, maxWidth: 32 }}><input type="checkbox" className="aiv-cb" aria-label={`Tick ${r.keyword}`} checked={picked.has(r.id)} onChange={() => setPicked((p) => { const n = new Set(p); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; })} /></td>}
                       {visible.map((c, i) => (
                         <td key={c.key} className={c.num ? "n" : undefined}>
-                          {i === 0 ? <><span role="button" tabIndex={0} aria-expanded={isOpen} style={{ cursor: "pointer", fontWeight: 500 }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(r); } }}>{r.keyword}</span>
-                              {r.paused && <small className="aiv-tg" style={{ marginLeft: 6 }}>Paused</small>}
-                              <a className="ort-mag" href={live.url} target="_blank" rel="noreferrer" aria-label={`Check "${r.keyword}" live on ${r.series[0]?.key.startsWith("bing") ? "Bing" : "Google"}`} title={`Check it live. The live page can differ by a place or two from the recorded ranking.${live.usedParent ? " Set to the parent place because the exact name is too long." : ""}`}><Search size={13} /></a></>
+                          {i === 0 ? <span className="ort-kw"><span role="button" tabIndex={0} aria-expanded={isOpen} title={r.keyword} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(r); } }}>{r.keyword}</span>
+                              {r.paused && <small className="aiv-tg" style={{ marginLeft: 6 }}>Paused</small>}</span>
                             : c.cell ? c.cell(r) : (c.value(r) ?? <span className="mute">-</span>)}
                         </td>))}
+                      <td className="ort-act">
+                        <a className="ort-mag" href={live.url} target="_blank" rel="noreferrer" aria-label={`Check "${r.keyword}" live on ${r.series[0]?.key.startsWith("bing") ? "Bing" : "Google"}`} title={`Check it live. The live page can differ by a place or two from the recorded ranking.${live.usedParent ? " Set to the parent place because the exact name is too long." : ""}`}><Search size={14} /></a>
+                        <button type="button" className="ort-mag" aria-expanded={isOpen} aria-label={`${isOpen ? "Close" : "Open"} the details of "${r.keyword}"`} title="Ranking history and who ranks" onClick={() => flip(r)}><BarChart3 size={14} /></button>
+                      </td>
                     </tr>
-                    {isOpen && <tr><td colSpan={visible.length + (edit ? 1 : 0)} style={{ padding: 0, whiteSpace: "normal", background: "var(--a-soft, #f6f7f9)" }}><div className="ort-det"><Detail r={r} d={detail[r.id]} t={t} /></div></td></tr>}
+                    {isOpen && <tr><td colSpan={visible.length + (edit ? 2 : 1)} style={{ padding: 0, whiteSpace: "normal", background: "var(--a-soft, #f6f7f9)" }}><div className="ort-det"><Detail r={r} d={detail[r.id]} t={t} /></div></td></tr>}
                   </Fragment>);
               })}
             </tbody>

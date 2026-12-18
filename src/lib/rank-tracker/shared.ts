@@ -16,7 +16,9 @@ export const UNIT_M: Record<Unit, number> = { m: 1, km: 1000, mi: 1609.344 };
 export const UNIT_LABEL: Record<Unit, string> = { m: "m", km: "km", mi: "mi" };
 export const GRID_SIZES = [3, 5, 7, 9, 11, 13, 15, 17, 19, 21] as const;
 export const MAX_POINTS = 441;
-export const MAX_KEYWORDS = 200;
+export const MAX_KEYWORDS = 1000;
+/** one run's searches (keywords x points x lists): beyond this a run takes too long to set up */
+export const MAX_RUN_SEARCHES = 200_000;
 export const LISTS: { id: List; label: string; short: string; help: string }[] = [
   { id: "finder", label: "Local Finder", short: "Finder", help: "Google's \"More places\" list behind the local pack, top 20. It ranks like a normal Google search: its top 3 is the local pack. Recommended." },
   { id: "maps", label: "Google Maps", short: "Maps", help: "The Google Maps app's list, read 100 deep. It only lists businesses inside the map area around each point." },

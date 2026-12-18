@@ -2,12 +2,14 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { appUrl } from "@/lib/app-url";
+import { pagedIn, pagedRows } from "@/lib/db/paged";
 import { assertBudget, BudgetError, recordSpend, type SpendSource } from "@/lib/dataforseo/budget";
 import { dfsGet, dfsGetAll, DfsError, dfsPost, dfsTaskPostMany } from "@/lib/dataforseo/client";
 import {
   coordinate, DEPTH, estimateCost, failAction, LIST_ORDER, mainList, MAX_ATTEMPTS, MAX_POINTS, nextRun, normName, pointMetrics, pricePerCheck, resultRank,
   retryState, runOutcome, runZoom, TOP_KEPT, zoomsFor,
   type GridPoint, type List, type Priority, type RunStatus, type Schedule, type Shape, type Unit, type Mode,
+  MAX_RUN_SEARCHES,
 } from "./shared";
 
 /**
@@ -133,15 +135,17 @@ export async function startRun(admin: SupabaseClient, input: {
   // checked first, so a schedule waiting for an open run neither spends on a lookup nor reads as a budget problem
   const { data: openRun } = await admin.from("rt_runs").select("id").eq("scan_id", s.id).in("status", ["queued", "running"]).limit(1);
   if (openRun?.length) throw new BusyError("This scan is already running. Wait for it to finish.");
-  let q = admin.from("rt_keywords").select("id, keyword").eq("scan_id", s.id).is("deleted_at", null);
-  q = input.keywordIds?.length ? q.in("id", input.keywordIds) : q.eq("tracking", true);
-  const { data: kws } = await q;
+  // paged and in chunks: a scan can hold up to 1,000 keywords, past one request's row and address limits
+  const { data: kws } = input.keywordIds?.length
+    ? await pagedIn<{ id: string; keyword: string }>(input.keywordIds, (ids, a, b) => admin.from("rt_keywords").select("id, keyword").eq("scan_id", s.id).is("deleted_at", null).in("id", ids).order("id").range(a, b))
+    : await pagedRows<{ id: string; keyword: string }>((a, b) => admin.from("rt_keywords").select("id, keyword").eq("scan_id", s.id).is("deleted_at", null).eq("tracking", true).order("id").range(a, b));
   if (!kws?.length) throw new RunError(input.keywordIds?.length ? "That keyword wasn't found." : "No keywords are being tracked: add keywords or turn tracking on.");
   const source: SpendSource = input.trigger === "schedule" ? "auto" : "manual";
   const cfg0 = runConfig(s, input.keywordIds?.length ? kws.map((k) => k.id) : null, input.lists);
   if (!cfg0.points.length) throw new RunError("Every grid point is turned off: turn some on in Edit configuration.");
   if (cfg0.points.length > MAX_POINTS) throw new RunError(`At most ${MAX_POINTS} grid points per scan.`);
   const est = estimateCost(cfg0.points.length, kws.length, cfg0.lists, cfg0.priority);
+  if (est.searches > MAX_RUN_SEARCHES) throw new RunError(`This run would be ${est.searches.toLocaleString("en-US")} searches; one run can do up to ${MAX_RUN_SEARCHES.toLocaleString("en-US")}. Run fewer keywords at a time, or use a smaller grid or fewer lists.`);
   await assertBudget(admin, s.client_id, est.cost, source, { runCost: true });
   if (input.trigger === "manual" && (est.cost > 1 || input.ask) && !input.confirmed) return { confirm: true, estimate: est.cost, searches: est.searches };
 
@@ -164,8 +168,12 @@ export async function startRun(admin: SupabaseClient, input: {
   const rows = kws.flatMap((k) => cfg.lists.flatMap((list) => cfg.points.map((p) => ({
     run_id: run.id, client_id: s.client_id, keyword_id: k.id, keyword: k.keyword, list, point_idx: p.idx, lat: p.lat, lng: p.lng,
   }))));
-  for (let i = 0; i < rows.length; i += 500) {
-    const { error: e } = await admin.from("rt_tasks").upsert(rows.slice(i, i + 500), { onConflict: "run_id,keyword_id,list,point_idx", ignoreDuplicates: true });
+  // 1,000 rows a request, 6 requests at a time: a 1,000-keyword run sets up in well under a minute
+  const parts: (typeof rows)[] = [];
+  for (let i = 0; i < rows.length; i += 1000) parts.push(rows.slice(i, i + 1000));
+  for (let i = 0; i < parts.length; i += 6) {
+    const res = await Promise.all(parts.slice(i, i + 6).map((p) => admin.from("rt_tasks").upsert(p, { onConflict: "run_id,keyword_id,list,point_idx", ignoreDuplicates: true })));
+    const e = res.find((r) => r.error)?.error;
     if (e) { await admin.from("rt_runs").update({ status: "failed", error: e.message.slice(0, 300), finished_at: new Date().toISOString() }).eq("id", run.id); throw new RunError(e.message); }
   }
   await admin.from("rt_runs").update({ status: "running", started_at: new Date().toISOString() }).eq("id", run.id);
