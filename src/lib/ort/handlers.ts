@@ -3,6 +3,7 @@ import type { Handler } from "@/lib/aiv/queue";
 import { competitorBackfill, importMerge, keywordMetrics, maintenance } from "./jobs";
 import { aiAnalysisJob, pageCompareJob, recommendationsJob, reportEmailJob, trendingMarketJob, trendingSiteJob } from "./jobs-more";
 import { noop, serpCollect, serpPoll, serpPost } from "./runs";
+import { featureAnalysisJob, featuresBackfillJob } from "./features-jobs";
 
 /** The ORT job kinds, merged into the shared worker's table (src/lib/aiv/jobs.ts). Later stages add their kinds here. */
 export const ORT_HANDLERS: Record<string, Handler> = {
@@ -21,4 +22,6 @@ export const ORT_HANDLERS: Record<string, Handler> = {
   ort_page_compare: pageCompareJob,
   ort_ai_analysis: aiAnalysisJob,
   ort_report_email: reportEmailJob,
+  ort_features_backfill: featuresBackfillJob,
+  ort_feature_analysis: featureAnalysisJob,
 };

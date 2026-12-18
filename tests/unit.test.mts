@@ -161,3 +161,27 @@ test("competitor rating: a business on many keywords is starred, big sites and c
   assert.equal(m.get("tiny.com")!.star, false);
   assert.ok(m.get("rival.com")!.score > m.get("homedepot.com")!.score);
 });
+
+test("Google features: questions with their answering page, AI overview sources, local pack, strings, yours marked", async () => {
+  const { readFeatures, featureLabel } = await import("@/lib/ort/features");
+  const f = readFeatures([
+    { type: "organic", rank_group: 1, url: "https://a.com/", domain: "a.com" },
+    { type: "people_also_ask", items: [{ type: "people_also_ask_element", title: "Are RTA cabinets good?", expanded_element: [{ url: "https://www.mysite.com/faq", domain: "www.mysite.com", description: "Yes, if..." }] }, { title: "How much do cabinets cost?", expanded_element: [{ url: "https://b.com/cost", domain: "b.com" }] }] },
+    { type: "ai_overview", items: [{ type: "ai_overview_element", text: "RTA cabinets come flat packed." }], references: [{ domain: "c.com", url: "https://c.com/x", title: "Guide" }] },
+    { type: "local_pack", title: "Shop One", domain: "shop1.com", url: "https://shop1.com" },
+    { type: "local_pack", title: "Shop Two", domain: "shop2.com" },
+    { type: "related_searches", items: ["rta cabinets near me", "rta cabinets ohio"] },
+  ], { domain: "mysite.com", mode: "domain" });
+  const by = Object.fromEntries(f.map((x) => [x.type, x]));
+  assert.equal(by.organic, undefined);
+  assert.equal(by.people_also_ask.items[0].title, "Are RTA cabinets good?");
+  assert.equal(by.people_also_ask.items[0].domain, "www.mysite.com");
+  assert.equal(by.people_also_ask.mine, true);
+  assert.equal(by.ai_overview.items.find((i) => i.domain === "c.com")?.url, "https://c.com/x");
+  assert.equal(by.ai_overview.items[0].text, "RTA cabinets come flat packed.");
+  assert.equal(by.local_pack.items.length, 2);
+  assert.equal(by.local_pack.mine, false);
+  assert.deepEqual(by.related_searches.items.map((i) => i.title), ["rta cabinets near me", "rta cabinets ohio"]);
+  assert.equal(featureLabel("ai_overview"), "AI overview");
+  assert.equal(featureLabel("some_new_thing"), "Some new thing");
+});

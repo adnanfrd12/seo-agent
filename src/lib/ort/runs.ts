@@ -11,6 +11,8 @@ import { checkPrice, DEFAULT_RATES, estimateRun, type Estimate, type Priority, t
 import { provider, type Fetched, type Posted, type PostTask } from "./provider";
 import { competitorPositions, echoMismatch, googleHadNoMore, isSuspicious, pageHealth, readPage, top10Overlap, topDomains, type CompactItem } from "./reader";
 import { insideWindow, nextRunAt, type ScheduleFields } from "./schedule";
+import { readFeatures } from "./features";
+import type { SerpItem } from "./reader";
 
 /**
  * The run pipeline (brief section 6): due, budget, post, collect, second look, close. Everything slow is a job in the shared
@@ -514,7 +516,9 @@ export async function collectOne(admin: SupabaseClient, checkId: string, got: Fe
   const suspicious = isSuspicious(prevTop, read.items);
   const checkUrl = got.result?.check_url ?? null;
   const common = { position: read.position, absolute_position: read.absolute, url: read.url, title: read.title, organic_count: read.organicCount, depth_read: t.depth, restored: read.restoredCount > 0, restored_count: read.restoredCount, spell_corrected: read.spellCorrected, check_url: checkUrl };
-  const saveSerp = () => admin.from("ort_serps").upsert({ client_id: c.client_id, check_id: c.id, tracker_id: c.tracker_id, items: read.items }, { onConflict: "check_id" });
+  // the rest of the page (People also ask, AI overview, local pack...) comes from the same answer, at no extra cost
+  const feats = readFeatures(got.result?.items as SerpItem[] | undefined, { domain: t.domain, mode: t.match_mode });
+  const saveSerp = () => admin.from("ort_serps").upsert({ client_id: c.client_id, check_id: c.id, tracker_id: c.tracker_id, items: read.items, features: feats, feature_types: feats.map((f) => f.type) }, { onConflict: "check_id" });
 
   // first check with the fix off: attempt 1 waits for its twin, attempt 2 on the priority queue (brief section 4)
   if (!prev && !t.resolve_poisoned && c.attempt === 1) {
@@ -695,7 +699,8 @@ async function lateCollect(admin: SupabaseClient, budgetMs = 20_000): Promise<nu
     if (what === "wait" && Date.now() - new Date(r.updated_at).getTime() < 864e5) return;
     if (what === "ready") {
       const read = readPage(got.result, { domain: t.domain, mode: t.match_mode });
-      await admin.from("ort_serps").upsert({ client_id: r.client_id, check_id: r.id, tracker_id: r.tracker_id, items: read.items }, { onConflict: "check_id" });
+      const feats = readFeatures(got.result?.items as SerpItem[] | undefined, { domain: t.domain, mode: t.match_mode });
+      await admin.from("ort_serps").upsert({ client_id: r.client_id, check_id: r.id, tracker_id: r.tracker_id, items: read.items, features: feats, feature_types: feats.map((f) => f.type) }, { onConflict: "check_id" });
       await mark(r.id, { observed_position: read.position, organic_count: read.organicCount, check_url: got.result?.check_url ?? null });
       n++;
     } else await mark(r.id);

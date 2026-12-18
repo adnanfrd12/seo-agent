@@ -13,6 +13,7 @@ import type { RunTracker } from "@/components/ort/run-box";
 import { Recommendations } from "@/components/ort/recommendations";
 import { Trending } from "@/components/ort/trending";
 import { CompetitorsView } from "@/components/ort/competitors-view";
+import { SerpView } from "@/components/ort/serp-view";
 import { headers } from "next/headers";
 
 export const metadata: Metadata = { title: "Organic Rank Tracker" };
@@ -52,7 +53,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       <TrackerView name={t.name} domain={t.domain} meta={meta} rows={rows} rates={rates} run={run} canEdit={ctx.canEdit} competitorsOn={t.competitors_enabled} recCount={0}
         share={{ active: !!shareRow.data, url: shareUrl }} estimate={{ perKeyword, volumeCall: 0.09, runTotal: est.total }}
         t={{ id: t.id, domain: t.domain, placeName: t.location_name, countryCode: t.location_country_code, language: t.language_code, compare, checkCost: perKeyword, canEdit: ctx.canEdit, gscOn: t.gsc_enabled, bingOn: t.bing_enabled, gaOn: t.ga_enabled, selfOn: t.self_enabled, timezone: t.timezone, depth: Number(t.depth) }}
-        extras={{ recommendations: <Recommendations trackerId={t.id} />, trending: <Trending trackerId={t.id} />, competitors: t.competitors_enabled ? <CompetitorsView trackerId={t.id} /> : undefined }} />
+        extras={{ recommendations: <Recommendations trackerId={t.id} />, trending: <Trending trackerId={t.id} />, serp: <SerpView trackerId={t.id} />, competitors: t.competitors_enabled ? <CompetitorsView trackerId={t.id} /> : undefined }} />
     </OrtShell>
   );
 }

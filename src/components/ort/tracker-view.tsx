@@ -23,7 +23,7 @@ const Lbl = { all: "All sources", self: "Self-tracked", gsc: "Search Console", b
 /** The tracker page (brief 8.1): header, compare and source chips, the six stat cards, the keyword list and the sections under it. */
 export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate, extras, share, canEdit, competitorsOn, recCount, rec }: {
   name: string; domain: string; meta: string; rows: KwRow[]; t: TableTracker; run: RunTracker | null; rates: Rates; estimate: { perKeyword: number; volumeCall: number; runTotal: number };
-  extras: { recommendations?: ReactNode; trending?: ReactNode; competitors?: ReactNode }; share: { active: boolean; url: string | null } | null; canEdit: boolean; competitorsOn: boolean; recCount: number; rec?: Record<string, string>;
+  extras: { recommendations?: ReactNode; trending?: ReactNode; competitors?: ReactNode; serp?: ReactNode }; share: { active: boolean; url: string | null } | null; canEdit: boolean; competitorsOn: boolean; recCount: number; rec?: Record<string, string>;
 }) {
   const router = useRouter(), path = usePathname(), sp = useSearchParams(), toast = useToast();
   const [busy, start] = useTransition();
@@ -57,7 +57,7 @@ export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate,
 
   const setCompare = (d: number) => { const q = new URLSearchParams(sp.toString()); q.set("compare", String(d)); router.replace(`${path}?${q}`, { scroll: false }); };
   const switchComp = (on: boolean) => start(async () => { const r = await setCompetitorsAction(t.id, on); toast(r.ok ? r.message : r.error); if (r.ok) router.refresh(); });
-  const sections = [{ id: "keywords", label: "Keywords", count: rows.length }, { id: "recommendations", label: "Recommendations", count: recCount }, { id: "trending", label: "Trending searches" }, ...(competitorsOn ? [{ id: "competitors", label: "Competitors" }] : [])];
+  const sections = [{ id: "keywords", label: "Keywords", count: rows.length }, { id: "recommendations", label: "Recommendations", count: recCount }, { id: "serp", label: "Google results page" }, { id: "trending", label: "Trending searches" }, ...(competitorsOn ? [{ id: "competitors", label: "Competitors" }] : [])];
 
   return (
     <>
@@ -105,6 +105,7 @@ export function TrackerView({ name, domain, meta, rows, t, run, rates, estimate,
         <KwTable rows={filtered} t={t} estimate={estimate} rec={rec} />
       </Section>
       <Section id="recommendations" title="Recommendations" desc="What to change to rank higher, ordered by what is worth most.">{extras.recommendations}</Section>
+      <Section id="serp" title="Google results page" desc="Who ranks in the top 10 for your keywords, and what else Google shows on those searches. Free: read from pages already paid for.">{extras.serp}</Section>
       <Section id="trending" title="Trending searches" desc="Searches that are starting to rise for your site and your market.">{extras.trending}</Section>
       {competitorsOn && <Section id="competitors" title="Competitors" desc="Who ranks next to you for the same keywords. Free: read from pages already paid for.">{extras.competitors}</Section>}
       {run && <RunBox key={String(runOpen)} tracker={run} rates={rates} open={runOpen} onClose={() => setRunOpen(false)} />}
