@@ -32,15 +32,15 @@ export function Info({ title, text }: { title: string; text: string }) {
 }
 
 /** Reads GA4 again now (otherwise it refreshes by itself once a day). */
-export function SyncButton({ action }: { action: () => Promise<{ ok: boolean; message: string }> }) {
+export function SyncButton({ action, label = "Sync now", busy = "Reading GA4…", confirm, quiet }: { action: () => Promise<{ ok: boolean; message: string }>; label?: string; busy?: string; confirm?: string; quiet?: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<{ ok: boolean; message: string } | null>(null);
   return (
     <div className="flex items-center gap-2">
-      <button type="button" disabled={pending} onClick={() => start(async () => { const r = await action(); setMsg(r); router.refresh(); })}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-surface-muted disabled:opacity-60">
-        {pending ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />} {pending ? "Reading GA4…" : "Sync now"}
+      <button type="button" disabled={pending} onClick={() => { if (confirm && !window.confirm(confirm)) return; start(async () => { const r = await action(); setMsg(r); router.refresh(); }); }}
+        className={cn("inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-muted disabled:opacity-60", quiet ? "bg-transparent text-secondary" : "bg-surface")}>
+        {pending ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />} {pending ? busy : label}
       </button>
       {msg && <span role="status" className={cn("text-xs", msg.ok ? "text-positive" : "text-negative")}>{msg.message}</span>}
     </div>

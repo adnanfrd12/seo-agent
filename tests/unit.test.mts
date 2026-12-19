@@ -196,3 +196,37 @@ test("Google features: AI overview sources inside its parts, Google reviews as s
   assert.equal(by.ai_overview.mine, true);
   assert.equal(by.google_reviews.items[0].title, "4.9 stars, 143 reviews");
 });
+
+test("Before / after: windows skip the change day or the whole Google rollout", async () => {
+  const { windows } = await import("@/lib/before-after/compare");
+  assert.deepEqual(windows("2026-10-28", null, 7), { b1: "2026-10-21", b2: "2026-10-27", a1: "2026-10-29", a2: "2026-11-04", skipped: "2026-10-28" });
+  const w = windows("2026-11-10", "2026-11-24", 7);
+  assert.equal(w.b2, "2026-11-09"); assert.equal(w.a1, "2026-11-25"); assert.equal(w.a2, "2026-12-01");
+});
+
+test("Before / after: a move counts at 1 place and a tenth, thin and new searches kept apart", async () => {
+  const { verdictOf, toRows, summary } = await import("@/lib/before-after/compare");
+  const r = (pb: number | null, pa: number | null, ib = 50, ia = 50) => ({ query: "x", imp_b: ib, clicks_b: 1, pos_b: pb, imp_a: ia, clicks_a: 2, pos_a: pa });
+  assert.equal(verdictOf(r(19, 11)), "improved");
+  assert.equal(verdictOf(r(48, 47)), "same");
+  assert.equal(verdictOf(r(1.3, 3.5)), "declined");
+  assert.equal(verdictOf(r(5, 4.2)), "same");
+  assert.equal(verdictOf(r(null, 8, 0, 30)), "new");
+  assert.equal(verdictOf(r(8, null, 30, 0)), "gone");
+  assert.equal(verdictOf(r(8, 3, 4, 30)), "thin");
+  const s = summary(toRows([r(19, 11), r(48, 47), r(1.3, 3.5)]));
+  assert.equal(s.improved, 1); assert.equal(s.declined, 1); assert.equal(s.same, 1); assert.equal(s.median, 1); assert.equal(s.clicksA, 6);
+});
+
+test("Before / after: Google updates start on release, not the preannouncement", async () => {
+  const { readIncidents } = await import("@/lib/before-after/compare");
+  const u = readIncidents([
+    { id: "a", service_name: "Ranking", external_desc: "January 2027 core update", begin: "2026-12-16T10:00:00-08:00", updates: [{ when: "2026-12-16T10:00:00-08:00", status: "SERVICE_INFORMATION", text: "Preannounced the January 2027 core update" }] },
+    { id: "b", service_name: "Ranking", external_desc: "December 2026 core update", begin: "2026-11-24T10:00:00-08:00", updates: [
+      { when: "2026-12-18T09:00:00-08:00", status: "AVAILABLE", text: "The rollout was complete as of December 18, 2026." },
+      { when: "2026-12-16T09:00:00-08:00", status: "SERVICE_INFORMATION", text: "Released the December 2026 core update on December 2, 2026. This core update" },
+      { when: "2026-11-24T09:00:00-08:00", status: "SERVICE_INFORMATION", text: "Preannounced the December 2026 core update" }] },
+    { id: "c", service_name: "Serving", external_desc: "Serving issue", updates: [{ text: "Released" }] },
+  ]);
+  assert.deepEqual(u, [{ id: "b", name: "December 2026 core update", start: "2026-12-02", end: "2026-12-18" }]);
+});

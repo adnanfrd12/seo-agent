@@ -4,6 +4,7 @@ import { revalidatePath } from "@/lib/revalidate";
 import { getSession } from "@/lib/analytics/client-context";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { syncGa4x } from "@/lib/ga4x/sync";
+import { queueReimport } from "@/lib/sync/reimport";
 import { LEAD_TYPES } from "@/lib/ga4x/model";
 
 type Result = { ok: boolean; message: string };
@@ -13,6 +14,13 @@ async function owner() {
   if (!client) return null;
   if (!["owner", "admin"].includes(client.role)) return null;
   return client;
+}
+
+/** Reads the whole GA4 history again, in the background (90 days at a time, back to when the property began). */
+export async function reimportGa4History(): Promise<Result> {
+  const { user, client } = await getSession();
+  if (!client || !["owner", "admin"].includes(client.role)) return { ok: false, message: "Only an owner or admin can re-import." };
+  return queueReimport(createAdminClient(), client.id, "ga4", user.id);
 }
 
 /** Reads every GA4 report again now (it also refreshes by itself once a day). */

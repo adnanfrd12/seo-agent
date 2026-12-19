@@ -12,7 +12,7 @@ import { withParams, type SearchParams } from "@/lib/analytics/url";
 import { ga4xPage, type Ga4xView } from "@/lib/ga4x/load";
 import { shortDate } from "@/lib/ga4x/model";
 import { cn } from "@/lib/utils";
-import { syncGa4xNow } from "../ga4x-actions";
+import { reimportGa4History, syncGa4xNow } from "../ga4x-actions";
 
 export type OkView = Extract<Ga4xView, { state: "ok" }>;
 
@@ -71,7 +71,7 @@ export async function Ga4SectionsHeader({ sp }: { sp: SearchParams }) {
           <h2 className="text-lg font-semibold tracking-tight">All GA4 lead reports</h2>
           <p className="mt-0.5 text-sm text-secondary">Every report below reads the same synced copy of your GA4 data. Use the sidebar to jump to one.</p>
         </div>
-        {canEdit && <SyncButton action={syncGa4xNow} />}
+        {canEdit && <div className="flex flex-wrap items-center gap-2"><SyncButton action={reimportGa4History} label="Re-import history" busy="Queuing…" quiet confirm="Read all Google Analytics history again? It runs in the background and costs nothing." /><SyncButton action={syncGa4xNow} /></div>}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="rounded-md border border-border bg-surface px-2 py-1 font-medium">{g.meta.propertyName ?? "GA4 property"}</span>

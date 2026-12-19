@@ -55,6 +55,7 @@ export const NAV: NavGroup[] = [
           { href: "/search-console/indexing", jump: "/search-console#indexing", label: "Indexing", group: "Index" },
           { href: "/search-console/sitemaps", jump: "/search-console#sitemaps", label: "Sitemaps and rich results" },
           { href: "/search-console/alerts", jump: "/search-console#alerts", label: "Alerts and insights", group: "Monitor" },
+          { href: "/search-console/before-after", label: "Before / after" },
         ],
       },
       {

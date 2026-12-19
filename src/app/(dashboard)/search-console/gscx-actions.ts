@@ -4,6 +4,7 @@ import { revalidatePath } from "@/lib/revalidate";
 import { getSession } from "@/lib/analytics/client-context";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { syncGscx } from "@/lib/gscx/sync";
+import { queueReimport } from "@/lib/sync/reimport";
 import { aiErrorMessage, aiUnavailable } from "@/lib/ai/claude";
 import { ConfigError } from "@/lib/org/config";
 import { budgetMessage, claudeBudget, recordClaudeUse } from "@/lib/ai/usage";
@@ -28,6 +29,13 @@ export async function syncGscxNow(): Promise<Result> {
   } catch (e) {
     return { ok: false, message: (e instanceof Error ? e.message : "Search Console couldn't be read.").slice(0, 200) };
   }
+}
+
+/** Reads every day Search Console still holds (16 months) again, in the background. */
+export async function reimportGscHistory(): Promise<Result> {
+  const { user, client } = await getSession();
+  if (!client || !["owner", "admin"].includes(client.role)) return { ok: false, message: "Only an owner or admin can re-import." };
+  return queueReimport(createAdminClient(), client.id, "gsc", user.id);
 }
 
 /** Brand terms, competitors, cities and services (one per line each); an empty list goes back to automatic. */

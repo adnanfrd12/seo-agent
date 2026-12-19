@@ -10,7 +10,7 @@ import { getSession } from "@/lib/analytics/client-context";
 import { withParams, type SearchParams } from "@/lib/analytics/url";
 import { gscPage, TYPES, type GscNeeds, type GscView } from "@/lib/gscx/load";
 import { cn } from "@/lib/utils";
-import { syncGscxNow } from "../gscx-actions";
+import { reimportGscHistory, syncGscxNow } from "../gscx-actions";
 
 export type OkGsc = Extract<GscView, { state: "ok" }>;
 const ago = (iso: string) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60_000); return m < 2 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
@@ -72,7 +72,7 @@ export async function GscSectionsHeader({ sp }: { sp: SearchParams }) {
           <h2 className="text-lg font-semibold tracking-tight">All Search Console reports</h2>
           <p className="mt-0.5 text-sm text-secondary">Every report below reads the same synced copy of your Search Console data. Use the sidebar to jump to one.</p>
         </div>
-        {canEdit && <SyncButton action={syncGscxNow} />}
+        {canEdit && <div className="flex flex-wrap items-center gap-2"><SyncButton action={reimportGscHistory} label="Re-import history" busy="Queuing…" quiet confirm="Read all 16 months of Search Console history again? It runs in the background and costs nothing." /><SyncButton action={syncGscxNow} busy="Reading Search Console…" /></div>}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
         <span className="rounded-md border border-border bg-surface px-2 py-1 font-medium">{g.meta.site.replace(/^sc-domain:/, "")}</span>
